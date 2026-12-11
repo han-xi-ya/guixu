@@ -9,9 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// kernel32 供短名换算（syscall 只许落平台层，判据口径）。
+var kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 
 // Create 在桌面写 <name>.lnk，**直指目标程序真身**（工作目录取目标所在目录），
 // 同名已存在则拒绝、绝不覆盖 —— 桌面上同名条目可能是机主自己放的。
@@ -96,16 +100,71 @@ func createIn(dir, name, target string) (string, error) {
 	return link, nil
 }
 
-// writeLink 用 WScript.Shell 写 TargetPath/WorkingDirectory；临时路径就地覆盖
-// （Repoint/Ensure 的语义本来就是换指）。
+// writeLink 落一个指到 target 的 .lnk 到 link。
 //
-// **路径一律内嵌进 -EncodedCommand（UTF-16LE base64）**，不走环境变量：
-// 环境变量/脚本正文经过 PowerShell 5.1 的 ANSI 代码页中转，中文快捷方式名
-// 会被折成 `?`（runner CP437 实测：Save 抛 FileNotFoundException、
-// CreateShortcut 静默返回空 shortcut；本机 GBK 恰好能往返所以从没露馅）。
-// -EncodedCommand 是 UTF-16 直通，彻底绕开代码页。
+// 两层防线：
+//  1. 路径内嵌 -EncodedCommand（UTF-16LE base64），脚本传递不经代码页；
+//  2. **COM 只碰 ASCII 临时名**：WScript 的 Save() 自己用 ANSI API 解析目标
+//     路径，中文/非 ASCII 文件名在 CP437 一类的机器上直接 FileNotFoundException
+//     （runner 实测，EncodedCommand 也救不了这一层）。写进同目录的 ASCII 临时
+//     文件，再用 MoveFileEx(REPLACE_EXISTING) 落到真名——W 系 API，UTF-16 干净。
+//     与 createIn 的"暂存→改名"同一手法，Repoint/Ensure 的换指语义（允许覆盖）
+//     由 REPLACE_EXISTING 承担。
 func writeLink(link, target string) error {
 	target = filepath.Clean(target)
+	tmp, err := os.MkdirTemp(filepath.Dir(link), ".guixu-link-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	staged := filepath.Join(tmp, "link.lnk")
+	// 临时目录名虽是 ASCII，父路径（桌面/用户目录）可能含非 ASCII——
+	// 过一遍 8.3 短名，COM 只见 ASCII；拿不到短名就用原样（多数机器 8.3 关闭
+	// 且路径本就干净）。
+	if short := shortPath(staged); short != "" {
+		staged = short
+	}
+	if err := writeLinkStaged(staged, target); err != nil {
+		return err
+	}
+	from, err := windows.UTF16PtrFromString(staged)
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(link)
+	if err != nil {
+		return err
+	}
+	if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING); err != nil {
+		return fmt.Errorf("无法落位 %s：%w", link, err)
+	}
+	return nil
+}
+
+// shortPath 取 8.3 短名（全 ASCII）；失败或没变短就返回空串（调用方用原样）。
+func shortPath(p string) string {
+	wid, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return ""
+	}
+	n, _, _ := kernel32.NewProc("GetShortPathNameW").Call(uintptr(unsafe.Pointer(wid)), 0, 0)
+	if n == 0 || n > 32767 {
+		return ""
+	}
+	buf := make([]uint16, n)
+	kernel32.NewProc("GetShortPathNameW").Call(uintptr(unsafe.Pointer(wid)), uintptr(unsafe.Pointer(&buf[0])), n)
+	if buf[0] == 0 {
+		return ""
+	}
+	long := windows.UTF16ToString(buf)
+	if long == p || strings.ContainsAny(long, "～~") {
+		return ""
+	}
+	return long
+}
+
+// writeLinkStaged 只在 ASCII 路径上让 WScript 动手（见 writeLink 的第二层防线）。
+func writeLinkStaged(link, target string) error {
 	const script = "$ErrorActionPreference='Stop';$s=(New-Object -ComObject WScript.Shell).CreateShortcut(LINKPH);$s.TargetPath=TARGETPH;$s.WorkingDirectory=[IO.Path]::GetDirectoryName(TARGETPH);$s.Save()"
 	body := strings.ReplaceAll(script, "LINKPH", psQuote(link))
 	body = strings.ReplaceAll(body, "TARGETPH", psQuote(target))
