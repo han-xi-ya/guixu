@@ -1,6 +1,7 @@
 package desktoplink
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -97,18 +98,48 @@ func createIn(dir, name, target string) (string, error) {
 
 // writeLink 用 WScript.Shell 写 TargetPath/WorkingDirectory；临时路径就地覆盖
 // （Repoint/Ensure 的语义本来就是换指）。
+//
+// **路径一律内嵌进 -EncodedCommand（UTF-16LE base64）**，不走环境变量：
+// 环境变量/脚本正文经过 PowerShell 5.1 的 ANSI 代码页中转，中文快捷方式名
+// 会被折成 `?`（runner CP437 实测：Save 抛 FileNotFoundException、
+// CreateShortcut 静默返回空 shortcut；本机 GBK 恰好能往返所以从没露馅）。
+// -EncodedCommand 是 UTF-16 直通，彻底绕开代码页。
 func writeLink(link, target string) error {
 	target = filepath.Clean(target)
-	const script = "$ErrorActionPreference='Stop';$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:GX_LINK);$s.TargetPath=$env:GX_TARGET;$s.WorkingDirectory=[IO.Path]::GetDirectoryName($env:GX_TARGET);$s.Save()"
+	const script = "$ErrorActionPreference='Stop';$s=(New-Object -ComObject WScript.Shell).CreateShortcut(LINKPH);$s.TargetPath=TARGETPH;$s.WorkingDirectory=[IO.Path]::GetDirectoryName(TARGETPH);$s.Save()"
+	body := strings.ReplaceAll(script, "LINKPH", psQuote(link))
+	body = strings.ReplaceAll(body, "TARGETPH", psQuote(target))
+	encoded := base64.StdEncoding.EncodeToString(utf16le(body))
 	system, err := windows.GetSystemDirectory()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd := exec.Command(filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	cmd.Env = append(os.Environ(), "GX_LINK="+link, "GX_TARGET="+target)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("写快捷方式失败：%w：%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// psQuote 把字符串包成 PowerShell 单引号字面量（内部单引号翻倍转义）。
+func psQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// utf16le 把 Go 字符串编成 Windows 宽字符字节（-EncodedCommand 要求 UTF-16LE）。
+func utf16le(s string) []byte {
+	out := make([]byte, 0, len(s)*2)
+	for _, r := range s {
+		if r > 0xFFFF {
+			r -= 0x10000
+			lo := uint16(0xD800 + (r >> 10))
+			hi := uint16(0xDC00 + (r & 0x3FF))
+			out = append(out, byte(lo), byte(lo>>8), byte(hi), byte(hi>>8))
+			continue
+		}
+		u := uint16(r)
+		out = append(out, byte(u), byte(u>>8))
+	}
+	return out
 }
