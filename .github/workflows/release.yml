@@ -37,8 +37,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build/guixu.exe "dist/guixu-${{ github.ref_name }}-windows-x64.exe" -Force
-          gh release create "${{ github.ref_name }}" `
-            "dist/guixu-${{ github.ref_name }}-windows-x64.exe" `
-            --title "归墟 guixu ${{ github.ref_name }}" `
-            --notes "单个 exe 的 Windows 工具箱：便携软件托管 + 桌面/开发/投屏/网络/系统模块。`n`n下载 guixu.exe 放到任意目录双击即用；数据默认落在 exe 同级 guixudata\\。`n`n**本产物由 GitHub Actions 云端构建**（windows-latest，判据全绿后自动发布）。"
+          $notes = "单个 exe 的 Windows 工具箱：便携软件托管 + 桌面/开发/投屏/网络/系统模块。`n`n下载 guixu.exe 放到任意目录双击即用；数据默认落在 exe 同级 guixudata\\。`n`n**本产物由 GitHub Actions 云端构建**（windows-latest，判据全绿后自动发布）。"
+          # 幂等：标签重推时 Release 已存在——create 失败就地跳过，
+          # upload --clobber 用同名资产原地顶掉旧的（真建不出来时 upload 会红，不掩盖）。
+          gh release create "${{ github.ref_name }}" --title "归墟 guixu ${{ github.ref_name }}" --notes $notes 2>$null
+          if ($LASTEXITCODE -ne 0) { Write-Host "Release ${{ github.ref_name }} 已存在，原地更新资产" }
+          gh release upload "${{ github.ref_name }}" "dist/guixu-${{ github.ref_name }}-windows-x64.exe" --clobber
         shell: pwsh
