@@ -31,6 +31,7 @@ import (
 	"guixu/internal/platform/windows/wifiprofiles"
 	"guixu/internal/spec"
 	product "guixu/internal/ui"
+	"guixu/internal/wechat"
 )
 
 // acceptanceWidths 是两档断点：窄（迷你窗口下限附近）与宽（常用桌面档）。
@@ -219,6 +220,9 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 			return newEnvironmentView(inv)
 		case spec.AppFrpc:
 			return frpcPage(pageLife, inv, root)
+		case spec.FeatureWechat:
+			// 验收桩服务：空账号账，页面只画空态；不触网（取码/轮询都是点击驱动）。
+			return wechatPage(inv, wechat.NewService(wechat.NewStore(filepath.Join(root, "state", "wechat.json")), filepath.Join(root, "wechat")))
 		case spec.FeatureWSL:
 			return newWslWorkspace(inv)
 		}

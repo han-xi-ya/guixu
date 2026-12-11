@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"guixu/internal/platform/windows/systemtools"
 	"guixu/internal/spec"
 	"guixu/internal/ui"
+	wx "guixu/internal/wechat"
 )
 
 // Version 是发布版本号。发布构建用 -ldflags "-X main.Version=vX.Y.Z" 注入，
@@ -317,6 +319,26 @@ func runGUI() error {
 	settings.Repo = repoURL        // 关于页仓库地址
 	settings.OnOpenRepo = procexec.OpenRelease
 	settings.OnCheckUpdate = selfUpdateCheck
+	// 微信机器人：账号账与受管附件目录都在数据根；监听随窗口起停。
+	wxSvc := wx.NewService(
+		wx.NewStore(filepath.Join(dataroot.Root(), "state", spec.FeatureWechat+".json")),
+		filepath.Join(dataroot.Root(), spec.FeatureWechat),
+	)
+	wxSvc.OpenFile = procexec.OpenFile
+	wxSvc.RevealFile = procexec.RevealFile
+	wxSvc.DownloadsDir = func() string {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		return filepath.Join(home, "Downloads")
+	}
+	wxSvc.OnUpdate = func() { invalidator.Invalidate() }
+	wxSvc.Start()
+	go func() {
+		<-appLife.Done()
+		wxSvc.StopAll()
+	}()
 	hostedKillPrefs = settings.Prefs // 强杀确认闸的"不再询问"名单与设置页同源同指针，改动即时生效
 	// 页表与正文路由与验收测试同源（special_pages.go）。
 	assembly := assembleSpecialPages(appLife, m, settings, shell, invalidator, func(id string, pageLife context.Context) func(vivaui.C) {
@@ -345,6 +367,8 @@ func runGUI() error {
 			return newEnvironmentView(invalidator)
 		case spec.AppFrpc:
 			return frpcPage(pageLife, invalidator, dataroot.Root())
+		case spec.FeatureWechat:
+			return wechatPage(invalidator, wxSvc)
 		case spec.FeatureWSL:
 			return newWslWorkspace(invalidator)
 		}

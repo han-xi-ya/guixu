@@ -80,10 +80,14 @@ func TestOnlySpecPackageMentionsSoftwareNames(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s 解析失败: %v", rel, err)
 		}
+		// 窄豁免：一个功能包**可以叫自己的名字**（`package wechat`、目录基名）。
+		// 这只放行与本文件所在目录基名完全相等的命中，跨功能引用（如 wechat 包里
+		// 提 keyviz）照抓不误——豁免的是"自称"，不是"互称"。
+		selfName := strings.ToLower(filepath.Base(dir))
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.Ident:
-				if knownSet[strings.ToLower(node.Name)] {
+				if knownSet[strings.ToLower(node.Name)] && strings.ToLower(node.Name) != selfName {
 					offenders = append(offenders, rel+": 标识符 "+node.Name)
 				}
 			case *ast.BasicLit:
@@ -94,7 +98,7 @@ func TestOnlySpecPackageMentionsSoftwareNames(t *testing.T) {
 				if err != nil {
 					return true
 				}
-				if knownSet[strings.ToLower(s)] {
+				if knownSet[strings.ToLower(s)] && strings.ToLower(s) != selfName {
 					offenders = append(offenders, rel+": 字符串 "+s)
 				}
 			}
@@ -137,6 +141,7 @@ var productDirs = []string{
 	"internal/platform/windows/singleinstance",
 	"internal/spec",
 	"internal/unpack", // 解包三道闸（ZipSlip / 炸弹 / 非常规条目）
+	"internal/wechat", // 微信机器人（协议与服务，软件名差异面的例外：它是功能不是托管家）
 	"internal/ui",
 	"tools/mkicon",
 }

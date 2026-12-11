@@ -23,6 +23,7 @@ const (
 	FeatureSysInfo    = "sysinfo"    // 系统信息档案
 	FeatureEnvCheck   = "envcheck"   // 开发环境检测
 	FeatureWSL        = "wsl"        // WSL 子系统
+	FeatureWechat     = "wechat"     // 微信机器人（iLink 网关）
 )
 
 // 非 spec.All() 登记、但装配层按 id 接线管理的软件 id。

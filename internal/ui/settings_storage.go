@@ -231,6 +231,7 @@ var storageDirs = [...]struct{ name, intent string }{
 	{"state", "账本 guixu.json + 偏好——唯一事实源，删了归墟就失忆"},
 	{"cache", "上游清单与安装器缓存；删了无害，会重新生成"},
 	{spec.AppPiik, "Piik 本机服务的配置与日志"},
+	{spec.FeatureWechat, "微信机器人的账号账与受管附件明文（打开过的入站文件）"},
 	{"taskbartb", "内置任务栏透明的工作副本"},
 	{"backups", "export-ledger 导出的账本快照（防丢）"},
 	{"logs", "归墟运行日志，一天一份"},
