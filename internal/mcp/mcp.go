@@ -2,19 +2,27 @@
 //
 // 三条包规（与 hanxi 的 MCP 接入同谱，但归墟面刻意收窄）：
 //
-//  1. 工具面只有**只读**两件：托管实况查询（guixu_hosted_status）与有界局域网
-//     发现（guixu_lan_scan）。没有任何安装/启停/删除/写配置的可调面——
-//     tools/list 里没有的东西，客户端永远调不到，这是编译期事实而非运行期约束。
-//     因此不需要 hanxi 那套 access.json 双闸授权；边界如实写进工具描述，
+//  1. 七工具面（tools/list 八枚名字，portkill 二段式一对）按风险排序：
+//     本机只读四件——托管实况（guixu_hosted_status）、工具链体检（guixu_envcheck）、
+//     软硬件档案（guixu_sysinfo）、自身日志回读（guixu_log_read）；
+//     出网探测两件——有界局域网发现（guixu_lan_scan）、单目标多端口
+//     TCP 探测（guixu_portscan，≤200 口、超时钳 3s）；
+//     破坏性族一件两段（guixu_portkill_prepare / _execute，默认全关：
+//     <数据根>/state/mcp-access.json 的 portkill 键 + 一次性确认 token +
+//     pid/路径/启动时间三指纹复核，系统关键进程与归墟自身永久拒杀）。
+//     没有安装/启停/删除/写配置的可调面——tools/list 里没有的东西，客户端
+//     永远调不到，这是编译期事实而非运行期约束；边界如实写进工具描述，
 //     由机主用客户端侧的工具许可把关。
 //  2. stdout 即协议通道。本包任何代码（含日志）不得写 os.Stdout：日志一律 stderr，
 //     协议错误经 server.WithErrorLogger 钉死 stderr。该纪律由 guards_test.go 的
 //     源码扫描守卫（与 hanxi 的 mcp.go 同策）。
 //  3. 与 GUI 主程序并存、零落盘。不进单实例锁、不迁移、不写任何数据文件：
 //     hosted_status 只读 ledger + spec + 进程快照（engine.PresencePass 一轮口径，
-//     各家的"跑没跑"说的是同一时刻）；lan_scan 只做可达性探测（ResolveIpNetEntry2
-//     邻接查表 + 对已发现设备的有界反查），不改本机与任何设备状态，但**属于出网
-//     动作**且结果含网络拓扑，工具描述如实声明。
+//     各家的"跑没跑"说的是同一时刻）；lan_scan / portscan 只做可达性探测，
+//     不改本机与任何设备状态，但**属于出网动作**且结果含网络信息，工具描述
+//     如实声明；log_read 只碰数据根 logs/ 下白名单文件名（os.Root 钉死目录，
+//     符号链接与 .. 都出不去）；portkill 的 token 与授权判定全在内存，
+//     授权文件只读不写。
 package mcp
 
 import (

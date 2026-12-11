@@ -127,7 +127,7 @@ guixu prune                    以生效版为锚清理旧版（--confirm 才删
 guixu spec [id]                看登记清单或单家的差异面
 guixu export-ledger --out f    导出账本（数据根内路径记成 <root>/相对）
 guixu import-ledger --in f     从快照补账（默认预览差异，--apply 只补缺）
-guixu mcp                      无头 stdio MCP server（只读两工具：托管实况 / 局域网发现）
+guixu mcp                      无头 stdio MCP server（七工具面，见下）
 guixu check                    工程自检（含发布产物体积预算）
 ```
 
@@ -158,6 +158,16 @@ go build -tags guixu_gui -trimpath -ldflags "-s -w -H=windowsgui -X main.Version
 `go build -trimpath -o build/guixu-cli.exe ./cmd/guixu`。
 
 Windows 构建自动链接 `assets/logo.ico` 多尺寸图标；替换图标后 `go generate ./cmd/guixu` 更新资源对象再构建（syso 已入库，云端直接用）。
+
+## MCP 接入
+
+`guixu mcp` 起一个 stdio MCP server，把归墟接进支持 MCP 的客户端：
+
+- **只读查询**：托管实况（装了什么/跑没跑）、环境体检（工具链版本）、软硬件档案（overview/full 两档）、自身运行日志回读（按日期/级别/关键字，锁死日志目录白名单）。
+- **有界出网**：局域网设备发现（每网卡 /24、全局 254 上限）、单目标端口探测（≤200 口、超时钳 3s）——结果含网络信息，工具描述如实申报。
+- **默认全关的端口查杀（二段式）**：`prepare` 侦察占用并签发 120 秒一次性令牌，`execute` 复核 pid+路径+启动时间三指纹后才结束进程；系统关键进程与归墟自身永久拒杀。需机主在数据根 `state/mcp-access.json` 写入 `{"portkill": true}` 才放行。
+
+stdout 即协议通道、日志只走 stderr；不进单实例锁、不写任何数据文件。`tools/list` 里没有的能力，客户端永远调不到——这是编译期事实。
 
 ## 边界与隐私
 

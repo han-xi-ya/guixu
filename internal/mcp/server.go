@@ -6,14 +6,24 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	winport "guixu/internal/platform/windows"
+	machineinfo "guixu/internal/platform/windows/sysinfo"
 )
 
 // 工具英文名（同 hanxi 契约：英文名 + 中文 description）。
-// 注册顺序即 tools/list 展示顺序 = 风险次序：纯本机的托管查询在前，
-// 出网的探测垫后；任何新增工具先过包规 1 的"会进云端模型上下文"审。
+// 注册顺序 = 风险次序声明：纯本机只读在前、出网探测居中、破坏性族压轴
+// （线上 tools/list 由 mcp-go 按名字典排序，注册序仍是代码里的阅读次序与
+// 审查锚点）；任何新增工具先过包规 1 的"会进云端模型上下文"审。
 const (
-	toolHostedStatus = "guixu_hosted_status"
-	toolLanScan      = "guixu_lan_scan"
+	toolHostedStatus    = "guixu_hosted_status"
+	toolEnvcheck        = "guixu_envcheck"
+	toolSysinfo         = "guixu_sysinfo"
+	toolLogRead         = "guixu_log_read"
+	toolLanScan         = "guixu_lan_scan"
+	toolPortscan        = "guixu_portscan"
+	toolPortkillPrepare = "guixu_portkill_prepare"
+	toolPortkillExecute = "guixu_portkill_execute"
 )
 
 // Deps 是 MCP server 的全部外联依赖（构造注入，单测以假件驱动全链路）。
@@ -24,9 +34,19 @@ type Deps struct {
 	Version string
 	// Neighbors 为 nil 时接真 Windows 邻接通道；单测注入假邻居表。
 	Neighbors lanBackend
+	// Env 为 nil 时接 detect 包自注册表；单测注入假探测器。
+	Env envDetector
+	// Machine 为 nil 时接 sysinfo 真快照；单测注入假档案。
+	Machine func() machineinfo.Report
+	// PortProbe 为 nil 时接 winport.Scan 真拨号；单测注入假汇总。
+	PortProbe portScanFunc
+	// Release 为 nil 时接 porttable+procguard+procexec 真装配；单测注入假件。
+	Release portRelease
+	// Tokens 为 nil 时按生产 TTL 现建（token 只活在内存里，进程亡即散）。
+	Tokens *killTokens
 }
 
-// NewMCPServer 组两工具的工具面并返回可服务的实例。
+// NewMCPServer 组七工具面（八枚名字，portkill 为二段式一对）并返回可服务的实例。
 func NewMCPServer(deps Deps) *server.MCPServer {
 	version := deps.Version
 	if version == "" {
@@ -36,12 +56,38 @@ func NewMCPServer(deps Deps) *server.MCPServer {
 	if nb == nil {
 		nb = windowsLAN{}
 	}
+	env := deps.Env
+	if env == nil {
+		env = packageEnv{}
+	}
+	machine := deps.Machine
+	if machine == nil {
+		machine = machineinfo.Snapshot
+	}
+	probe := deps.PortProbe
+	if probe == nil {
+		probe = winport.Scan
+	}
+	rel := deps.Release
+	if rel == nil {
+		rel = windowsRelease{}
+	}
+	tokens := deps.Tokens
+	if tokens == nil {
+		tokens = newKillTokens(portkillTokenTTL, nil)
+	}
 	srv := server.NewMCPServer("guixu", version,
 		server.WithToolCapabilities(false),
 		server.WithRecovery(),
 	)
 	srv.AddTool(hostedStatusTool(), hostedStatusHandler(deps.OwnRoot))
+	srv.AddTool(envcheckTool(), envcheckHandler(env))
+	srv.AddTool(sysinfoTool(), sysinfoHandler(machine))
+	srv.AddTool(logReadTool(), logsHandler(deps.OwnRoot))
 	srv.AddTool(lanScanTool(), lanScanHandler(nb))
+	srv.AddTool(portscanTool(), portscanHandler(probe))
+	srv.AddTool(portkillPrepareTool(), portkillPrepareHandler(deps.OwnRoot, rel, tokens))
+	srv.AddTool(portkillExecuteTool(), portkillExecuteHandler(deps.OwnRoot, rel, tokens))
 	return srv
 }
 

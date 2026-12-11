@@ -6,10 +6,15 @@ import (
 	"encoding/json"
 	"io"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mark3labs/mcp-go/server"
+
+	"guixu/internal/environment/detect"
+	winport "guixu/internal/platform/windows"
+	machineinfo "guixu/internal/platform/windows/sysinfo"
 )
 
 // jsonrpcFrame 是 stdio 帧的通用壳（newline-delimited JSON-RPC 2.0）。
@@ -26,7 +31,7 @@ type jsonrpcFrame struct {
 }
 
 // TestStdioFrameSmoke 帧级冒烟：内存管道跑 initialize → tools/list →
-// 两工具各调一发，断言工具名、结果信封与错误语义。
+// 抽几枚工具各调一发，断言工具面（名字与风险次序）、结果信封与错误语义。
 func TestStdioFrameSmoke(t *testing.T) {
 	fake := &fakeLAN{
 		links: []scanLink{{Name: "WLAN", LUID: 9, Local: netip.MustParseAddr("192.168.50.20"),
@@ -34,7 +39,20 @@ func TestStdioFrameSmoke(t *testing.T) {
 		macs:  map[string]string{"192.168.50.1": "02:00:00:00:50:01"},
 		names: map[string]string{"192.168.50.1": "router.home"},
 	}
-	srv := NewMCPServer(Deps{OwnRoot: t.TempDir(), Version: "smoke", Neighbors: fake})
+	root := t.TempDir() // 无 state/mcp-access.json：portkill 面必须停在授权闸外
+	rel := &fakeRelease{}
+	srv := NewMCPServer(Deps{
+		OwnRoot: root, Version: "smoke", Neighbors: fake,
+		Env: &fakeEnv{all: []detect.ToolInfo{{Name: "git", Status: detect.StatusInstalled, Version: "2.47.0"}}},
+		Machine: func() machineinfo.Report {
+			return machineinfo.Report{Machine: machineinfo.MachineInfo{Hostname: "SMOKE"}}
+		},
+		PortProbe: func(context.Context, string, []int, winport.ScanOptions, func(winport.PortResult)) (winport.Summary, error) {
+			return winport.Summary{Target: "ghost", Scanned: 0}, nil
+		},
+		Release: rel,
+		Tokens:  newKillTokens(portkillTokenTTL, nil),
+	})
 
 	reqR, reqW := io.Pipe() // 客户端 → server
 	respR, respW := io.Pipe()
@@ -96,7 +114,9 @@ func TestStdioFrameSmoke(t *testing.T) {
 	}
 	send(jsonrpcFrame{JSONRPC: "2.0", Method: "notifications/initialized"})
 
-	// 2) tools/list：恰好两枚工具名，顺序即风险次序（只读在前）。
+	// 2) tools/list：七工具面八枚名字（portkill 二段式一对）。线上次序由
+	// mcp-go 按名字典排布（server.handleListTools 自带排序）；风险次序是
+	// NewMCPServer 的注册序，帧级测试钉住"名字集合恰好如此、不多不少"。
 	send(jsonrpcFrame{JSONRPC: "2.0", ID: 2, Method: "tools/list"})
 	var listRes struct {
 		Tools []struct {
@@ -105,10 +125,17 @@ func TestStdioFrameSmoke(t *testing.T) {
 		} `json:"tools"`
 	}
 	mustResult(t, expect(2), &listRes)
-	if len(listRes.Tools) != 2 ||
-		listRes.Tools[0].Name != toolHostedStatus ||
-		listRes.Tools[1].Name != toolLanScan {
-		t.Fatalf("工具面不对：%+v", listRes.Tools)
+	wantTools := []string{
+		toolEnvcheck, toolHostedStatus, toolLanScan, toolLogRead,
+		toolPortkillExecute, toolPortkillPrepare, toolPortscan, toolSysinfo, // 字典序 = 线上序
+	}
+	if len(listRes.Tools) != len(wantTools) {
+		t.Fatalf("工具面数量不对：%+v", listRes.Tools)
+	}
+	for i, name := range wantTools {
+		if listRes.Tools[i].Name != name {
+			t.Fatalf("第 %d 枚应是 %s，got %+v", i, name, listRes.Tools)
+		}
 	}
 
 	// 3) guixu_hosted_status：空数据根 = 空账本，出空清单而非错误。
@@ -166,6 +193,21 @@ func TestStdioFrameSmoke(t *testing.T) {
 	if len(lanPayload.Devices) != 1 || lanPayload.Devices[0].IP != "192.168.50.1" ||
 		lanPayload.Devices[0].Name != "router.home" {
 		t.Errorf("假邻居没被发现：%+v", lanPayload.Devices)
+	}
+
+	// 5) guixu_portkill_prepare：授权文件缺席 → 指引错误（isError 信封，
+	// 不是协议错误帧），且后端假件一次都没被摸到（闸先于查询）。
+	send(jsonrpcFrame{JSONRPC: "2.0", ID: 5, Method: "tools/call", Params: map[string]any{
+		"name":      toolPortkillPrepare,
+		"arguments": map[string]any{"port": 12345},
+	}})
+	mustResult(t, expect(5), &callRes)
+	if !callRes.IsError || len(callRes.Content) == 0 ||
+		!strings.Contains(callRes.Content[0].Text, "未获机主授权") {
+		t.Fatalf("portkill 授权关着应给指引错误：%+v", callRes)
+	}
+	if rel.occupantsCalls != 0 {
+		t.Errorf("授权闸关着就不该读端口表，got occupantsCalls=%d", rel.occupantsCalls)
 	}
 
 	reqW.Close() // 拆掉 server 侧读端，Listen 收尾
