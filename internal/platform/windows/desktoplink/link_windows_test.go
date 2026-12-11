@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 	"unicode/utf16"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // readLink 直接解析 .lnk 二进制拿 TargetPath 与 Arguments。
@@ -72,6 +75,23 @@ func readLink(t *testing.T, link string) (string, string) {
 	return local, sd[3]
 }
 
+// longPath 展开 8.3 短名（runner 的 TEMP 常是 RUNNER~1，而 WScript 存
+// 的是展开后的长路径——不归一就是字符串假不等）。失败原样返回。
+func longPath(p string) string {
+	kernel32 := windows.NewLazySystemDLL("kernel32.dll")
+	proc := kernel32.NewProc("GetLongPathNameW")
+	wid, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return p
+	}
+	buf := make([]uint16, 8192)
+	n, _, _ := proc.Call(uintptr(unsafe.Pointer(wid)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 || int(n) >= len(buf) {
+		return p
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
 func TestDesktopLinkPointsToHostedExeAndDoesNotReplace(t *testing.T) {
 	dir := t.TempDir()
 	// "托管真身"用自造文件：os.Executable() 在 runner 上是 8.3 短路径
@@ -85,7 +105,7 @@ func TestDesktopLinkPointsToHostedExeAndDoesNotReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotTarget, gotArgs := readLink(t, link)
-	if filepath.Clean(gotTarget) != filepath.Clean(exe) {
+	if filepath.Clean(longPath(gotTarget)) != filepath.Clean(longPath(exe)) {
 		t.Fatalf("target=%q want %q", gotTarget, exe)
 	}
 	if gotArgs != "" {
@@ -101,7 +121,7 @@ func TestDesktopLinkPointsToHostedExeAndDoesNotReplace(t *testing.T) {
 	if err := Repoint(link, other); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := readLink(t, link); filepath.Clean(got) != filepath.Clean(other) {
+	if got, _ := readLink(t, link); filepath.Clean(longPath(got)) != filepath.Clean(longPath(other)) {
 		t.Fatalf("repoint target=%q want %q", got, other)
 	}
 	// 同名他人条目绝不覆盖（含 Repoint 只认 .lnk 的闸）。
