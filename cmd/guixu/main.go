@@ -37,6 +37,9 @@ var Version = "dev"
 // 署名是数据，由这里注入 ui.SettingsPanel.Copyright 上屏。
 const copyright = "Copyright © 2026 hanxi · 归墟（guixu）"
 
+// repoURL 是项目主页；关于页展示，用户报问题/取新版都从这里走。
+const repoURL = "https://github.com/han-xi-ya/guixu"
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "guixu:", err)
@@ -311,6 +314,7 @@ func runGUI() error {
 	settings := ui.NewSettings(dataroot.Root())
 	settings.Version = Version       // 关于页与 CLI 自述同一来源
 	settings.Copyright = copyright   // 版权署名（装配层注入，见其注释）
+	settings.Repo = repoURL          // 关于页仓库地址
 	hostedKillPrefs = settings.Prefs // 强杀确认闸的"不再询问"名单与设置页同源同指针，改动即时生效
 	// 页表与正文路由与验收测试同源（special_pages.go）。
 	assembly := assembleSpecialPages(appLife, m, settings, shell, invalidator, func(id string, pageLife context.Context) func(vivaui.C) {
