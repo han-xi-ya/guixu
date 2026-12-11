@@ -161,4 +161,4 @@ Windows 构建自动链接 `assets/logo.ico` 多尺寸图标；替换图标后 `
 
 ## 许可
 
-[MIT](LICENSE)
+MIT — Copyright © 2026 hanxi

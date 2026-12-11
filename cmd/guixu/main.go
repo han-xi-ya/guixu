@@ -31,6 +31,11 @@ import (
 // 「设置 → 关于与更新」与 CLI 自述都读它；裸 go build 得到 dev。
 var Version = "dev"
 
+// copyright 是"关于"页的版权署名。放在装配层而非界面包：
+// 运行时包的零依赖判据（legacy-free-runtime）扫的是引擎/界面等目录，
+// 署名是数据，由这里注入 ui.SettingsPanel.Copyright 上屏。
+const copyright = "Copyright © 2026 hanxi · 归墟（guixu）"
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "guixu:", err)
@@ -303,6 +308,7 @@ func runGUI() error {
 	defer wheel.close()
 	settings := ui.NewSettings(dataroot.Root())
 	settings.Version = Version       // 关于页与 CLI 自述同一来源
+	settings.Copyright = copyright   // 版权署名（装配层注入，见其注释）
 	hostedKillPrefs = settings.Prefs // 强杀确认闸的"不再询问"名单与设置页同源同指针，改动即时生效
 	// 页表与正文路由与验收测试同源（special_pages.go）。
 	assembly := assembleSpecialPages(appLife, m, settings, shell, invalidator, func(id string, pageLife context.Context) func(vivaui.C) {

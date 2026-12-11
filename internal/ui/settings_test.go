@@ -485,6 +485,9 @@ func TestVersionAndRootShown(t *testing.T) {
 	if !strings.Contains(text, "版本：未知") {
 		t.Errorf("没传版本号时该明写未登记：\n%s", text)
 	}
+	if strings.Contains(text, "Copyright") {
+		t.Errorf("没注入版权署名，屏面不许自己编：\n%s", text)
+	}
 	clickNode(t, d, gfx.RoleButton, "存储目录")
 	text = screenText(t, d)
 	if !strings.Contains(text, root) {
@@ -492,10 +495,14 @@ func TestVersionAndRootShown(t *testing.T) {
 	}
 
 	p.Version = "0.1.0"
+	p.Copyright = "Copyright © 2026 hanxi · 归墟（guixu）"
 	d = openSettings(t, p)
 	clickNode(t, d, gfx.RoleButton, "关于与更新")
 	if !strings.Contains(screenText(t, d), "版本 0.1.0") {
 		t.Errorf("版本号没上屏：\n%s", screenText(t, d))
+	}
+	if !strings.Contains(screenText(t, d), "Copyright © 2026 hanxi") {
+		t.Errorf("版权署名没上屏：\n%s", screenText(t, d))
 	}
 
 	// 没传 Home 时回落到 dataroot.Root()（口径只在 dataroot 一处，界面不许再算一遍）。

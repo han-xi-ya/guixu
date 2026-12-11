@@ -323,6 +323,10 @@ type SettingsPanel struct {
 	Home string
 	// Version 是归墟自己的版本号（装配层传；空 = 屏面明写"未登记"）。
 	Version string
+
+	// Copyright 是"关于"页的版权署名（装配层注入：判据 legacy-free-runtime
+	// 不许运行时包写死旧家字样，署名属装配层的数据）。
+	Copyright string
 	// Autostart 是开机自启的回读结果（装配层从平台层取来）。
 	Autostart AutostartView
 
@@ -505,6 +509,9 @@ func (p *SettingsPanel) aboutSection(c ui.C) {
 		ui.Wrap(c, "版本：未知")
 	} else {
 		ui.Wrap(c, "版本 "+p.Version)
+	}
+	if p.Copyright != "" {
+		ui.Wrap(c, p.Copyright).Muted()
 	}
 	if p.OnCheckUpdate == nil {
 		// 没接取数：明写为什么这里没有钮（纪律 3：能力可以裁，空白要自己说）。
