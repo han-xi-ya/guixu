@@ -93,6 +93,26 @@ func lineWith(t *testing.T, d *app.Driver, prefix string) string {
 	return ""
 }
 
+// waitText 轮询刷帧直到屏面出现 want（后台动作的结果经通道回流，
+// 界面每帧 drain 一次——测试也要按"下一帧才有结果"的节奏读屏）。
+func waitText(t *testing.T, d *app.Driver, want string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := d.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		text := screenText(t, d)
+		if strings.Contains(text, want) {
+			return text
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("屏面等不到 %q：\n%s", want, text)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestBoundaryStatementVisible(t *testing.T) {
 	p := NewSettings(t.TempDir())
 	d := openSettings(t, p)
@@ -324,10 +344,7 @@ func TestUpdateOutcomesTable(t *testing.T) {
 				t.Error("还没点检查更新就有结果了")
 			}
 			clickNode(t, d, gfx.RoleButton, "检查更新")
-			text := screenText(t, d)
-			if !strings.Contains(text, want.Text()) {
-				t.Errorf("点了检查更新后屏面没出现 %q：\n%s", want.Text(), text)
-			}
+			text := waitText(t, d, want.Text())
 			if !strings.Contains(text, "详情：测试补来的事实") {
 				t.Errorf("补充事实没上屏：\n%s", text)
 			}
@@ -513,6 +530,44 @@ func TestVersionAndRootShown(t *testing.T) {
 	q := &SettingsPanel{}
 	if q.Root() != dataroot.Root() {
 		t.Errorf("空 Home 没回落到 dataroot.Root()：%q", q.Root())
+	}
+}
+
+// 关于页：仓库行可打开可复制；检查更新走后台，点下先画"正在检查"，
+// 结果经通道回流——界面线程绝不替网络等（窗口不许假死）。
+func TestAboutRepoAndAsyncUpdate(t *testing.T) {
+	root := t.TempDir()
+	p := NewSettings(root)
+	p.Version = "0.1.0"
+	p.Repo = "https://github.com/han-xi-ya/guixu"
+	var opened string
+	p.OnOpenRepo = func(url string) error { opened = url; return nil }
+	gate := make(chan struct{})
+	p.OnCheckUpdate = func() (UpdateOutcome, string) {
+		<-gate
+		return UpdateAvailable, "最新 v9.9.9（当前 0.1.0）"
+	}
+	d := openSettings(t, p)
+	clickNode(t, d, gfx.RoleButton, "关于与更新")
+	text := screenText(t, d)
+	if !strings.Contains(text, "仓库：https://github.com/han-xi-ya/guixu") {
+		t.Fatalf("仓库地址没上屏：\n%s", text)
+	}
+	clickNode(t, d, gfx.RoleButton, "打开")
+	if opened != p.Repo {
+		t.Errorf("点打开没把地址递给回调：%q", opened)
+	}
+	if !strings.Contains(screenText(t, d), "已在系统浏览器打开") {
+		t.Errorf("打开结果没回话：\n%s", screenText(t, d))
+	}
+	clickNode(t, d, gfx.RoleButton, "检查更新")
+	if !strings.Contains(screenText(t, d), "正在检查发布源") {
+		t.Errorf("后台在跑时屏面该说正在检查：\n%s", screenText(t, d))
+	}
+	close(gate)
+	text = waitText(t, d, "有可用更新")
+	if !strings.Contains(text, "最新 v9.9.9") {
+		t.Errorf("详情没上屏：\n%s", text)
 	}
 }
 

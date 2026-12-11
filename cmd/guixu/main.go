@@ -312,9 +312,11 @@ func runGUI() error {
 	wheel.dark = shell.Dark
 	defer wheel.close()
 	settings := ui.NewSettings(dataroot.Root())
-	settings.Version = Version       // 关于页与 CLI 自述同一来源
-	settings.Copyright = copyright   // 版权署名（装配层注入，见其注释）
-	settings.Repo = repoURL          // 关于页仓库地址
+	settings.Version = Version     // 关于页与 CLI 自述同一来源
+	settings.Copyright = copyright // 版权署名（装配层注入，见其注释）
+	settings.Repo = repoURL        // 关于页仓库地址
+	settings.OnOpenRepo = procexec.OpenRelease
+	settings.OnCheckUpdate = selfUpdateCheck
 	hostedKillPrefs = settings.Prefs // 强杀确认闸的"不再询问"名单与设置页同源同指针，改动即时生效
 	// 页表与正文路由与验收测试同源（special_pages.go）。
 	assembly := assembleSpecialPages(appLife, m, settings, shell, invalidator, func(id string, pageLife context.Context) func(vivaui.C) {

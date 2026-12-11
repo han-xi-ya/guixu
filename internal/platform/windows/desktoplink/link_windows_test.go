@@ -6,36 +6,49 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
 
 // readLink 回读 .lnk 的 TargetPath 与 Arguments（WScript 能直接再载入它）。
+//
+// runner 上刚写完/改指完的 .lnk 会撞 Defender 实时扫描与 COM 的读写竞态，
+// 第一口可能读出**空 shortcut**（CreateShortcut 对看不见完成写入的文件返回空对象）。
+// 空结果不是事实，是还没就位——有界重试到非空或超时。
 func readLink(t *testing.T, link string) (string, string) {
 	t.Helper()
 	system, err := windows.GetSystemDirectory()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command",
-		`$ErrorActionPreference='Stop';$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:GX_LINK);$s.TargetPath;$s.Arguments`)
-	cmd.Env = append(os.Environ(), "GX_LINK="+link)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("readback: %s, %v", out, err)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		cmd := exec.Command(filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command",
+			`$ErrorActionPreference='Stop';$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:GX_LINK);$s.TargetPath;$s.Arguments`)
+		cmd.Env = append(os.Environ(), "GX_LINK="+link)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("readback: %s, %v", out, err)
+		}
+		body := strings.TrimRight(string(out), "\r\n")
+		if body != "" || time.Now().After(deadline) {
+			target, args := body, ""
+			if i := strings.IndexByte(body, '\n'); i >= 0 {
+				target, args = body[:i], body[i+1:]
+			}
+			return target, args
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
-	body := strings.TrimRight(string(out), "\r\n")
-	target, args := body, ""
-	if i := strings.IndexByte(body, '\n'); i >= 0 {
-		target, args = body[:i], body[i+1:]
-	}
-	return target, args
 }
 
 func TestDesktopLinkPointsToHostedExeAndDoesNotReplace(t *testing.T) {
 	dir := t.TempDir()
-	exe, err := os.Executable() // 拿一个真实绝对路径当"托管真身"
-	if err != nil {
+	// "托管真身"用自造文件：os.Executable() 在 runner 上是 8.3 短路径
+	// （RUNNER~1），WScript 存短读长的口径差会把断言拖进环境噪声。
+	exe := filepath.Join(dir, "hosted.exe")
+	if err := os.WriteFile(exe, []byte("MZ"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	link, err := createIn(dir, "测试 轻截", exe)

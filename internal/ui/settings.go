@@ -20,6 +20,7 @@ package ui
 import (
 	"fmt"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
 	"guixu/internal/dataroot"
@@ -337,6 +338,8 @@ type SettingsPanel struct {
 	OnOpenDataDir func(root string) error
 	// OnCheckUpdate 查一次上游更新，返回六档之一 + 补充事实。
 	OnCheckUpdate func() (UpdateOutcome, string)
+	// OnOpenRepo 用系统浏览器打开仓库主页（装配层注入平台回调；nil = 只给复制）。
+	OnOpenRepo func(url string) error
 	// OnSetAutostart 开/关自启（写注册表在平台层，界面只投递意图）。
 	OnSetAutostart func(enable bool) error
 	// OnEnsureSelfLink 在桌面建/改指归墟自己的快捷方式，返回落位路径。
@@ -364,8 +367,14 @@ type SettingsPanel struct {
 	saved string
 	// note 是最近一次按钮动作的结果话术（开目录失败、自启投递结果…）。
 	note string
+	// repoNote 是仓库行（打开/复制）的最近结果话术。
+	repoNote string
 	// update 是最近一次检查更新的结果。
 	update *UpdateResult
+	// updateBusy/updateCh 是异步检查的现场：钮点下先画"正在检查"，
+	// 网络在后台跑完经通道回流（界面线程不等网络，与重测体积同一手法）。
+	updateBusy bool
+	updateCh   chan UpdateResult
 }
 
 // NewSettings 读偏好并造设置屏面。
@@ -517,16 +526,44 @@ func (p *SettingsPanel) aboutSection(c ui.C) {
 		ui.Wrap(c, p.Copyright).Muted()
 	}
 	if p.Repo != "" {
-		ui.Wrap(c, "仓库："+p.Repo).Muted()
+		// 仓库行：地址 + 打开（浏览器）+ 复制（剪贴板）。两个动作都走注入/平台，
+		// 结果话术落在行尾灰字，失败不弹任何窗。
+		ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+			ui.Text(c, "仓库："+p.Repo).Muted().Grow(1).Ellipsis()
+			if p.OnOpenRepo != nil && button(c.Key("repo-open"), "打开", buttonInline).Outline().Clicked() {
+				if err := p.OnOpenRepo(p.Repo); err != nil {
+					p.repoNote = "无法打开仓库：" + err.Error()
+				} else {
+					p.repoNote = "已在系统浏览器打开"
+				}
+			}
+			if button(c.Key("repo-copy"), "复制", buttonInline).Outline().Clicked() {
+				if err := app.SetClipboardText(p.Repo); err != nil {
+					p.repoNote = "复制失败：" + err.Error()
+				} else {
+					p.repoNote = "已复制仓库地址"
+				}
+			}
+		})
+		if p.repoNote != "" {
+			ui.Wrap(c, p.repoNote).Muted()
+		}
 	}
 	if p.OnCheckUpdate == nil {
 		// 没接取数：明写为什么这里没有钮（纪律 3：能力可以裁，空白要自己说）。
 		ui.Wrap(c, "更新检查不可用。").Muted()
 		return
 	}
-	if button(c, "检查更新", buttonPrimary).Clicked() {
-		outcome, detail := p.OnCheckUpdate()
-		p.update = &UpdateResult{Outcome: outcome, Detail: detail}
+	if button(c, "检查更新", buttonPrimary).Disabled(p.updateBusy).Clicked() {
+		p.startUpdate()
+	}
+	select {
+	case r := <-p.updateCh:
+		p.update, p.updateBusy, p.updateCh = &r, false, nil
+	default:
+	}
+	if p.updateBusy {
+		ui.Wrap(c, "正在检查发布源…").Muted()
 	}
 	if p.update == nil {
 		return
@@ -542,6 +579,26 @@ func (p *SettingsPanel) aboutSection(c ui.C) {
 	if r.Detail != "" {
 		ui.Wrap(c, "详情："+r.Detail).Muted()
 	}
+}
+
+// startUpdate 把一次检查更新投到后台：网络在装配层回调里跑，界面线程不等它。
+// 结果经通道回流，StorageInvalidate 刷帧（与存储重测同一手法）；
+// 回调若从别的窗口生命周期来，重复点由 updateBusy 挡下。
+func (p *SettingsPanel) startUpdate() {
+	if p.updateBusy || p.OnCheckUpdate == nil {
+		return
+	}
+	ch := make(chan UpdateResult, 1)
+	p.updateCh, p.updateBusy = ch, true
+	invalidate := p.StorageInvalidate
+	check := p.OnCheckUpdate
+	go func() {
+		outcome, detail := check()
+		ch <- UpdateResult{Outcome: outcome, Detail: detail}
+		if invalidate != nil {
+			invalidate()
+		}
+	}()
 }
 
 // autostartSection 画开机自启的**回读**三档（+ 可选的两颗钮）。
