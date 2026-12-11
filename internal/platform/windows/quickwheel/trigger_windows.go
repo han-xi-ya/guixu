@@ -170,7 +170,10 @@ func (s *wheelStroke) finish() { currentStroke.CompareAndSwap(s, nil) }
 func triggerHook(code int32, msg, param uintptr) uintptr {
 	if code == 0 {
 		if g := triggerActive.Load(); g != nil {
-			m := (*triggerMouseData)(unsafe.Pointer(param))
+			// param 是钩子传进来的 MSLLHOOKSTRUCT*（uintptr 形态）。
+			// 走"取变量地址再解引用"的惯用法：位级等价，且 vet 认可
+			// （直接 unsafe.Pointer(param) 会被 unsafeptr 判成生命周期误用）。
+			m := *(**triggerMouseData)(unsafe.Pointer(&param))
 			// Allow same-integrity pointer tools (including accessibility input),
 			// but never launch from lower-integrity injected gestures.
 			const lowerIntegrityInjected = 0x02 // LLMHF_LOWER_IL_INJECTED
