@@ -39,19 +39,23 @@ func newTaskbarView(root string, inv *vivaapp.Invalidator) func(vivaui.C) {
 
 func taskbarView(mgr taskbarController, inv *vivaapp.Invalidator) func(vivaui.C) {
 	var current taskbartb.Status
-	var probe ipJob[taskbartb.Status]  // 状态侦查（进页首查 + 手动刷新）
-	var act ipJob[taskbartb.Status]    // 启动/停止/应用配置在途
-	var last string                    // 上一次动作的如实结果文案
+	var probe ipJob[taskbartb.Status]   // 状态侦查（进页首查 + 手动刷新）
+	var act ipJob[taskbartb.Status]     // 启动/停止/应用配置在途
+	var last string                     // 上一次动作的如实结果文案
 	var modes = taskbartb.ModeOptions() // 档位数值与文案由平台层给出
+	var trayModes = taskbartb.TrayModeOptions()
 
 	// 外观配置表单：进页读一次盘上生效值，应用后重读对齐落盘形状。
 	var cfgDisk taskbartb.Config
 	var cfgLoaded bool
 	var cfgErr string
-	var cfgBad string         // 表单校验错（未提交）
+	var cfgBad string // 表单校验错（未提交）
 	var loadJob ipJob[taskbartb.Config]
 	var modeSel = modes[0]
 	var opacityText, colorText string
+	var traySel = trayModes[0]
+	var trayOpacityText, trayColorText string
+	var quickFollow bool
 
 	refresh := func() {
 		probe.restart(inv.Invalidate, 10*time.Second, func(context.Context) (taskbartb.Status, error) {
@@ -83,9 +87,17 @@ func taskbarView(mgr taskbarController, inv *vivaapp.Invalidator) func(vivaui.C)
 			cfgErr = ""
 			opacityText = strconv.Itoa(cfgDisk.Opacity)
 			colorText = cfgDisk.Color
+			trayOpacityText = strconv.Itoa(cfgDisk.TrayOpacity)
+			trayColorText = cfgDisk.TrayColor
+			quickFollow = cfgDisk.QuickSettingsFollow
 			for _, o := range modes {
 				if o.Value == cfgDisk.Mode {
 					modeSel = o
+				}
+			}
+			for _, o := range trayModes {
+				if o.Value == cfgDisk.TrayMode {
+					traySel = o
 				}
 			}
 		}
@@ -187,26 +199,52 @@ func taskbarView(mgr taskbarController, inv *vivaapp.Invalidator) func(vivaui.C)
 							vivaui.TextField(c.Key("taskbar-color"), &colorText, "底色", "#RRGGBB").Width(140).Disabled(working)
 						})
 					})
-					vivaui.Wrap(c, fmt.Sprintf("盘上生效值：%s · 不透明度 %s · 底色 %s。全透明和模糊不使用底色。",
-						modeText(modes, cfgDisk.Mode), taskbartb.OpacityText(cfgDisk.Opacity), cfgDisk.Color)).FillWidth().Muted()
+					vivaui.Flow(c).FillWidth().Gap(10).Items(vivaui.Center).Children(func() {
+						vivaui.Column(c).Gap(4).Children(func() {
+							vivaui.Text(c, "托盘面板外观 · 仅 Win11").Bold()
+							vivaui.Select(c.Key("taskbar-tray-mode"), &traySel, trayModes, func(v taskbartb.ModeOption) string { return v.Label }).Width(130).Disabled(working)
+						})
+						vivaui.Column(c).Gap(4).Children(func() {
+							vivaui.Text(c, "托盘不透明度 · 0 到 100").Bold()
+							vivaui.TextField(c.Key("taskbar-tray-opacity"), &trayOpacityText, "托盘不透明度", "0–100").Width(120).Disabled(working)
+						})
+						vivaui.Column(c).Gap(4).Children(func() {
+							vivaui.Text(c, "托盘底色 · #RRGGBB").Bold()
+							vivaui.TextField(c.Key("taskbar-tray-color"), &trayColorText, "托盘底色", "#RRGGBB").Width(140).Disabled(working)
+						})
+						vivaui.Checkbox(c.Key("taskbar-quick-follow"), &quickFollow, "快速设置面板跟随托盘")
+					})
+					vivaui.Wrap(c, fmt.Sprintf("盘上生效值：任务栏 %s · 不透明度 %s · 底色 %s；托盘 %s · 不透明度 %s · 底色 %s · 快速设置%s。全透明和模糊不使用底色；托盘选「跟随任务栏」时不使用托盘的不透明度与底色。",
+						modeText(modes, cfgDisk.Mode), taskbartb.OpacityText(cfgDisk.Opacity), cfgDisk.Color,
+						modeText(trayModes, cfgDisk.TrayMode), taskbartb.OpacityText(cfgDisk.TrayOpacity), cfgDisk.TrayColor,
+						map[bool]string{true: "跟随", false: "不跟随"}[cfgDisk.QuickSettingsFollow])).FillWidth().Muted()
 					vivaui.Flow(c).FillWidth().Gap(8).Items(vivaui.Center).Children(func() {
 						if vivaui.Button(c.Key("taskbar-apply"), "应用并重启生效").Disabled(working).Clicked() {
 							draft := cfgDisk
 							draft.Mode = modeSel.Value
 							draft.Color = colorText
+							draft.TrayMode = traySel.Value
+							draft.TrayColor = trayColorText
+							draft.QuickSettingsFollow = quickFollow
 							op, err := strconv.Atoi(strings.TrimSpace(opacityText))
 							if err != nil {
 								cfgBad = "不透明度要填 0 到 100 的整数"
 							} else {
 								draft.Opacity = op
-								if verr := taskbartb.Validate(draft); verr != nil {
-									cfgBad = verr.Error()
+								top, terr := strconv.Atoi(strings.TrimSpace(trayOpacityText))
+								if terr != nil {
+									cfgBad = "托盘不透明度要填 0 到 100 的整数"
 								} else {
-									cfgBad = ""
-									last = ""
-									act.start(inv.Invalidate, 30*time.Second, func(context.Context) (taskbartb.Status, error) {
-										return mgr.ApplyConfig(draft)
-									})
+									draft.TrayOpacity = top
+									if verr := taskbartb.Validate(draft); verr != nil {
+										cfgBad = verr.Error()
+									} else {
+										cfgBad = ""
+										last = ""
+										act.start(inv.Invalidate, 30*time.Second, func(context.Context) (taskbartb.Status, error) {
+											return mgr.ApplyConfig(draft)
+										})
+									}
 								}
 							}
 						}

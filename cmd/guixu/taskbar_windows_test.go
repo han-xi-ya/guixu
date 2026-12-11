@@ -178,7 +178,7 @@ func TestTaskbarConfigFormRoundTrip(t *testing.T) {
 		}
 	}
 	settle("外观配置")
-	settle("盘上生效值：亚克力 · 不透明度 40% · 底色 #112233")
+	settle("盘上生效值：任务栏 亚克力 · 不透明度 40% · 底色 #112233；托盘 不自定义 · 不透明度 0% · 底色 #000000 · 快速设置不跟随")
 	clickHit(t, d, "应用并重启生效")
 	settle("上次操作：配置已写入；当前未在运行，下次启动生效（桩）")
 	stub.mu.Lock()
@@ -188,5 +188,9 @@ func TestTaskbarConfigFormRoundTrip(t *testing.T) {
 	}
 	if stub.applied[0].Mode != 2 || stub.applied[0].Opacity != 40 || stub.applied[0].Color != "#112233" {
 		t.Fatalf("表单送出去的口径变了：%+v", stub.applied[0])
+	}
+	// 托盘三件 + 快速设置跟随：未手改也必须原样往返（漏接一条就是回归）。
+	if stub.applied[0].TrayMode != -1 || stub.applied[0].TrayOpacity != 0 || stub.applied[0].TrayColor != "#000000" || stub.applied[0].QuickSettingsFollow {
+		t.Fatalf("托盘口径没走表单：%+v", stub.applied[0])
 	}
 }

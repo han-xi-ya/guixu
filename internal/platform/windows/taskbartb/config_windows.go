@@ -41,46 +41,46 @@ var iniTemplate []byte
 // [Version].Ver）刻意**不进结构**——INI 自己声明"请不要手动修改"，归墟原样
 // 透传、绝不代改。
 type Config struct {
-	Mode          int    // 平时外观：0=全透明 1=模糊 2=亚克力 3=纯色 4=系统默认
-	Color         string // 任务栏底色，#RRGGBB
-	Opacity       int    // 平时不透明度 0-100（0 = 完全透明）
-	MaximizedMode int    // 有窗口最大化时的外观：-1=不改变，其余同 Mode
-	MaximizedOpacity int // 有窗口最大化时的不透明度 0-100
-	MaximizedOverlap bool // 窗口挡住任务栏时是否也用"最大化时"外观
-	AutoReapply       bool // 资源管理器重启后自动重新应用
-	PauseOnFullscreen bool // 全屏程序在前台时暂停
-	RestoreOnExit     bool // 退出时恢复系统默认外观
-	Win11ModuleDisabled bool // Win11 模块是否已被自动停用
-	AutoWhiteText     bool   // 透明时自动把任务栏文字设为白色
-	TrayMode          int    // 仅 Win11：托盘面板外观，-1=不使用，其余同 Mode
-	TrayOpacity       int    // 仅 Win11：托盘面板不透明度 0-100
-	TrayColor         string // 仅 Win11：托盘面板底色 #RRGGBB
-	TaskbarOverflowFollow  bool // 仅 Win11：溢出面板跟随任务栏"平时"外观
-	QuickSettingsFollow    bool // 仅 Win11：快速设置面板跟随托盘面板外观
-	QuickSettingsWhiteText bool // 仅 Win11：快速设置面板透明/偏深时用白色文字
-	PanelOverWindow        int  // 仅 Win11：面板后面有窗口时的外观 0-3
-	Log                    bool // 是否写 TaskbarTB.log
-	HideTrayIcon           bool // 是否隐藏 TaskbarTB 自身托盘图标
-	StartMenuNormal        bool // 仅 Win10：打开开始菜单等时任务栏暂复系统外观
+	Mode                   int    // 平时外观：0=全透明 1=模糊 2=亚克力 3=纯色 4=系统默认
+	Color                  string // 任务栏底色，#RRGGBB
+	Opacity                int    // 平时不透明度 0-100（0 = 完全透明）
+	MaximizedMode          int    // 有窗口最大化时的外观：-1=不改变，其余同 Mode
+	MaximizedOpacity       int    // 有窗口最大化时的不透明度 0-100
+	MaximizedOverlap       bool   // 窗口挡住任务栏时是否也用"最大化时"外观
+	AutoReapply            bool   // 资源管理器重启后自动重新应用
+	PauseOnFullscreen      bool   // 全屏程序在前台时暂停
+	RestoreOnExit          bool   // 退出时恢复系统默认外观
+	Win11ModuleDisabled    bool   // Win11 模块是否已被自动停用
+	AutoWhiteText          bool   // 透明时自动把任务栏文字设为白色
+	TrayMode               int    // 仅 Win11：托盘面板外观，-1=不使用，其余同 Mode
+	TrayOpacity            int    // 仅 Win11：托盘面板不透明度 0-100
+	TrayColor              string // 仅 Win11：托盘面板底色 #RRGGBB
+	TaskbarOverflowFollow  bool   // 仅 Win11：溢出面板跟随任务栏"平时"外观
+	QuickSettingsFollow    bool   // 仅 Win11：快速设置面板跟随托盘面板外观
+	QuickSettingsWhiteText bool   // 仅 Win11：快速设置面板透明/偏深时用白色文字
+	PanelOverWindow        int    // 仅 Win11：面板后面有窗口时的外观 0-3
+	Log                    bool   // 是否写 TaskbarTB.log
+	HideTrayIcon           bool   // 是否隐藏 TaskbarTB 自身托盘图标
+	StartMenuNormal        bool   // 仅 Win10：打开开始菜单等时任务栏暂复系统外观
 }
 
 // DefaultConfig 是"软件刚出厂"的一档：与实测样本（1.52 新建时自写的默认值）逐项一致。
 func DefaultConfig() Config {
 	return Config{
-		Mode:                0,
-		Color:               "#000000",
-		Opacity:             0,
-		MaximizedMode:       -1,
-		MaximizedOpacity:    0,
-		MaximizedOverlap:    true,
-		AutoReapply:         true,
-		PauseOnFullscreen:   false,
-		RestoreOnExit:       true,
-		Win11ModuleDisabled: false,
-		AutoWhiteText:       true,
-		TrayMode:            -1,
-		TrayOpacity:         0,
-		TrayColor:           "#000000",
+		Mode:                   0,
+		Color:                  "#000000",
+		Opacity:                0,
+		MaximizedMode:          -1,
+		MaximizedOpacity:       0,
+		MaximizedOverlap:       true,
+		AutoReapply:            true,
+		PauseOnFullscreen:      false,
+		RestoreOnExit:          true,
+		Win11ModuleDisabled:    false,
+		AutoWhiteText:          true,
+		TrayMode:               -1,
+		TrayOpacity:            0,
+		TrayColor:              "#000000",
 		TaskbarOverflowFollow:  true,
 		QuickSettingsFollow:    false,
 		QuickSettingsWhiteText: false,
@@ -105,6 +105,20 @@ func ModeOptions() []ModeOption {
 		{2, "亚克力"},
 		{3, "纯色"},
 		{4, "系统默认"},
+	}
+}
+
+// TrayModeOptions 返回托盘面板外观（TrayMode）的全部合法档位。
+// 口径 = 实测 INI 注释（仅 Win11）：-1=不使用，4=跟随任务栏——
+// 与任务栏本体的 Mode 表不同档，别混用。
+func TrayModeOptions() []ModeOption {
+	return []ModeOption{
+		{-1, "不自定义"},
+		{0, "全透明"},
+		{1, "模糊"},
+		{2, "亚克力"},
+		{3, "纯色"},
+		{4, "跟随任务栏"},
 	}
 }
 
@@ -188,14 +202,14 @@ func validColor(s string) bool {
 // iniDoc 是"原文行序列 + [Settings] 键索引"：序列化时原行原样写回，
 // 只有 setConfig 明确改过的键行会被重写。
 type iniDoc struct {
-	lines    []string
-	enc      int    // 检出编码，原样写回
-	nl       string // 检出换行，原样写回
-	keyLines map[string][]int // 小写键名 → [Settings] 内的行号（出现序）
-	keyText  map[string]string // 小写键名 → 文件里的原始拼写（首现）
-	keyValue map[string]string // 小写键名 → 末次出现的原值文本（后现者生效）
-	settingsAt int             // [Settings] 头行号；-1 = 没有这段
-	settingsEnd int            // [Settings] 段尾（下一段头行号或 len(lines)）
+	lines       []string
+	enc         int               // 检出编码，原样写回
+	nl          string            // 检出换行，原样写回
+	keyLines    map[string][]int  // 小写键名 → [Settings] 内的行号（出现序）
+	keyText     map[string]string // 小写键名 → 文件里的原始拼写（首现）
+	keyValue    map[string]string // 小写键名 → 末次出现的原值文本（后现者生效）
+	settingsAt  int               // [Settings] 头行号；-1 = 没有这段
+	settingsEnd int               // [Settings] 段尾（下一段头行号或 len(lines)）
 }
 
 const (
