@@ -29,9 +29,9 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 
 **桌面快捷方式口径**：托管软件管理页建的链**直指生效版本真身**（不经过归墟中转），归墟在 `state/desktop-links.json` 记账；换版本、装新版顶生效、卸载后自动跟链，链被手删则清账。机主自己放的同名快捷方式一律不覆盖、不改指。归墟本体的快捷方式在「设置 → 常规偏好 → 开机与退出」创建，重复点=改指当前 exe。
 
-**工作台** —— 托管状态、运行判定与批量操作：
+**工作台 · 模块目录** —— 托管软件与内置模块按类别一屏纵览：
 
-![工作台](assets/screenshots/gx-workbench.png)
+![工作台 模块目录](assets/screenshots/gx-workbench.png)
 
 **版本管理** —— 已装与上游版本同页并列，不可装的版本如实标原因：
 
@@ -110,7 +110,9 @@ guixudata\
 
 ## 命令行
 
-GUI 版（`-H=windowsgui`）双击只开窗口；终端交互用控制台版 `guixu-cli.exe`。
+**一个 exe 两用**：`guixu.exe` 无参开界面，带子命令即命令行。发布版按
+`-H=windowsgui` 链接（双击不闪黑窗）；从终端起它时，子命令入口会把输出
+自动接回父控制台，cmd/PowerShell 里照常出字。
 
 ```
 guixu install <id> [版本]      从上游自己装（--dry-run 只看计划，不写盘）
@@ -143,11 +145,12 @@ var ripgrep = GitHubPortable{
 ## 构建
 
 ```
-# GUI 发布版（双击无黑窗）
+# 发布版（唯一交付物：双击开界面，带子命令即命令行）
 go build -tags guixu_gui -trimpath -ldflags "-s -w -H=windowsgui -X main.Version=vX.Y.Z" -o build/guixu.exe ./cmd/guixu
-# 控制台版（终端交互）
-go build -trimpath -ldflags "-s -w -X main.Version=vX.Y.Z" -o build/guixu-cli.exe ./cmd/guixu
 ```
+
+工程自检 `guixu check` 只编进不带标签的开发构建（发布版不装验收工具）：
+`go build -trimpath -o build/guixu-cli.exe ./cmd/guixu`。
 
 Windows 构建自动链接 `assets/logo.ico` 多尺寸图标；替换图标后 `go generate ./cmd/guixu` 更新资源对象再构建。
 

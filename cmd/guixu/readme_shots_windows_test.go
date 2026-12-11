@@ -31,7 +31,7 @@ func TestReadmeScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	shots := []struct{ id, file, tab string }{
-		{"home", "gx-workbench.png", ""},
+		{"home", "gx-workbench.png", "模块目录"},
 		{"rufus", "gx-hosted.png", "版本管理"},
 		{spec.FeatureLan, "gx-network.png", ""},
 		{"settings", "gx-settings.png", ""},

@@ -20,6 +20,7 @@ import (
 	"guixu/internal/dataroot"
 	"guixu/internal/engine"
 	"guixu/internal/ledger"
+	gxwindows "guixu/internal/platform/windows"
 	"guixu/internal/platform/windows/procexec"
 	"guixu/internal/platform/windows/singleinstance"
 	"guixu/internal/platform/windows/systemtools"
@@ -47,6 +48,7 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return runGUI()
 	}
+	gxwindows.AttachParentConsole() // GUI 发布版从终端起：把输出接回父控制台（一体 exe）
 	switch args[0] {
 	case "export-ledger":
 		return runExportLedger(args[1:])
