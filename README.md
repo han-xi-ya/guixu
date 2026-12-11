@@ -144,6 +144,9 @@ var ripgrep = GitHubPortable{
 
 ## 构建
 
+**日常不需要本地构建**：推 `v*` 标签后，GitHub Actions 在 windows-latest 云端
+自检（判据全绿）→ 构建 → 自动发布 Release 附件。本地只想跑一下的话：
+
 ```
 # 发布版（唯一交付物：双击开界面，带子命令即命令行）
 go build -tags guixu_gui -trimpath -ldflags "-s -w -H=windowsgui -X main.Version=vX.Y.Z" -o build/guixu.exe ./cmd/guixu
@@ -152,7 +155,7 @@ go build -tags guixu_gui -trimpath -ldflags "-s -w -H=windowsgui -X main.Version
 工程自检 `guixu check` 只编进不带标签的开发构建（发布版不装验收工具）：
 `go build -trimpath -o build/guixu-cli.exe ./cmd/guixu`。
 
-Windows 构建自动链接 `assets/logo.ico` 多尺寸图标；替换图标后 `go generate ./cmd/guixu` 更新资源对象再构建。
+Windows 构建自动链接 `assets/logo.ico` 多尺寸图标；替换图标后 `go generate ./cmd/guixu` 更新资源对象再构建（syso 已入库，云端直接用）。
 
 ## 边界与隐私
 

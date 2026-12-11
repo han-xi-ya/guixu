@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: 自检（判据全绿才配发布）
+        run: |
+          go build ./...
+          go test ./internal/... ./cmd/guixu -count=1
+          go build -tags guixu_gui -trimpath -ldflags "-s -w -H=windowsgui -X main.Version=${{ github.ref_name }}" -o build/guixu.exe ./cmd/guixu
+          go build -trimpath -o build/guixu-cli.exe ./cmd/guixu
+          ./build/guixu-cli.exe check
+
+      - name: 发布 GitHub Release（单个便携 exe，不打包）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/guixu.exe "dist/guixu-${{ github.ref_name }}-windows-x64.exe" -Force
+          gh release create "${{ github.ref_name }}" `
+            "dist/guixu-${{ github.ref_name }}-windows-x64.exe" `
+            --title "归墟 guixu ${{ github.ref_name }}" `
+            --notes "单个 exe 的 Windows 工具箱：便携软件托管 + 桌面/开发/投屏/网络/系统模块。`n`n下载 guixu.exe 放到任意目录双击即用；数据默认落在 exe 同级 guixudata\\。`n`n**本产物由 GitHub Actions 云端构建**（windows-latest，判据全绿后自动发布）。"
+        shell: pwsh
