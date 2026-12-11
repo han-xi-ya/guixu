@@ -1,46 +1,75 @@
 package desktoplink
 
 import (
+	"encoding/binary"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
-
-	"golang.org/x/sys/windows"
+	"unicode/utf16"
 )
 
-// readLink 回读 .lnk 的 TargetPath 与 Arguments（WScript 能直接再载入它）。
+// readLink 直接解析 .lnk 二进制拿 TargetPath 与 Arguments。
 //
-// runner 上刚写完/改指完的 .lnk 会撞 Defender 实时扫描与 COM 的读写竞态，
-// 第一口可能读出**空 shortcut**（CreateShortcut 对看不见完成写入的文件返回空对象）。
-// 空结果不是事实，是还没就位——有界重试到非空或超时。
+// 不用 WScript 回读：runner 上 COM 对刚移动的 .lnk 会静默返回**空 shortcut**
+// （CreateShortcut 读不了就新建一个空的，exit 0，把断言拖进环境噪声——
+// 10 秒重试实测也救不回来）。.lnk 格式是公开的，自己解析最诚实。
 func readLink(t *testing.T, link string) (string, string) {
 	t.Helper()
-	system, err := windows.GetSystemDirectory()
+	b, err := os.ReadFile(link)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("readback: %v", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		cmd := exec.Command(filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command",
-			`$ErrorActionPreference='Stop';$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:GX_LINK);$s.TargetPath;$s.Arguments`)
-		cmd.Env = append(os.Environ(), "GX_LINK="+link)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("readback: %s, %v", out, err)
-		}
-		body := strings.TrimRight(string(out), "\r\n")
-		if body != "" || time.Now().After(deadline) {
-			target, args := body, ""
-			if i := strings.IndexByte(body, '\n'); i >= 0 {
-				target, args = body[:i], body[i+1:]
-			}
-			return target, args
-		}
-		time.Sleep(250 * time.Millisecond)
+	if len(b) < 76 || binary.LittleEndian.Uint32(b[:4]) != 0x0000004C {
+		t.Fatalf("%s 不是合法 .lnk（签名缺失）", link)
 	}
+	flags := binary.LittleEndian.Uint32(b[20:24])
+	off := 76
+	if flags&0x1 != 0 { // ItemIDList：长度字段**不含**自身 2 字节（MS-SHLLINK）
+		if off+2 > len(b) {
+			t.Fatal("截断的 IDList")
+		}
+		off += 2 + int(binary.LittleEndian.Uint16(b[off:off+2]))
+	}
+	local := ""
+	if flags&0x2 != 0 { // LinkInfo：0 尺寸 / 4 头尺寸 / 8 标志 / 12 卷偏移 / **16 本地路径偏移**
+		if off+20 > len(b) {
+			t.Fatal("截断的 LinkInfo")
+		}
+		size := int(binary.LittleEndian.Uint32(b[off : off+4]))
+		lb := int(binary.LittleEndian.Uint32(b[off+16 : off+20]))
+		if size <= 0 || off+size > len(b) || off+lb >= off+size {
+			t.Fatal("LinkInfo 越界")
+		}
+		s := off + lb
+		e := s
+		for e < off+size && b[e] != 0 {
+			e++
+		}
+		local = string(b[s:e]) // ANSI 本地路径；测试路径纯 ASCII
+		off += size
+	}
+	// StringData 依次：Name / RelativePath / WorkingDir / Arguments
+	var sd [4]string
+	for i := 0; i < 4; i++ {
+		if flags&(0x4<<i) == 0 {
+			continue
+		}
+		if off+2 > len(b) {
+			t.Fatal("截断的 StringData")
+		}
+		n := int(binary.LittleEndian.Uint16(b[off:off+2])) * 2
+		off += 2
+		if off+n > len(b) {
+			t.Fatal("StringData 越界")
+		}
+		units := make([]uint16, n/2)
+		for i := range units {
+			units[i] = binary.LittleEndian.Uint16(b[off+2*i : off+2*i+2])
+		}
+		sd[i] = string(utf16.Decode(units))
+		off += n
+	}
+	return local, sd[3]
 }
 
 func TestDesktopLinkPointsToHostedExeAndDoesNotReplace(t *testing.T) {
@@ -62,8 +91,13 @@ func TestDesktopLinkPointsToHostedExeAndDoesNotReplace(t *testing.T) {
 	if gotArgs != "" {
 		t.Fatalf("快捷方式不该带参数，got %q", gotArgs)
 	}
-	// 换指（版本切换跟链）：指到另一个路径。
-	other := filepath.Join(dir, "下一版.exe")
+	// 换指（版本切换跟链）：指到另一个**真实存在**的文件 ——
+	// runner 的 WScript 对不存在的 TargetPath 会存成空串（本机宽容，runner 严苛），
+	// 虚拟路径测不了真实回读口径。
+	other := filepath.Join(dir, "next.exe")
+	if err := os.WriteFile(other, []byte("MZ"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := Repoint(link, other); err != nil {
 		t.Fatal(err)
 	}
