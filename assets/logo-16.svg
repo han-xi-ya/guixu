@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 归墟 guixu 托盘/小尺寸图标 · 16x16 · 极限简化版
+     骨架：白色外环 + 深色内环（漩涡的最小可辨形），零渐变、零细线
+     16px 下浅色主题用深底；深色主题用浅底（见 README 品牌约定） -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="归墟 guixu">
+  <rect x="0" y="0" width="16" height="16" rx="3" fill="#062028"/>
+  <circle cx="8" cy="8" r="6" fill="#ffffff"/>
+  <circle cx="8" cy="8" r="3" fill="#0d5a70"/>
+  <circle cx="8" cy="8" r="1" fill="#04222e"/>
+</svg>

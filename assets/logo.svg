@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 归墟 guixu 主图标 · 256x256 · 百川汇流
+     意象：多条水脉从四方汇入一处深潭（《列子·汤问》「归墟者，百川之所归」）
+     纯几何矢量、零字体依赖、零外部资源 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="归墟 guixu">
+  <defs>
+    <!-- 底：深潭色，自上而下渐深
+         （**只能用 linearGradient** —— viva 的 SVG 编译器明确不支持 radialGradient，
+           编译时会直接报错，见 internal/assets/icons.go 的生成过程） -->
+    <linearGradient id="abyss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b3a4a"/>
+      <stop offset="100%" stop-color="#062028"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="url(#abyss)"/>
+
+  <!-- 四方水脉：三股白色曲线向中央汇聚，末端没入深潭 -->
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-width="17" opacity="0.92">
+    <!-- 西北来 -->
+    <path d="M44 52 C 88 66, 104 96, 120 122"/>
+    <!-- 东北来 -->
+    <path d="M212 52 C 168 66, 152 96, 136 122"/>
+    <!-- 下方来 -->
+    <path d="M128 208 C 128 178, 128 156, 128 134"/>
+  </g>
+
+  <!-- 中央漩涡：三层同心环，越内越暗，暗示深不见底 -->
+  <circle cx="128" cy="128" r="46" fill="#ffffff" opacity="0.95"/>
+  <circle cx="128" cy="128" r="30" fill="#0d5a70"/>
+  <circle cx="128" cy="128" r="16" fill="#04222e"/>
+</svg>

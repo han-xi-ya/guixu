@@ -1,0 +1,162 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	vivaui "github.com/vivaui/viva/ui"
+	"guixu/internal/ui"
+)
+
+func runPreferenceWindow(panel *ui.SettingsPanel, config app.Config, page vivaui.PageConfig) error {
+	p := struct {
+		*ui.SettingsPanel
+		*ui.GeneralPreferenceState
+	}{panel, new(ui.GeneralPreferenceState)}
+	unbind := panel.BindGeneralWindow(p.GeneralPreferenceState)
+	defer unbind()
+	root, err := os.OpenRoot(p.Root())
+	if os.IsNotExist(err) {
+		err = os.MkdirAll(p.Root(), 0700)
+		if err == nil {
+			root, err = os.OpenRoot(p.Root())
+		}
+	}
+	if err == nil {
+		defer root.Close()
+		err = root.MkdirAll("logs", 0700)
+	}
+	var logs *os.Root
+	if err == nil {
+		logs, err = root.OpenRoot("logs")
+	}
+	if err != nil {
+		p.LogError = "无法打开日志目录：" + err.Error()
+	}
+	if logs != nil {
+		defer logs.Close()
+		p.OnRetentionChanged = func() {
+			if err := pruneWindowLogs(logs, time.Now(), p.Prefs.RetentionDays()); err != nil {
+				p.LogError = "日志清理失败：" + err.Error()
+			} else {
+				p.LogError = ""
+			}
+		}
+		p.OnRetentionChanged()
+	}
+	record := func(event windowEvent) {
+		if logs == nil {
+			return
+		}
+		if err := writeWindowEvent(logs, time.Now(), event); err != nil {
+			p.LogError = "日志写入失败：" + err.Error()
+			fmt.Fprintln(os.Stderr, p.LogError)
+		}
+	}
+	var cancel func()
+	defer func() {
+		if cancel != nil {
+			cancel()
+		}
+	}()
+	return app.RunApplication(func(a *app.Application) error {
+		var w *app.Window
+		config.OnCloseRequest = func(allow func()) {
+			if p.TrayAvailable && p.Prefs.CloseToTray {
+				w.Hide()
+				record(windowHidden)
+			} else {
+				allow()
+			}
+		}
+		config.OnClosed = func() { record(windowClosed) }
+		if !app.HighContrast() {
+			configureCaption(&config, &page)
+		}
+		var err error
+		w, err = vivaui.OpenWindow(a, config, page)
+		if err != nil {
+			return err
+		}
+		restore := func() {
+			hidden := w.Hidden()
+			w.Show()
+			if hidden {
+				record(windowRestored)
+			}
+		}
+		_, err = a.AddStatusItem(app.StatusItemConfig{
+			Tooltip: "归墟", Icon: app.StatusIcon{Size: config.Icon.Size, RGBA: config.Icon.RGBA},
+			OnClick: func(app.StatusClick) { restore() },
+			Menu: func() []app.MenuItem {
+				return []app.MenuItem{
+					{ID: "restore", Title: "恢复窗口", OnSelect: restore},
+					{ID: "quit", Title: "退出归墟", OnSelect: a.Quit},
+				}
+			},
+		})
+		p.TrayAvailable = err == nil
+		if err != nil {
+			p.TrayError = err.Error()
+		}
+		page.Invalidator.Invalidate()
+		record(windowOpened)
+		if logs != nil {
+			var schedule func()
+			schedule = func() {
+				now := time.Now()
+				y, m, d := now.Date()
+				next := time.Date(y, m, d+1, 0, 0, 0, 0, now.Location())
+				cancel = a.PostAfter(next.Sub(now), func() { p.OnRetentionChanged(); page.Invalidator.Invalidate(); schedule() })
+			}
+			schedule()
+		}
+		return nil
+	})
+}
+
+func configureCaption(config *app.Config, page *vivaui.PageConfig) {
+	const height = 32
+	config.WindowMode, config.TitlebarHeight = app.WindowCustomTitlebar, height
+	config.WindowBorderColor = func() app.Color {
+		bg := page.Theme.Background
+		return app.Color{Red: float64(bg.Red), Green: float64(bg.Green), Blue: float64(bg.Blue), Alpha: 1}
+	}
+	config.WindowControls = func() app.WindowControlsStyle {
+		t := page.Theme
+		return app.WindowControlsStyle{Foreground: t.Foreground, Hover: t.Hover, Pressed: t.Accent,
+			Minimize: "最小化", Maximize: "最大化", Restore: "还原", CloseName: "关闭"}
+	}
+	icon := captionIcon(config.Icon)
+	body := page.View
+	page.View = func(c vivaui.C) {
+		vivaui.Column(c).Fill().Background(c.Theme().Background).Children(func() {
+			ui.WindowCaption(c, height, icon)
+			vivaui.Column(c).FillWidth().Basis(0).Grow(1).Children(func() { body(c) })
+		})
+	}
+}
+
+// Keep only a small premultiplied BGRA image for the caption, not another full-size icon.
+func captionIcon(icon app.WindowIcon) gfx.Bitmap {
+	if icon.Size == 0 {
+		return gfx.Bitmap{}
+	}
+	const size = 32
+	pix := make([]byte, size*size*4)
+	for y := range size {
+		for x := range size {
+			i := 4 * ((y*icon.Size/size)*icon.Size + x*icon.Size/size)
+			dst := pix[4*(y*size+x):]
+			a := uint16(icon.RGBA[i+3])
+			for j := range 3 {
+				dst[j] = uint8((uint16(icon.RGBA[i+2-j])*a + 127) / 255)
+			}
+			dst[3] = byte(a)
+		}
+	}
+	return gfx.Bitmap{ID: 0x47584341, Width: size, Height: size, Stride: 4 * size, Pix: pix}
+}

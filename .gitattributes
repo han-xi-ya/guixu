@@ -1,0 +1,4 @@
+# 文本统一 LF（一个文件只许一种换行，见 docs/红线表.md D4）
+* text=auto eol=lf
+*.png binary
+*.ico binary

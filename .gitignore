@@ -1,0 +1,24 @@
+# 归墟 guixu
+
+/build/
+/vendor/
+*.exe
+# 内置功能的 go:embed 资产是源码交付物，不是构建产物（字节由 sha 钉死在测试里）
+!/internal/platform/windows/taskbartb/TaskbarTB.exe
+
+# 归墟自己的账不落库（那是运行时产物，且含本机绝对路径）
+*.local.json
+
+# 图标生成器的可执行产物（源码在 tools/mkicon/，产物在 assets/）
+/tools/mkicon/mkicon
+/tools/mkicon/mkicon.exe
+
+# IDE 工作区状态（changelists 等），不是项目资产
+/.openidea/
+
+# 界面评审截图与对比产物（本机证据，非交付资产）
+/artifacts/
+
+# 内部工作文档：含第三方项目迁移叙述与过程记录，公开仓只留品牌规范
+/docs/*
+!/docs/品牌.md

@@ -1,0 +1,144 @@
+# 归墟 guixu
+
+> 归墟者，百川之所归。——《列子·汤问》
+
+**单个 exe 的 Windows 工具箱**：便携软件托管引擎 + 桌面 / 开发 / 网络 / 系统实用模块。
+Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView、无前端工具链、无安装器、零运行时依赖。
+
+- **下载即跑**：解压运行 `guixu.exe`，数据默认落在 exe 同级的 `guixudata\`，可在设置里改绑任意目录；拷走整个目录就是完整搬家。
+- **托管引擎**：从上游取数 → 官方摘要逐字节校验 → 解包落位 → 记账。多版本并存、认定生效、一键升级、旧版清理、账本可导出导入。
+- **只装带官方摘要的发布**：字节数或 SHA-256 不符就不落位，不猜、不凑、不跳过。
+
+## 界面
+
+左侧八个页面，共用顶部搜索（`Ctrl+K` 任意页面直达）：
+
+| 页面 | 内容 |
+|---|---|
+| **工作台** | 托管软件状态总览 + 模块目录；「一键检测更新」逐项比对全部已托管家（只比版本，不安装） |
+| **桌面影音** | 快捷轮盘、任务栏透明（内置）、AirSnip 轻截、Keyviz、MarkerOn、QuickLook、Bili23 Downloader、果核看图、PicLite |
+| **开发工具** | DBX、Motty、CC Switch、GoNavi、OpenIDEA、Paseo、环境体检 |
+| **投屏互联** | escrcpy（安卓）、iPhoneMirror、ZenLink、Piik 屏幕分享、CrossDesk |
+| **网络工具** | FlClash、frpc 管理、局域网设备发现、公网 IP、WLAN 已存网络、端口扫描、端口查杀 |
+| **系统工具** | Argus 任务管理器、BC 卸载、HEU KMS、Rufus、MangoDisk、WSL 管理、NanaZip / EarTrumpet 包页 |
+| **设置** | 开机与退出（含**归墟本体桌面快捷方式**）、通知与日志、强杀确认、外观主题（三档配色 + 色板 + 界面字体）、存储目录树、关于与更新 |
+
+**桌面快捷方式口径**：托管软件管理页建的链**直指生效版本真身**（不经过归墟中转），归墟在 `state/desktop-links.json` 记账；换版本、装新版顶生效、卸载后自动跟链，链被手删则清账。机主自己放的同名快捷方式一律不覆盖、不改指。归墟本体的快捷方式在「设置 → 常规偏好 → 开机与退出」创建，重复点=改指当前 exe。
+
+## 已登记托管（25 家）
+
+登记 ≠ 安装：不自动下载、启动或接管已在跑的实例。全量实况跑 `guixu spec`。
+
+| 软件 | ID | 分类 | 上游 |
+|---|---|---|---|
+| AirSnip 轻截 | `airsnip` | 桌面 | bd-dxg/airsnip |
+| Argus 任务管理器 | `argus` | 系统 | Ray-lea/Argus |
+| BC 卸载工具 | `bcu` | 系统 | BCUninstaller/Bulk-Crap-Uninstaller |
+| Bili23 Downloader | `bili23` | 桌面 | ScottSloan/Bili23-Downloader |
+| CC Switch | `ccswitch` | 开发 | farion1231/cc-switch |
+| CrossDesk 远程桌面 | `crossdesk` | 投屏 | kunkundi/crossdesk |
+| DBX | `dbx` | 开发 | t8y2/dbx |
+| escrcpy | `escrcpy` | 投屏 | viarotel-org/escrcpy |
+| FlClash 代理 | `flclash` | 网络 | chen08209/FlClash |
+| GoNavi | `gonavi` | 开发 | Syngnat/GoNavi |
+| 果核看图 | `guoheview` | 桌面 | 果核官网 |
+| HEU KMS Activator | `heukms` | 系统 | zbezj/HEU_KMS_Activator |
+| iPhoneMirror 苹果投屏 | `iphonemirror` | 投屏 | RayrenSX/iPhoneMirror |
+| Keyviz | `keyviz` | 桌面 | mulaRahul/keyviz |
+| MangoDisk | `mangodisk` | 系统 | harry0703/MangoDisk |
+| MarkerOn 屏幕标注 | `markeron` | 桌面 | ifer47/markeron |
+| Motty | `motty` | 开发 | t8y2/motty |
+| OpenIDEA | `openidea` | 开发 | l0ng-ai/openidea |
+| Paseo 编排器 | `paseo` | 开发 | getpaseo/paseo |
+| PicLite 图轻 | `piclite` | 桌面 | amiaoapp/PicLite |
+| Piik 屏幕分享 | `piik` | 投屏 | TNTcraftHIM/Piik |
+| QuickLook | `quicklook` | 桌面 | QL-Win/QuickLook |
+| Rufus | `rufus` | 系统 | pbatard/rufus |
+| TranslucentTB | `translucenttb` | 桌面 | TranslucentTB/TranslucentTB |
+| ZenLink | `zenlink` | 投屏 | zenvyzenshiro/zenlink |
+
+另有系统安装检测入口（NanaZip、EarTrumpet、Douzy、Recordly）：只检测、给官方安装入口，不代装。
+
+## 装机口径
+
+每家按声明的资产形态安装，形态由 spec 定，不由现场凑：
+
+| 形态 | 处理 |
+|---|---|
+| `zip` | 校验后解包，拒绝路径越界与解压炸弹；根目录须有声明的主程序锚点 |
+| `bareExe` | 单个便携 EXE，按锚点定名落位，不解压 |
+| `msi` | 走系统管理安装（`msiexec /a`）解出载荷 |
+| `rar` | 系统 bsdtar 解出；带版本号的主程序归一为锚点定名 |
+
+ZIP 家不许拿 MSI 顶包，反之亦然。首次安装成功自动认定生效；卸载后只剩一版自动选中；装其他版本不覆盖已有选择。
+
+## 数据目录
+
+```
+guixudata\
+├── versions\   托管软件落位（软件/版本两层），起停卸载都在托管页
+├── state\      账本 guixu.json + 偏好 + 桌面快捷方式记录 desktop-links.json —— 唯一事实源
+├── cache\      上游清单与安装器缓存，删了会重新生成
+├── backups\    账本导出快照
+├── logs\       运行日志，一天一份
+├── runtime\    单实例锁等现场
+├── piik\       Piik 本机服务的配置与日志
+└── taskbartb\  内置任务栏透明的工作副本
+```
+
+默认在 exe 同级；设置 → 存储目录可改绑新目录（只改下次启动位置，不搬文件），目录树实时显示各级大小、文件数与用途。
+
+## 命令行
+
+GUI 版（`-H=windowsgui`）双击只开窗口；终端交互用控制台版 `guixu-cli.exe`。
+
+```
+guixu install <id> [版本]      从上游自己装（--dry-run 只看计划，不写盘）
+guixu update <id>              查上游有没有比生效版更新的版
+guixu upgrade-all              批量查上游并升级（--dry-run 预览）
+guixu status <id>              生效版、落位、进程在不在跑、账实漂移
+guixu start|stop <id>          起停归墟自己落位里的那份（stop 默认优雅退出）
+guixu uninstall <id> <版本>    默认只预览，--confirm <id>@<版本> 才执行
+guixu versions <id>            已装版本与上游版本、不可装原因
+guixu prune                    以生效版为锚清理旧版（--confirm 才删）
+guixu spec [id]                看登记清单或单家的差异面
+guixu export-ledger --out f    导出账本（数据根内路径记成 <root>/相对）
+guixu import-ledger --in f     从快照补账（默认预览差异，--apply 只补缺）
+guixu check                    工程自检（含发布产物体积预算）
+```
+
+## 接入一款新的便携软件
+
+以 [ripgrep](https://github.com/BurntSushi/ripgrep/releases) 为例，在 `internal/spec` 声明：
+
+```go
+var ripgrep = GitHubPortable{
+	ID: "ripgrep", Owner: "BurntSushi", Repo: "ripgrep",
+	AssetKind: "zip", AssetPattern: "ripgrep-*-x86_64-pc-windows-msvc.zip", Exe: "rg.exe",
+}.Spec()
+```
+
+`.Spec()` 只生成声明；获准上线时补目录展示字段并 `Register(ripgrep)`。安装、查版本、记账都不必改引擎。前提：上游发布有可比较的版本号和官方 SHA-256；匹配式须能唯一选出目标资产。
+
+## 构建
+
+```
+# GUI 发布版（双击无黑窗）
+go build -tags guixu_gui -trimpath -ldflags "-s -w -H=windowsgui -X main.Version=vX.Y.Z" -o build/guixu.exe ./cmd/guixu
+# 控制台版（终端交互）
+go build -trimpath -ldflags "-s -w -X main.Version=vX.Y.Z" -o build/guixu-cli.exe ./cmd/guixu
+```
+
+Windows 构建自动链接 `assets/logo.ico` 多尺寸图标；替换图标后 `go generate ./cmd/guixu` 更新资源对象再构建。
+
+## 边界与隐私
+
+- 仅安装通过校验的软件包，仅管理托管目录内的文件；**不改系统主题或其他软件的数据**。
+- 开机自启只写当前用户的 Run 键；检查更新只访问发布源，不下载不安装。
+- 脱敏日志仅记录窗口事件与时间，不记录用户名、路径、命令或操作内容，保留期可调。
+- 端口查杀默认二次确认；全局热键默认一个不占，只注册机主配置的动作。
+- 局域网发现只扫直连私有网段（上限 254 地址）；公网 IP 需显式刷新。
+
+## 许可
+
+[MIT](LICENSE)

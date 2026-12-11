@@ -1,0 +1,176 @@
+//go:build windows
+
+package quickwheel
+
+import (
+	"os"
+	"runtime"
+	"testing"
+	"time"
+	"unsafe"
+
+	"guixu/internal/platform/windows/msgwin"
+)
+
+func TestPopupNativeWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		msg, w, l uintptr
+		want      int
+	}{
+		{"click east", 0x0202, 0, 220 | 140<<16, 1},
+		{"empty center", 0x0202, 0, 140 | 140<<16, -1},
+		{"hover group then click child", 0x0202, 0, 0, 4},
+		{"Escape collapses pinned cap", 0x0202, 0, 0, -1},
+		{"click beyond cap", 0x0202, 0, 0, -1},
+		{"release then west", 0x0202, 0, 60 | 140<<16, 3},
+		{"Escape", 0x0100, 27, 0, -1},
+		{"focus lost", 8, 0, 0, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			dpi := popUser.NewProc("SetThreadDpiAwarenessContext")
+			if dpi.Find() == nil {
+				old, _, _ := dpi.Call(^uintptr(3))
+				defer dpi.Call(old)
+			}
+			selected := make(chan int, 4)
+			items := make([]Item, 4)
+			for i, label := range []string{"North", "East", "South", "West"} {
+				items[i] = Item{Label: label, Run: func() { selected <- i }}
+			}
+			if tc.want == 4 || tc.name == "Escape collapses pinned cap" || tc.name == "click beyond cap" {
+				items[0].Children = []Item{{Label: "Child", Run: func() { selected <- 4 }}}
+			}
+			done := make(chan error, 1)
+			go func() { done <- Show(-30000, -30000, items) }()
+			h := msgwin.WaitForClass("Guixu.QuickWheel.Popup", uint32(os.Getpid()), 3*time.Second)
+			if h == 0 {
+				select {
+				case err := <-done:
+					t.Fatalf("Show ended before display: %v", err)
+				default:
+					t.Fatal("popup not found")
+				}
+			}
+			defer msgwin.Post(h, 0x10, 0)
+			// Wait for initialization: FindWindow can see a not-yet-visible HWND.
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				v, _, _ := popUser.NewProc("IsWindowVisible").Call(h)
+				if v != 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("popup not visible")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			rgn, _, _ := popGDI.NewProc("CreateRectRgn").Call(0, 0, 0, 0)
+			defer popGDI.NewProc("DeleteObject").Call(rgn)
+			if handled, _, _ := popUser.NewProc("SendMessageW").Call(h, 0x0020, h, 1); handled != 1 {
+				t.Fatal("wheel did not select its client cursor")
+			}
+			if kind, _, _ := popUser.NewProc("GetWindowRgn").Call(h, rgn); kind != 3 {
+				t.Fatalf("window region kind %d, want curved region", kind)
+			}
+			var bounds popRect
+			ok, _, _ := popUser.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&bounds)))
+			mon, _, _ := popUser.NewProc("MonitorFromWindow").Call(h, 0)
+			var info struct {
+				size          uint32
+				monitor, work popRect
+				flags         uint32
+			}
+			info.size = uint32(unsafe.Sizeof(info))
+			got, _, _ := popUser.NewProc("GetMonitorInfoW").Call(mon, uintptr(unsafe.Pointer(&info)))
+			if ok == 0 || got == 0 || bounds.left < info.work.left || bounds.top < info.work.top || bounds.right > info.work.right || bounds.bottom > info.work.bottom {
+				t.Fatalf("window %+v not in work area %+v", bounds, info.work)
+			}
+			if tc.name == "release then west" {
+				popUser.NewProc("SendMessageW").Call(h, wheelStrokeUp, 0, 0)
+				select {
+				case <-done:
+					t.Fatal("right-up dismissed wheel")
+				default:
+				}
+			}
+			if tc.msg == 0x0202 {
+				r := uintptr(bounds.right-bounds.left) / 2
+				x, y := r, r
+				if tc.want == 1 {
+					x += r / 2
+				}
+				if tc.want == 3 {
+					x -= r / 2
+				}
+				if tc.want == 4 {
+					// Hover halfway through the first wedge, then click the cap.
+					popUser.NewProc("SendMessageW").Call(h, 0x0200, 0, (r+r/3)|(r-r/3)<<16)
+					time.Sleep(220 * time.Millisecond)
+					x, y = r+r*57/100, r-r*57/100
+				}
+				if tc.name == "Escape collapses pinned cap" || tc.name == "click beyond cap" {
+					popUser.NewProc("SendMessageW").Call(h, 0x0202, 0, (r+r/3)|(r-r/3)<<16)
+					if tc.name == "Escape collapses pinned cap" {
+						popUser.NewProc("SendMessageW").Call(h, 0x0100, 27, 0)
+						if alive, _, _ := popUser.NewProc("IsWindow").Call(h); alive == 0 {
+							t.Fatal("first Escape closed the popup instead of the child ring")
+						}
+						x, y = r+r*57/100, r-r*57/100
+					} else {
+						x, y = r+r*69/100, r-r*69/100
+					}
+				}
+				tc.l = x | y<<16
+			}
+			popUser.NewProc("PostMessageW").Call(h, tc.msg, tc.w, tc.l)
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("window did not close")
+			}
+			if tc.want >= 0 {
+				select {
+				case i := <-selected:
+					if i != tc.want {
+						t.Fatalf("selected %d, want %d", i, tc.want)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("action did not run")
+				}
+			} else {
+				select {
+				case i := <-selected:
+					t.Fatalf("dismissal selected %d", i)
+				default:
+				}
+			}
+		})
+	}
+}
+
+func TestWideCapHitAcrossNorth(t *testing.T) {
+	p := popup{size: 512, items: make([]Item, 8), open: 1}
+	p.items[0].Children = make([]Item, 8)
+	for _, tc := range []struct {
+		x, y         int
+		group, child int
+		cancel       bool
+	}{
+		{140, 90, 1, 2, false},  // child overhangs the neighboring main wedge
+		{256, 256, 0, 0, false}, // hub
+		{256, 12, 0, 0, false},  // cancel buffer
+		{256, 11, 0, 0, true},
+		{256, 460, 0, 0, false}, // same radius as a child, outside its arc
+	} {
+		main, child, cancel := p.hit(tc.x, tc.y)
+		if main != tc.group || child != tc.child || cancel != tc.cancel {
+			t.Errorf("hit(%d,%d) = (%d,%d,%t), want (%d,%d,%t)", tc.x, tc.y, main, child, cancel, tc.group, tc.child, tc.cancel)
+		}
+	}
+}

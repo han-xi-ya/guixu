@@ -1,0 +1,361 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
+)
+
+// wheelClicker 按可访问性标签点按钮，每次点完重绘一帧。
+func wheelClicker(t *testing.T, d *app.Driver) func(string) {
+	return func(label string) {
+		t.Helper()
+		for _, h := range d.Snapshot().Hits {
+			if h.Label == label {
+				if err := d.Click(h.Bounds.X+h.Bounds.Width/2, h.Bounds.Y+h.Bounds.Height/2); err != nil {
+					t.Fatal(err)
+				}
+				if err := d.Paint(); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+		}
+		t.Fatal("missing action: " + label)
+	}
+}
+
+func TestQuickwheelConfigAndManagement(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "state", "guixu-wheel.json")
+	v, err := loadWheel(path)
+	if err != nil || v.Enabled || len(v.Apps) != 3 {
+		t.Fatal(v, err)
+	}
+	custom := wheelEntry{Label: "程序 A", Path: filepath.Join(root, "应用 A.exe")}
+	v = wheelConfig{false, []wheelEntry{custom}}
+	if err := saveWheel(path, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []wheelConfig{{true, nil}, {false, []wheelEntry{custom, custom}}, {true, []wheelEntry{{Label: "命令", Path: "calc"}}}} {
+		if err := saveWheel(path, bad); err == nil {
+			t.Fatal("accepted invalid config", bad)
+		}
+	}
+	w := newWheelPage(root, new(app.Invalidator))
+	defer w.close()
+	if !reflect.DeepEqual(w.cfg, v) || w.stop != nil {
+		t.Fatal(w.cfg, w.note)
+	}
+	page := ui.NewPage(ui.PageConfig{Invalidator: w.inv, View: w.view})
+	s, err := headless.Open(ui.Configure(page, app.Config{Width: 720, Height: 900}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d := s.Driver()
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if dir := os.Getenv("GUIXU_FRAME_DIR"); dir != "" {
+		if err := s.Screenshot(filepath.Join(dir, "quickwheel-settings.png")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 新布局：先点选槽格，下方编辑区才出现「移除」；移除最后一条会自动停用。
+	click := wheelClicker(t, d)
+	click("轮盘槽位 1：程序 A")
+	click("移除")
+	got, err := loadWheel(path)
+	if err != nil || got.Enabled || len(got.Apps) != 0 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestQuickwheelIgnoresLegacyEnableAndPersistsOrder(t *testing.T) {
+	root := t.TempDir()
+	a := wheelEntry{Label: "A", Path: filepath.Join(root, "A.exe")}
+	b := wheelEntry{Label: "B", Path: filepath.Join(root, "B.exe")}
+	c := wheelEntry{Label: "C", Path: filepath.Join(root, "C.exe")}
+	old := filepath.Join(root, "state", "quickwheel.json")
+	if err := saveWheel(old, wheelConfig{true, []wheelEntry{a}}); err != nil {
+		t.Fatal(err)
+	}
+	w := newWheelPage(root, new(app.Invalidator))
+	defer w.close()
+	if w.cfg.Enabled || w.stop != nil {
+		t.Fatal("legacy opt-in activated the new wheel")
+	}
+	w.apply(wheelConfig{Apps: []wheelEntry{a, b, c}})
+	page := ui.NewPage(ui.PageConfig{Invalidator: w.inv, View: w.view})
+	s, err := headless.Open(ui.Configure(page, app.Config{Width: 720, Height: 900}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d := s.Driver()
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	src, err := s.Locate("轮盘槽位 1：A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 拖到空槽=挪位置：条目列表紧凑排列，落到队尾。
+	dst, err := s.Locate("空轮盘槽位 4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Press inside the icon slot, away from the card action buttons.
+	if err := d.Press(src.Bounds.X+16, src.Bounds.Y+src.Bounds.Height/2, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	tx, ty := dst.Bounds.X+dst.Bounds.Width/2, dst.Bounds.Y+dst.Bounds.Height/2
+	if err := d.Move(tx, ty); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Release(tx, ty, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	w.move(1, 0)
+	got, err := loadWheel(w.path)
+	if err != nil || !reflect.DeepEqual(got.Apps, []wheelEntry{c, b, a}) || got.Enabled {
+		t.Fatal(got, err)
+	}
+}
+
+// TestQuickwheelSlotDragGroups 验证「一槽拖到另一槽=成组」：目标格的名字成为组名，两格并入其中。
+func TestQuickwheelSlotDragGroups(t *testing.T) {
+	root := t.TempDir()
+	a := wheelEntry{Label: "A", Path: filepath.Join(root, "A.exe")}
+	b := wheelEntry{Label: "B", Path: filepath.Join(root, "B.exe")}
+	c := wheelEntry{Label: "C", Path: filepath.Join(root, "C.exe")}
+	w := newWheelPage(root, new(app.Invalidator))
+	defer w.close()
+	w.apply(wheelConfig{Apps: []wheelEntry{a, b, c}})
+	page := ui.NewPage(ui.PageConfig{Invalidator: w.inv, View: w.view})
+	s, err := headless.Open(ui.Configure(page, app.Config{Width: 720, Height: 1200}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d := s.Driver()
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	src, err := s.Locate("轮盘槽位 1：A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst, err := s.Locate("轮盘槽位 2：B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Press(src.Bounds.X+16, src.Bounds.Y+src.Bounds.Height/2, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	tx, ty := dst.Bounds.X+dst.Bounds.Width/2, dst.Bounds.Y+dst.Bounds.Height/2
+	if err := d.Move(tx, ty); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Release(tx, ty, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadWheel(w.path)
+	if err != nil || len(got.Apps) != 2 || got.Apps[0].Children == nil || got.Apps[0].Label != "B" ||
+		len(got.Apps[0].Children) != 2 || got.Apps[0].Children[0].Label != "B" || got.Apps[0].Children[1].Label != "A" ||
+		!reflect.DeepEqual(got.Apps[1], c) {
+		t.Fatalf("drag onto another slot did not form a group: %+v (%v)", got, err)
+	}
+	// 移除一个分组槽=整组退盘，其余条目不受牵连（与旧「移除」口径一致）。
+	click := wheelClicker(t, d)
+	click("轮盘槽位 1：B")
+	click("移除")
+	got, err = loadWheel(w.path)
+	if err != nil || len(got.Apps) != 1 || !reflect.DeepEqual(got.Apps[0], c) {
+		t.Fatalf("removing the group slot lost the remaining entries: %+v (%v)", got, err)
+	}
+}
+
+func TestQuickwheelRejectsNinthAppWithoutChangingConfig(t *testing.T) {
+	root := t.TempDir()
+	w := newWheelPage(root, new(app.Invalidator))
+	var v wheelConfig
+	for _, name := range []string{"A", "B", "C", "D", "E", "F", "G", "H"} {
+		v.Apps = append(v.Apps, wheelEntry{Label: name, Path: filepath.Join(root, name+".exe")})
+	}
+	w.apply(v)
+	v.Apps = append(v.Apps, wheelEntry{Label: "I", Path: filepath.Join(root, "I.exe")})
+	w.apply(v)
+	got, err := loadWheel(w.path)
+	if err != nil || !reflect.DeepEqual(got.Apps, v.Apps[:8]) || !reflect.DeepEqual(w.cfg, got) {
+		t.Fatal(got, w.cfg, err)
+	}
+}
+
+func TestQuickwheelGroupRoundTripAndPreview(t *testing.T) {
+	w := newWheelPage(t.TempDir(), new(app.Invalidator))
+	exe := w.cfg.Apps[0]
+	w.putInGroup(0, "常用")
+	f := wheelEntry{Label: "设置", Feature: "settings"}
+	w.add(f, "常用")
+	got, err := loadWheel(w.path)
+	want := []wheelEntry{exe, f}
+	if err != nil || !reflect.DeepEqual(got.Apps[0].Children, want) {
+		t.Fatal(got, err)
+	}
+	for _, preview := range []bool{true, false} {
+		group := w.items(got.Apps, preview, w.epoch)[0]
+		if group.Run != nil || len(group.Children) != 2 || group.Children[0].Path != exe.Path || group.Children[1].Label != f.Label {
+			t.Fatal(group)
+		}
+		for _, child := range group.Children {
+			if (child.Run == nil) != preview {
+				t.Fatal("incorrect preview action", child.Label)
+			}
+		}
+	}
+	w.add(f, "")
+	if !reflect.DeepEqual(w.cfg, got) {
+		t.Fatal("duplicate feature accepted")
+	}
+}
+
+// TestQuickwheelManagementFlow drives the redesigned preview-first page end to end:
+// selecting a slot reveals the in-place editor, an empty slot inserts a hosted
+// entry at its position, the selected leaf turns into a group through the inline
+// 设为分组 row, selecting the group slot routes the next add into that group,
+// renaming follows the group, and member rows collapse it again.
+func TestQuickwheelManagementFlow(t *testing.T) {
+	root := t.TempDir()
+	w := newWheelPage(root, new(app.Invalidator))
+	defer w.close()
+	w.apply(wheelConfig{Apps: []wheelEntry{{Label: "记事本", Path: filepath.Join(root, "notepad.exe")}}})
+	page := ui.NewPage(ui.PageConfig{Invalidator: w.inv, View: w.view})
+	s, err := headless.Open(ui.Configure(page, app.Config{Width: 760, Height: 1600}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d := s.Driver()
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	click := wheelClicker(t, d)
+	added := map[string]bool{}
+	pickApp := func() string {
+		t.Helper()
+		for _, h := range d.Snapshot().Hits {
+			name := strings.TrimPrefix(h.Label, "添加归墟应用：")
+			if name != h.Label && !added[name] {
+				return name
+			}
+		}
+		t.Fatal("missing hosted application card")
+		return ""
+	}
+	addApp := func() string {
+		t.Helper()
+		name := pickApp()
+		click("添加归墟应用：" + name)
+		added[name] = true
+		return name
+	}
+	saved := func() wheelConfig {
+		t.Helper()
+		got, err := loadWheel(w.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// 选中唯一的占用槽位：叶子条目只带编辑动作，不再出现页面底部添加段。
+	click("轮盘槽位 1：记事本")
+	click("设为分组")
+	w.groupName = "常用"
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	click("确定")
+	got := saved()
+	if len(got.Apps) != 1 || got.Apps[0].Label != "常用" || len(got.Apps[0].Children) != 1 {
+		t.Fatalf("selected leaf did not turn into a group: %+v", got)
+	}
+	// 选中分组槽位 → 就地添加直接进组。
+	click("轮盘槽位 1：常用")
+	first := addApp()
+	got = saved()
+	if len(got.Apps[0].Children) != 2 || got.Apps[0].Children[1].Label != first || got.Apps[0].Children[1].Feature == "" {
+		t.Fatalf("group slot did not route the add into the group: %+v", got)
+	}
+	// 选中空槽位 → 新条目插进主轮盘该位置。
+	click("空轮盘槽位 2")
+	second := addApp()
+	got = saved()
+	if len(got.Apps) != 2 || got.Apps[1].Label != second || got.Apps[1].Feature == "" {
+		t.Fatalf("empty slot did not insert into the main wheel: %+v", got)
+	}
+	// 重命名分组，添加目标随名字走。
+	click("轮盘槽位 1：常用")
+	click("重命名")
+	w.groupName = "常用组"
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	click("确定")
+	got = saved()
+	if len(got.Apps) != 2 || got.Apps[0].Label != "常用组" || got.Apps[0].Children[0].Label != "记事本" {
+		t.Fatalf("rename did not persist: %+v", got)
+	}
+	if dir := os.Getenv("GUIXU_FRAME_DIR"); dir != "" {
+		if err := s.Screenshot(filepath.Join(dir, "quickwheel-group.png")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 成员逐个移出：最后一次连组一起撤，主轮盘条目不牵连。
+	click("移出分组")
+	got = saved()
+	if len(got.Apps) != 2 || len(got.Apps[0].Children) != 1 || got.Apps[0].Children[0].Feature == "" {
+		t.Fatalf("member row did not remove one member: %+v", got)
+	}
+	click("移出分组")
+	got = saved()
+	if len(got.Apps) != 1 || got.Apps[0].Label != second || got.Enabled {
+		t.Fatalf("last member did not collapse the group: %+v", got)
+	}
+}
+
+func TestQuickwheelEntryLogos(t *testing.T) {
+	w := newWheelPage(t.TempDir(), new(app.Invalidator))
+	defer w.close()
+	exe := wheelEntry{Label: "记事本", Path: filepath.Join(os.Getenv("SystemRoot"), "notepad.exe")}
+	if logo := wheelLogo(exe); logo != nil {
+		t.Fatal("本机程序的美术应交给系统文件图标")
+	}
+	hosted := wheelEntry{Label: "归墟应用", Feature: w.apps[0].ID}
+	logo := wheelLogo(hosted)
+	if logo == nil || logo.Side < 2 || logo.Stride < logo.Side*4 || len(logo.Pix) < logo.Stride*(logo.Side-1)+logo.Side*4 {
+		t.Fatalf("归墟应用条目缺少美术：%+v (id %s)", logo, hosted.Feature)
+	}
+	group := wheelEntry{Label: "常用", Children: []wheelEntry{hosted, exe}}
+	items := w.items([]wheelEntry{group}, false, w.epoch)
+	if items[0].Logo != nil || len(items[0].Children) != 2 {
+		t.Fatalf("分组扇区不应带美术：%+v", items[0])
+	}
+	if items[0].Children[0].Logo == nil || items[0].Children[1].Logo != nil {
+		t.Fatal("成员扇区没有带上各自的美术")
+	}
+}

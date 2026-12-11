@@ -1,0 +1,7 @@
+[app]
+name = "guixu"
+id = "dev.guixu.app"
+version = "0.1.0"
+executable = "guixu"
+package = "./cmd/guixu"
+icon = "assets/logo.ico"
