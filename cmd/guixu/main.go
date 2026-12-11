@@ -25,6 +25,7 @@ import (
 	"guixu/internal/platform/windows/procexec"
 	"guixu/internal/platform/windows/singleinstance"
 	"guixu/internal/platform/windows/systemtools"
+	"guixu/internal/selfupdate"
 	"guixu/internal/spec"
 	"guixu/internal/ui"
 	wx "guixu/internal/wechat"
@@ -65,6 +66,8 @@ func run(args []string) error {
 		return runUninstall(args[1:])
 	case "update":
 		return runUpdate(args[1:])
+	case "selfupdate":
+		return runSelfUpdate(args[1:])
 	case "upgrade-all":
 		return runUpgradeAll(args[1:])
 	case "prune":
@@ -110,6 +113,10 @@ func usage() {
   guixu uninstall <id> <版本> [--root 目录]    默认只预览；--confirm <id>@<版本> 才执行
 
   guixu update <id>         查上游有没有比生效版本更新的版本
+
+  guixu selfupdate          给归墟自己升级：从发布仓库取最新正式版，逐字节校验
+                            官方摘要后替换自身；**不自动重启**，下次启动即新版
+    --dry-run               只打计划（目标版本、资产名、字节数、官方摘要），不下载不写盘
 
   guixu upgrade-all [选项]  【一键升级】对已托管的多家批量查上游并升级，
                             每家仍走完整装链（官方摘要 + 落位校验，批量不降）；
@@ -246,12 +253,25 @@ type softwarePage struct {
 }
 
 func runGUI() error {
+	// 自更新的启动清理：上次替换暂存的 <exe>.old（旧映像随旧进程退出才松手，
+	// 此刻删得动）。删不动也不碍事——静默跳过，下次启动再试。
+	if exe, err := os.Executable(); err == nil {
+		selfupdate.Cleanup(exe)
+	}
 	// **先抢单实例锁**：`Global\guixu-single` 这个形状早就定好了，
 	// 但一直没接进运行体 —— 意味着双击两次就开两个归墟，
 	// 两个界面各自读一份账、各自投一套命令，正是"账实说不清"的成因。
 	// 抢不到就**明确报错退出**，不许静默开第二个（也不许假装"已把第一个唤到前台"——
 	// 跨实例通信没实现，说那就是谎报）。
-	lock, err := singleinstance.Acquire(singleinstance.Name)
+	// 唯一的例外是自更新重启的交接实例（带 RelaunchEnv 标记）：旧进程正在退出，
+	// 直接判"另一份在跑"会让新实例秒退、两头都没窗口——这种实例对锁等 ≤5 秒。
+	var lock *singleinstance.Lock
+	var err error
+	if os.Getenv(selfupdate.RelaunchEnv) != "" {
+		lock, err = singleinstance.AcquireWait(singleinstance.Name, 5*time.Second)
+	} else {
+		lock, err = singleinstance.Acquire(singleinstance.Name)
+	}
 	if err != nil {
 		return fmt.Errorf("无法启动归墟：%w", err)
 	}
@@ -322,6 +342,7 @@ func runGUI() error {
 	settings.Repo = repoURL        // 关于页仓库地址
 	settings.OnOpenRepo = procexec.OpenRelease
 	settings.OnCheckUpdate = selfUpdateCheck
+	wireSelfUpdate(settings, func() { _ = lock.Release() })
 	// 微信机器人：账号账与受管附件目录都在数据根；监听随窗口起停。
 	wxSvc := wx.NewService(
 		wx.NewStore(filepath.Join(dataroot.Root(), "state", spec.FeatureWechat+".json")),

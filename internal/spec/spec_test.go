@@ -141,6 +141,7 @@ var productDirs = []string{
 	"internal/platform/windows/procinfo",
 	"internal/platform/windows/singleinstance",
 	"internal/spec",
+	"internal/selfupdate", // 归墟自更新的执行引擎（计划/下载校验/落位/重启交接）
 	"internal/unpack",    // 解包三道闸（ZipSlip / 炸弹 / 非常规条目）
 	"internal/fileshare", // 局域网快传引擎（HTTP 传输站 + go:embed 访客页）
 	"internal/mcp",       // 无头 stdio MCP server（只读两工具）

@@ -194,6 +194,36 @@ func AcquireIn(dir, name string) (*Lock, error) {
 	return l, nil
 }
 
+// AcquireWait 抢锁，抢不到就**等**（≤timeout）：自更新重启的交接用。
+//
+// 时序：旧进程 Relaunch 新实例后立刻退出，而新实例启动到抢锁只有毫秒级间隙——
+// 独占式 Acquire 会在这里把"旧进程还没咽气"误读成"另一份在跑"，新实例退出，
+// 两头都没窗口。等待轮询把这几百毫秒让出来；超时后如实返回占者信息。
+// 非"被占"错误（锁名非法等）与**本进程自占**（逻辑错，等多久都一样）不等待，立即报。
+func AcquireWait(name string, timeout time.Duration) (*Lock, error) {
+	return AcquireInWait(RuntimeDir(), name, timeout)
+}
+
+// AcquireInWait 是 AcquireIn 的等待版（目录可注入，测试不打真互斥体也能跑交接）。
+func AcquireInWait(dir, name string, timeout time.Duration) (*Lock, error) {
+	const poll = 100 * time.Millisecond
+	deadline := time.Now().Add(timeout)
+	for {
+		lock, err := AcquireIn(dir, name)
+		if err == nil {
+			return lock, nil
+		}
+		var held *HeldError
+		if !errors.As(err, &held) || held.BySelf {
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			return nil, err
+		}
+		time.Sleep(poll)
+	}
+}
+
 // Release 放锁。**可重复调用**（第二次起返回 nil）。
 func (l *Lock) Release() error {
 	if l == nil {

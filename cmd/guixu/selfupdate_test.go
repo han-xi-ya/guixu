@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"guixu/internal/artifact"
+	"guixu/internal/selfupdate"
 	"guixu/internal/ui"
 )
 
@@ -28,10 +29,10 @@ func TestHasSelfPackage(t *testing.T) {
 	// 本机是 windows/amd64 才有适用包；命名口径与 release.yml 产出一致。
 	isWin := runtime.GOOS == "windows" && runtime.GOARCH == "amd64"
 	assets := []artifact.Asset{{Name: "guixu-v0.2.0-windows-x64.exe"}}
-	if got := hasSelfPackage(assets); got != isWin {
-		t.Errorf("hasSelfPackage=%v，与本机 GOOS/GOARCH 口径不符", got)
+	if got := selfupdate.HasSelfPackage(assets); got != isWin {
+		t.Errorf("HasSelfPackage=%v，与本机 GOOS/GOARCH 口径不符", got)
 	}
-	if hasSelfPackage([]artifact.Asset{{Name: "guixu-v0.2.0-source.zip"}}) {
+	if selfupdate.HasSelfPackage([]artifact.Asset{{Name: "guixu-v0.2.0-source.zip"}}) {
 		t.Error("源码包不该算本机可用")
 	}
 }

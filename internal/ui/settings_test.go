@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -604,5 +606,61 @@ func TestKillGuardSwitchPersists(t *testing.T) {
 	clickNode(t, d, gfx.RoleSwitch, "结束端口占用进程前先确认")
 	if back, err := ledger.ReadPrefs(root); err != nil || !back.AsksBeforeKill(spec.FeaturePortKill) {
 		t.Errorf("恢复确认没落盘：%+v %v", back, err)
+	}
+}
+
+// 关于页「更新并重启」钮：未接线不画、结论非「有可用更新」不画、
+// 画了才能按；按下后逐段回显后端递来的进展、过程中禁用重复点、
+// 失败停在原地报原因并明说旧版仍可用。
+func TestSelfUpdateButtonFlow(t *testing.T) {
+	root := t.TempDir()
+	p := NewSettings(root)
+	p.Version = "0.1.0"
+	p.OnCheckUpdate = func() (UpdateOutcome, string) { return UpdateAvailable, "最新 v9.9.9（当前 0.1.0）" }
+	d := openSettings(t, p)
+	clickNode(t, d, gfx.RoleButton, "关于与更新")
+	clickNode(t, d, gfx.RoleButton, "检查更新")
+	waitText(t, d, "有可用更新")
+	if _, ok := nodeWith(t, d, gfx.RoleButton, "更新并重启"); ok {
+		t.Fatal("没接线却画了「更新并重启」")
+	}
+	// 接线了但结论是"已是最新"→ 还是不画（钮跟着检查结论走，不跟着接线与否走）。
+	var calls atomic.Int32
+	done := make(chan struct{})
+	p.OnSelfUpdate = func(report func(string)) error {
+		calls.Add(1)
+		report("正在下载 v9.9.9（35.00 MiB）…")
+		<-done
+		return errors.New("验收桩：校验未过，已删除临时件")
+	}
+	p.SetUpdate(&UpdateResult{Outcome: UpdateUpToDate})
+	if _, ok := nodeWith(t, d, gfx.RoleButton, "更新并重启"); ok {
+		t.Fatal("结论不是「有可用更新」却画了钮")
+	}
+	// 结论翻回可更新 → 钮出现且可按。
+	p.SetUpdate(&UpdateResult{Outcome: UpdateAvailable, Detail: "最新 v9.9.9（当前 0.1.0）"})
+	n, ok := nodeWith(t, d, gfx.RoleButton, "更新并重启")
+	if !ok {
+		t.Fatalf("可更新且已接线却没画钮（现有钮：%v）", buttonLabels(t, d))
+	}
+	if n.Disabled {
+		t.Error("空闲态的更新钮不该是禁用")
+	}
+	clickNode(t, d, gfx.RoleButton, "更新并重启")
+	waitText(t, d, "正在下载 v9.9.9（35.00 MiB）")
+	// 过程中：重复点击被挡（两条替换链同时跑会互相踩 .old）。
+	if n, _ = nodeWith(t, d, gfx.RoleButton, "更新并重启"); !n.Disabled {
+		t.Error("更新进行中钮该禁用")
+	}
+	close(done)
+	text := waitText(t, d, "更新失败")
+	if !strings.Contains(text, "校验未过") || !strings.Contains(text, "当前版本继续可用") {
+		t.Errorf("失败话术没带上原因与去向：\n%s", text)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("整链被跑了 %d 次，期望 1 次", got)
+	}
+	if n, ok = nodeWith(t, d, gfx.RoleButton, "更新并重启"); !ok || n.Disabled {
+		t.Error("失败收场后钮该回到可再按（重试是机主的权利）")
 	}
 }

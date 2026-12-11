@@ -248,7 +248,7 @@ type updateLine struct {
 // 一句话里同时摆出结论与否定，读的人只剩"那到底最新没有"）。
 var updateLines = []updateLine{
 	{UpdateUpToDate, "已是最新", "当前版本与发布记录一致或更新。", true},
-	{UpdateAvailable, "有可用更新", "请前往托管页安装，安装前将校验官方摘要。", true},
+	{UpdateAvailable, "有可用更新", "点击下方「更新并重启」：取件后逐字节校验官方摘要，不符不落位、不重启。", true},
 	{UpdateNoSelfPackage, "有更新，无适用安装包",
 		"最新版本未提供适用于此设备的安装包。", true},
 	{UpdateEmptyRelease, "上游没有任何版本记录",
@@ -338,6 +338,10 @@ type SettingsPanel struct {
 	OnOpenDataDir func(root string) error
 	// OnCheckUpdate 查一次上游更新，返回六档之一 + 补充事实。
 	OnCheckUpdate func() (UpdateOutcome, string)
+	// OnSelfUpdate 执行一次「更新并重启」：装配层把 Plan→Download→Apply→Relaunch
+	// 串成整链，report 供后台分段如实回显（大小与版本话术全部由后端算好，
+	// 界面只搬运）。nil = 这件能力不在，钮不画。
+	OnSelfUpdate func(report func(string)) error
 	// OnOpenRepo 用系统浏览器打开仓库主页（装配层注入平台回调；nil = 只给复制）。
 	OnOpenRepo func(url string) error
 	// OnSetAutostart 开/关自启（写注册表在平台层，界面只投递意图）。
@@ -375,6 +379,18 @@ type SettingsPanel struct {
 	// 网络在后台跑完经通道回流（界面线程不等网络，与重测体积同一手法）。
 	updateBusy bool
 	updateCh   chan UpdateResult
+	// selfUpdate* 是「更新并重启」的状态机：钮只在接了线且检查结论为
+	// 「有可用更新」时出现；点击后逐段回显装配层 report 的进展话术，
+	// final 步把 busy 落下（成功路径由装配层直接退出进程，落不到这里）。
+	selfUpdateBusy bool
+	selfUpdateNote string
+	selfUpdateCh   chan selfUpdateStep
+}
+
+// selfUpdateStep 是「更新并重启」通道上的一格：一段进展话术，或终局。
+type selfUpdateStep struct {
+	note  string
+	final bool
 }
 
 // NewSettings 读偏好并造设置屏面。
@@ -516,7 +532,11 @@ func (p *SettingsPanel) themeSection(c ui.C) {
 
 // aboutSection 画版本号与检查更新（六档话术表驱动）。
 func (p *SettingsPanel) aboutSection(c ui.C) {
-	ui.Wrap(c, "检查更新仅访问发布源，不会下载或安装软件。").Muted()
+	if p.OnSelfUpdate == nil {
+		ui.Wrap(c, "检查更新仅访问发布源，不会下载或安装软件。").Muted()
+	} else {
+		ui.Wrap(c, "检查更新仅访问发布源；「更新并重启」只在按下后取件，逐字节校验官方摘要，不符不落位。").Muted()
+	}
 	if p.Version == "" {
 		ui.Wrap(c, "版本：未知")
 	} else {
@@ -579,6 +599,77 @@ func (p *SettingsPanel) aboutSection(c ui.C) {
 	if r.Detail != "" {
 		ui.Wrap(c, "详情："+r.Detail).Muted()
 	}
+	p.selfUpdateSection(c, r.Outcome)
+}
+
+// selfUpdateSection 画「更新并重启」钮与其分段回显。
+//
+// 出现条件两个都硬：接了线（OnSelfUpdate ≠ nil）且检查结论是「有可用更新」——
+// 没查过、查出来是别的档，都不给按（红线 A3：能力可以裁，空白要自己说；
+// 而"能不能更新"这件事只有检查结论知道）。分段话术全部由装配层算好递来，
+// 这里只搬运（判据 ui-numeric-single-source）。
+func (p *SettingsPanel) selfUpdateSection(c ui.C, outcome UpdateOutcome) {
+	if p.OnSelfUpdate == nil || outcome != UpdateAvailable {
+		return
+	}
+	drain:
+	for {
+		select {
+		case st := <-p.selfUpdateCh:
+			p.selfUpdateNote = st.note
+			if st.final {
+				p.selfUpdateBusy, p.selfUpdateCh = false, nil
+				break drain
+			}
+		default:
+			break drain
+		}
+	}
+	if button(c, "更新并重启", buttonPrimary).Disabled(p.selfUpdateBusy).Clicked() {
+		p.startSelfUpdate()
+	}
+	if p.selfUpdateBusy && p.selfUpdateNote == "" {
+		ui.Wrap(c, "正在准备更新…").Muted()
+	} else if p.selfUpdateNote != "" {
+		ui.Wrap(c, p.selfUpdateNote)
+	}
+}
+
+// startSelfUpdate 把一次「更新并重启」投到后台（与检查更新同一通道手法）：
+// report 从别的线程把分段进展塞进通道，回流靠 StorageInvalidate 刷帧；
+// 重复点击由 selfUpdateBusy 挡下——下载中途再点一次等于同时开两条替换链。
+func (p *SettingsPanel) startSelfUpdate() {
+	if p.selfUpdateBusy || p.OnSelfUpdate == nil {
+		return
+	}
+	ch := make(chan selfUpdateStep, 16)
+	p.selfUpdateCh, p.selfUpdateBusy, p.selfUpdateNote = ch, true, ""
+	run := p.OnSelfUpdate
+	invalidate := p.StorageInvalidate
+	go func() {
+		report := func(text string) {
+			select {
+			case ch <- selfUpdateStep{note: text}:
+			default: // 通道满 = 屏面已离场，进展话术丢弃不碍事实
+			}
+			if invalidate != nil {
+				invalidate()
+			}
+		}
+		err := run(report)
+		note := "更新失败：" + err.Error() + "。当前版本继续可用。"
+		if err == nil {
+			// 成功路径装配层会直接重启退出；真回到这里 = 替换完成但没重启成。
+			note = "新版已就位，未能自动重启：关闭窗口后重新打开即为新版。"
+		}
+		select {
+		case ch <- selfUpdateStep{note: note, final: true}:
+		default:
+		}
+		if invalidate != nil {
+			invalidate()
+		}
+	}()
 }
 
 // startUpdate 把一次检查更新投到后台：网络在装配层回调里跑，界面线程不等它。
