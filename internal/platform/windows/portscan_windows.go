@@ -306,7 +306,7 @@ dispatch:
 		Total:   len(work),
 		Scanned: scanned,
 		Open:    openPorts,
-		Elapsed: time.Since(start).Round(time.Millisecond),
+		Elapsed: time.Since(start), // 不取整：环回秒扫取整会归零，显示层自己格式化
 	}
 	return sum, ctx.Err()
 }
