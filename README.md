@@ -1,5 +1,9 @@
 # 归墟 guixu
 
+<p align="center">
+  <img src="assets/logo-128.png" width="128" alt="归墟 logo：百川归峡">
+</p>
+
 > 归墟者，百川之所归。——《列子·汤问》
 
 **单个 exe 的 Windows 工具箱**：便携软件托管引擎 + 桌面 / 开发 / 网络 / 系统实用模块。
@@ -11,7 +15,7 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 
 ## 界面
 
-左侧八个页面，共用顶部搜索（`Ctrl+K` 任意页面直达）：
+左侧六组 + 设置，共用顶部搜索（`Ctrl+K` 任意页面直达）：
 
 | 页面 | 内容 |
 |---|---|
@@ -24,6 +28,22 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 | **设置** | 开机与退出（含**归墟本体桌面快捷方式**）、通知与日志、强杀确认、外观主题（三档配色 + 色板 + 界面字体）、存储目录树、关于与更新 |
 
 **桌面快捷方式口径**：托管软件管理页建的链**直指生效版本真身**（不经过归墟中转），归墟在 `state/desktop-links.json` 记账；换版本、装新版顶生效、卸载后自动跟链，链被手删则清账。机主自己放的同名快捷方式一律不覆盖、不改指。归墟本体的快捷方式在「设置 → 常规偏好 → 开机与退出」创建，重复点=改指当前 exe。
+
+**工作台** —— 托管状态、运行判定与批量操作：
+
+![工作台](assets/screenshots/gx-workbench.png)
+
+**版本管理** —— 已装与上游版本同页并列，不可装的版本如实标原因：
+
+![版本管理](assets/screenshots/gx-hosted.png)
+
+**网络工具** —— 局域网发现、端口探测/查杀、Wi-Fi 与公网 IP：
+
+![网络工具](assets/screenshots/gx-network.png)
+
+**设置** —— 偏好、外观与数据目录树（各级大小、文件数、用途）：
+
+![设置](assets/screenshots/gx-settings.png)
 
 ## 已登记托管（25 家）
 
