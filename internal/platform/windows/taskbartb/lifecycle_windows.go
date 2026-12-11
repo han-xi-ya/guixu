@@ -3,8 +3,10 @@
 package taskbartb
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -77,7 +79,7 @@ func (m *Manager) Status() Status {
 }
 
 // Start 先探已在跑的实例（跑了就不重复起，如实报"已在运行"），
-// 否则释放（Extract 幂等）再起。失败不冒充成功，错误原样上抛。
+// 否则释放（Extract 幂等）、备好配置文件再起。失败不冒充成功，错误原样上抛。
 func (m *Manager) Start() (Status, error) {
 	st := m.Status()
 	switch {
@@ -91,11 +93,118 @@ func (m *Manager) Start() (Status, error) {
 	if err != nil {
 		return Status{Note: "释放失败：" + err.Error()}, err
 	}
+	if err := m.ensureINI(); err != nil {
+		return Status{Note: "配置文件备置失败：" + err.Error()}, err
+	}
 	pid, err := m.startFn(exePath)
 	if err != nil {
 		return Status{Note: "启动失败：" + err.Error()}, err
 	}
 	return Status{Running: true, PID: pid, Instances: 1, Note: "已启动"}, nil
+}
+
+// ensureINI 在起进程前备好配置：释放目录里已有 TaskbarTB.ini 就一个字节不动
+// （机主手改的、软件自写的都原样交给 TaskbarTB 自己读）；只有压根没有文件时
+// 才落一份出厂默认（与软件自产文件同形，见 config_windows.go）。
+func (m *Manager) ensureINI() error {
+	_, err := os.Stat(IniPath(m.Root))
+	switch {
+	case err == nil:
+		return nil
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("taskbartb: 查配置文件失败：%w", err)
+	}
+	return m.WriteConfig(DefaultConfig())
+}
+
+// ReadConfig 读盘上生效中的配置：文件不存在回落 DefaultConfig（不算错——
+// 没配置就是出厂默认）；文件在但读不了/解不出如实报错，不拿默认值冒充盘上事实。
+func (m *Manager) ReadConfig() (Config, error) {
+	data, err := os.ReadFile(IniPath(m.Root))
+	if errors.Is(err, os.ErrNotExist) {
+		return DefaultConfig(), nil
+	}
+	if err != nil {
+		return Config{}, fmt.Errorf("taskbartb: 读配置文件失败：%w", err)
+	}
+	d, err := parseINI(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("taskbartb: 配置文件读不出文本（%s）：%w", IniPath(m.Root), err)
+	}
+	return d.config(), nil
+}
+
+// WriteConfig 把配置写回释放目录的 TaskbarTB.ini：先读现有文件保序透传
+// 未知键与注释（没有文件就用出厂模板），逐键原位重写后原子落位（临时文件 +
+// rename）。幂等：产物与盘上一字不差就不重写（mtime 不动）。校验不过直接
+// 拒写，绝不产出半截配置。
+func (m *Manager) WriteConfig(c Config) error {
+	c = c.normalize()
+	if err := Validate(c); err != nil {
+		return err
+	}
+	path := IniPath(m.Root)
+	data, readErr := os.ReadFile(path)
+	var d *iniDoc
+	switch {
+	case readErr == nil:
+		parsed, err := parseINI(data)
+		if err != nil {
+			return fmt.Errorf("taskbartb: 现有配置文件读不出文本，拒写回免糟蹋（%s）：%w", path, err)
+		}
+		d = parsed
+	case errors.Is(readErr, os.ErrNotExist):
+		d = templateDoc()
+	default:
+		return fmt.Errorf("taskbartb: 读配置文件失败：%w", readErr)
+	}
+	d.setConfig(c)
+	out := d.bytes()
+	if readErr == nil && bytes.Equal(data, out) {
+		return nil // 幂等：盘上已是这份，不重写
+	}
+	if err := os.MkdirAll(Dir(m.Root), 0o700); err != nil {
+		return fmt.Errorf("taskbartb: 建配置目录失败：%w", err)
+	}
+	tmp, err := os.CreateTemp(Dir(m.Root), IniFileName+"-*.writing")
+	if err != nil {
+		return fmt.Errorf("taskbartb: 建临时文件失败：%w", err)
+	}
+	defer os.Remove(tmp.Name()) // 成功 rename 后此处是 no-op
+	if _, err := tmp.Write(out); err != nil {
+		tmp.Close()
+		return fmt.Errorf("taskbartb: 写配置文件失败：%w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("taskbartb: 关闭临时文件失败：%w", err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("taskbartb: 配置文件落位失败：%w", err)
+	}
+	return nil
+}
+
+// ApplyConfig 是页面「应用并重启」的后端口径：写 INI → 没在跑就如实说
+// "下次启动生效"；在跑则停干净再启，任一环节失败都带着已完成的部分上抛，
+// 绝不合并成一句"应用成功"。
+func (m *Manager) ApplyConfig(c Config) (Status, error) {
+	if err := m.WriteConfig(c); err != nil {
+		return m.Status(), err
+	}
+	if st := m.Status(); !st.Running {
+		st.Note = "配置已写入；当前未在运行，下次启动生效"
+		return st, nil
+	}
+	st, err := m.Stop()
+	if err != nil {
+		return st, errors.Join(errors.New("taskbartb: 配置已写入，但旧实例没停干净，未重启"), err)
+	}
+	st, err = m.Start()
+	if err != nil {
+		return st, errors.Join(errors.New("taskbartb: 配置已写入并停了旧实例，但重新启动失败"), err)
+	}
+	st.Note = "配置已写入，已重启生效"
+	return st, nil
 }
 
 // Stop 结束该路径起的全部实例，收尾再按 find 复核一次：

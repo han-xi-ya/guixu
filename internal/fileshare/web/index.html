@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>局域网快传</title>
+<style>
+:root{
+  --bg:#f4f5f7; --card:#ffffff; --ink:#1c1e21; --muted:#6b7280; --line:#e5e7eb;
+  --pri:#2563eb; --pri-ink:#ffffff; --ok:#16a34a; --bad:#dc2626; --soft:#eef2ff;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#17181c; --card:#212329; --ink:#e6e7ea; --muted:#9aa0aa; --line:#31343b;
+    --pri:#3b82f6; --pri-ink:#ffffff; --ok:#22c55e; --bad:#ef4444; --soft:#232839;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.55 system-ui,"Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:760px;margin:0 auto;padding:14px}
+h1{font-size:19px;margin:6px 2px 14px}
+h1 small{font-weight:400;color:var(--muted);font-size:12px;margin-left:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:14px;margin-bottom:14px}
+.card h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:600}
+.crumb{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px;margin-bottom:8px}
+.crumb a{color:var(--pri);text-decoration:none}
+.crumb span.sep{color:var(--muted)}
+.rows{display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:10px;padding:9px 4px;border-bottom:1px solid var(--line);
+  text-decoration:none;color:inherit}
+.row:last-child{border-bottom:none}
+.row:link:hover,.row:hover{background:var(--soft)}
+.row .nm{flex:1;min-width:0;overflow-wrap:anywhere}
+.row .dir{font-weight:600}
+.row .meta{color:var(--muted);font-size:12px;white-space:nowrap;text-align:right}
+button{font:inherit;border:none;border-radius:9px;padding:9px 16px;background:var(--pri);
+  color:var(--pri-ink);cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button.ghost{background:transparent;color:var(--pri);border:1px solid var(--line)}
+textarea{width:100%;min-height:88px;font:inherit;border:1px solid var(--line);border-radius:9px;
+  padding:10px;background:var(--bg);color:var(--ink);resize:vertical}
+.note{background:var(--soft);border-radius:9px;padding:10px;margin-top:8px;white-space:pre-wrap;
+  overflow-wrap:anywhere}
+.note .tag{display:block;font-size:12px;color:var(--muted);margin-top:6px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:10px}
+.bar i{display:block;height:100%;width:0;background:var(--pri);transition:width .2s}
+.hint{font-size:12px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
+.msg{font-size:13px;margin-top:8px}
+.msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)}
+.empty{color:var(--muted);font-size:13px;padding:14px 4px}
+input[type=file]{display:none}
+.filelabel{display:inline-block}
+@media (max-width:520px){
+  main{padding:10px}
+  .row .meta{max-width:42%}
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>局域网快传<small id="share"></small></h1>
+
+  <section class="card" id="browse">
+    <h2>文件</h2>
+    <div class="crumb" id="crumb"></div>
+    <div class="rows" id="list"><div class="empty">正在读取目录…</div></div>
+  </section>
+
+  <section class="card" id="upCard" hidden>
+    <h2>发送到本机</h2>
+    <label class="filelabel"><button type="button" class="ghost" id="pick">选择文件</button></label>
+    <input type="file" id="files" multiple>
+    <div style="margin-top:10px"><button id="send" disabled>上传</button></div>
+    <div class="bar" id="bar" hidden><i id="bari"></i></div>
+    <div class="hint" id="upHint"></div>
+    <div class="msg" id="upMsg"></div>
+  </section>
+
+  <section class="card" id="noteCard" hidden>
+    <h2>文本便签 · 贴过来即互传</h2>
+    <textarea id="noteText" placeholder="粘贴或输入文本，发送到本机剪贴板流"></textarea>
+    <div style="margin-top:10px"><button id="noteSend">发送</button></div>
+    <div class="msg" id="noteMsg"></div>
+    <div id="notes"></div>
+  </section>
+</main>
+<script>
+"use strict";
+var token = new URLSearchParams(location.search).get("token") || "";
+function api(path, params){
+  var u = new URL(path, location.origin);
+  u.searchParams.set("token", token);
+  if (params) for (var k in params) u.searchParams.set(k, params[k]);
+  return u;
+}
+function esc(t){ var d = document.createElement("div"); d.textContent = t; return d.innerHTML; }
+function fmt(n){
+  if (n < 1000) return n + " B";
+  var u = ["KB","MB","GB","TB"], i = -1;
+  while (n >= 1000 && i < u.length-1){ n /= 1000; i++; }
+  return n.toFixed(1) + " " + u[i];
+}
+var cur = "";
+function loadList(dir){
+  cur = dir || "";
+  fetch(api("api/list", {dir: cur})).then(function(r){
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(d){ render(d); }).catch(function(e){ fail(e); });
+}
+function fail(e){
+  document.getElementById("list").innerHTML =
+    '<div class="empty">读取失败：' + esc(String(e.message || e)) + '。令牌可能已失效，请重新扫码。</div>';
+}
+function crumb(dir){
+  var el = document.getElementById("crumb");
+  el.innerHTML = "";
+  var root = document.createElement("a"); root.textContent = "根目录";
+  root.href = "javascript:void 0"; root.onclick = function(){ loadList(""); };
+  el.appendChild(root);
+  if (!dir) return;
+  var acc = [];
+  dir.split("/").forEach(function(seg){
+    acc.push(seg);
+    el.appendChild(Object.assign(document.createElement("span"), {className:"sep", textContent:"/"}));
+    var a = document.createElement("a"); a.textContent = seg; a.href = "javascript:void 0";
+    var p = acc.join("/"); a.onclick = function(){ loadList(p); };
+    el.appendChild(a);
+  });
+}
+function render(d){
+  crumb(d.dir);
+  var box = document.getElementById("list");
+  if (!d.entries.length){ box.innerHTML = '<div class="empty">这个目录还是空的。</div>'; return; }
+  var rows = d.entries.map(function(it){
+    var href = it.dir ? "javascript:void 0" : api("api/download", {path: it.path}).href;
+    var meta = it.dir ? "目录" : fmt(it.size) + "<br>" + it.timeText;
+    return '<a class="row" href="' + href + '"' + (it.dir ? ' data-dir="' + esc(it.path) + '"' : "") + '>' +
+      '<span class="nm' + (it.dir ? " dir" : "") + '">' + (it.dir ? "📁 " : "") + esc(it.name) + "</span>" +
+      '<span class="meta">' + meta + "</span></a>";
+  });
+  box.innerHTML = rows.join("");
+  box.querySelectorAll("[data-dir]").forEach(function(a){
+    a.onclick = function(){ loadList(a.getAttribute("data-dir")); };
+  });
+}
+document.getElementById("pick").onclick = function(){ document.getElementById("files").click(); };
+document.getElementById("files").onchange = function(){
+  var fs = this.files, btn = document.getElementById("send");
+  var hint = document.getElementById("upHint");
+  if (!fs.length){ btn.disabled = true; hint.textContent = ""; return; }
+  var total = 0;
+  for (var i = 0; i < fs.length; i++) total += fs[i].size;
+  btn.disabled = false;
+  hint.textContent = "已选 " + fs.length + " 个文件 · 共 " + fmt(total) + " · 单文件上限 " + maxText;
+};
+var maxText = "";
+document.getElementById("send").onclick = function(){
+  var fs = document.getElementById("files").files;
+  if (!fs.length) return;
+  var fd = new FormData();
+  for (var i = 0; i < fs.length; i++) fd.append("file", fs[i], fs[i].name);
+  var xhr = new XMLHttpRequest(), bar = document.getElementById("bar"), bi = document.getElementById("bari");
+  var msg = document.getElementById("upMsg");
+  this.disabled = true; bar.hidden = false; bi.style.width = "0%"; msg.textContent = "";
+  xhr.open("POST", api("api/upload").href);
+  xhr.upload.onprogress = function(e){ if (e.lengthComputable) bi.style.width = (e.loaded * 100 / e.total).toFixed(1) + "%"; };
+  xhr.onload = function(){
+    var body = {};
+    try { body = JSON.parse(xhr.responseText); } catch (e) { body = {error: xhr.responseText}; }
+    if (xhr.status === 200 && body.saved){
+      msg.className = "msg ok";
+      msg.textContent = "已收到 " + body.saved.length + " 个文件：" + body.saved.map(function(f){ return f.name; }).join("、");
+      document.getElementById("files").value = "";
+      document.getElementById("send").disabled = true;
+      document.getElementById("upHint").textContent = "";
+    } else {
+      msg.className = "msg bad";
+      var extra = body.saved && body.saved.length ? "（已先收到 " + body.saved.length + " 个）" : "";
+      msg.textContent = "上传失败：" + (body.error || xhr.responseText || ("HTTP " + xhr.status)) + extra;
+    }
+    bar.hidden = true;
+  };
+  xhr.onerror = function(){ msg.className = "msg bad"; msg.textContent = "上传中断：网络错误"; bar.hidden = true; document.getElementById("send").disabled = false; };
+  xhr.send(fd);
+};
+function loadNotes(){
+  fetch(api("api/notes")).then(function(r){ return r.json(); }).then(function(d){
+    var box = document.getElementById("notes");
+    box.innerHTML = (d.notes || []).map(function(n){
+      return '<div class="note">' + esc(n.text) +
+        '<span class="tag">' + esc(n.from) + " · " + esc(n.timeText) + "</span></div>";
+    }).join("");
+  }).catch(function(){});
+}
+document.getElementById("noteSend").onclick = function(){
+  var t = document.getElementById("noteText").value.trim();
+  var msg = document.getElementById("noteMsg");
+  if (!t){ msg.className = "msg bad"; msg.textContent = "先写点什么再发送。"; return; }
+  this.disabled = true; msg.textContent = "";
+  fetch(api("api/note"), {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({text: t})}).then(function(r){
+      return r.text().then(function(b){ return {ok: r.ok, code: r.status, body: b}; });
+    }).then(function(x){
+      if (x.ok){ document.getElementById("noteText").value = ""; msg.className = "msg ok";
+        msg.textContent = "已发送。"; loadNotes(); }
+      else { msg.className = "msg bad"; msg.textContent = "发送失败：" + x.body; }
+    }).catch(function(e){ msg.className = "msg bad"; msg.textContent = "发送中断：" + e; })
+    .finally(function(){ document.getElementById("noteSend").disabled = false; });
+};
+var noteOn = false;
+setInterval(function(){ if (!document.hidden && noteOn) loadNotes(); }, 5000);
+fetch(api("api/info")).then(function(r){
+  if (r.status === 401) throw new Error("需要访问令牌");
+  return r.json();
+}).then(function(d){
+  document.getElementById("share").textContent = "分享 · " + d.shareName;
+  maxText = d.maxUploadText;
+  if (d.upload) document.getElementById("upCard").hidden = false;
+  if (d.note){ document.getElementById("noteCard").hidden = false; noteOn = true; loadNotes(); }
+  loadList("");
+}).catch(function(e){ fail(e); });
+</script>
+</body>
+</html>

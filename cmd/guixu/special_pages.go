@@ -23,6 +23,7 @@ var featurePages = []softwarePage{
 	{spec.FeatureWiFi, "Wi-Fi 密码", "network", nil},
 	{spec.FeaturePortKill, "释放端口", "network", nil},
 	{spec.FeaturePortscan, "端口探测", "network", nil},
+	{spec.FeatureFileshare, "局域网快传", "network", nil},
 	{spec.FeatureSysInfo, "电脑系统信息", "system", nil},
 	{spec.FeatureEnvCheck, "环境检查", "developer", nil},
 	{spec.AppFrpc, "frpc 穿透", "network", nil},

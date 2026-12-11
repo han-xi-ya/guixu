@@ -77,6 +77,8 @@ func run(args []string) error {
 		return runStatus(args[1:])
 	case "versions":
 		return runVersions(args[1:])
+	case "mcp":
+		return runMCP(args[1:])
 	case "check":
 		return runCheck()
 	case "spec":
@@ -95,6 +97,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `
 用法：
   guixu                     开主窗口
+  guixu mcp                 无头 stdio MCP server（只读两工具：托管实况 / 局域网发现）
   guixu check               跑地基判据（规矩的机械保证）
   guixu spec [id]           看已登记 spec 的差异面（含动作台账）；不给 id 则列全部
 
@@ -338,6 +341,7 @@ func runGUI() error {
 	go func() {
 		<-appLife.Done()
 		wxSvc.StopAll()
+		fileshareShutdown()
 	}()
 	hostedKillPrefs = settings.Prefs // 强杀确认闸的"不再询问"名单与设置页同源同指针，改动即时生效
 	// 页表与正文路由与验收测试同源（special_pages.go）。
@@ -361,6 +365,8 @@ func runGUI() error {
 			return newPortReleaseView(invalidator, func() bool { return settings.Prefs.AsksBeforeKill(spec.FeaturePortKill) })
 		case spec.FeaturePortscan:
 			return newPortScanView(invalidator)
+		case spec.FeatureFileshare:
+			return newFileshareView(invalidator)
 		case spec.FeatureSysInfo:
 			return newSystemReportView(invalidator)
 		case spec.FeatureEnvCheck:

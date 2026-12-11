@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	vivaapp "github.com/vivaui/viva/app"
@@ -13,20 +15,22 @@ import (
 	gx "guixu/internal/ui"
 )
 
-// 任务栏透明页（方案 C）：只管内置 TaskbarTB 的启停与状态。
+// 任务栏透明页：内置 TaskbarTB 的启停 + 外观配置（方案 B 已接线）。
 //
-// 详细配置（模式/颜色/透明度）留在 TaskbarTB 自己的托盘里 —— 页面不复制
-// 一套配置界面，也不去写它的 INI；平台层的预留扩展点见
-// internal/platform/windows/taskbartb/config_windows.go（Config / BuildINI，
-// 方案 B 升级时在此页「启停」卡片旁加表单卡片即可）。
+// 配置表单直接读写释放目录的 TaskbarTB.ini（口径见
+// internal/platform/windows/taskbartb/config_windows.go）：未知键、注释、
+// 软件内部键由平台层原样透传，页面只摆机主真正会调的三项——
+// 模式 / 不透明度 / 底色。数值与状态文案都由平台层单点算好（判据②）。
 
-// taskbarController 是页面对 TaskbarTB 生命周期的口径：真实装配接
-// taskbartb.Manager（真起真停）；验收装配注入桩，保证测试零真实副作用
-// （绝不改机主任务栏）。
+// taskbarController 是页面对 TaskbarTB 生命周期与配置的口径：真实装配接
+// taskbartb.Manager（真起真停、真读写 INI）；验收装配注入桩，保证测试零真实
+// 副作用（绝不改机主任务栏、绝不碰真盘配置）。
 type taskbarController interface {
 	Status() taskbartb.Status
 	Start() (taskbartb.Status, error)
 	Stop() (taskbartb.Status, error)
+	ReadConfig() (taskbartb.Config, error)
+	ApplyConfig(taskbartb.Config) (taskbartb.Status, error)
 }
 
 func newTaskbarView(root string, inv *vivaapp.Invalidator) func(vivaui.C) {
@@ -35,23 +39,58 @@ func newTaskbarView(root string, inv *vivaapp.Invalidator) func(vivaui.C) {
 
 func taskbarView(mgr taskbarController, inv *vivaapp.Invalidator) func(vivaui.C) {
 	var current taskbartb.Status
-	var probe ipJob[taskbartb.Status] // 状态侦查（进页首查 + 手动刷新）
-	var act ipJob[taskbartb.Status]   // 启动/停止在途
-	var last string                   // 上一次动作的如实结果文案
+	var probe ipJob[taskbartb.Status]  // 状态侦查（进页首查 + 手动刷新）
+	var act ipJob[taskbartb.Status]    // 启动/停止/应用配置在途
+	var last string                    // 上一次动作的如实结果文案
+	var modes = taskbartb.ModeOptions() // 档位数值与文案由平台层给出
+
+	// 外观配置表单：进页读一次盘上生效值，应用后重读对齐落盘形状。
+	var cfgDisk taskbartb.Config
+	var cfgLoaded bool
+	var cfgErr string
+	var cfgBad string         // 表单校验错（未提交）
+	var loadJob ipJob[taskbartb.Config]
+	var modeSel = modes[0]
+	var opacityText, colorText string
+
 	refresh := func() {
 		probe.restart(inv.Invalidate, 10*time.Second, func(context.Context) (taskbartb.Status, error) {
 			return mgr.Status(), nil
+		})
+	}
+	startLoad := func() {
+		loadJob.restart(inv.Invalidate, 10*time.Second, func(context.Context) (taskbartb.Config, error) {
+			return mgr.ReadConfig()
 		})
 	}
 	return func(c vivaui.C) {
 		probe.poll()
 		wasBusy := act.done != nil
 		act.poll()
+		loadJob.poll()
 		if probe.status == "" {
 			refresh() // 进页即探一次，状态彽标不空挂
 		}
 		if probe.status == "已完成" {
 			current = probe.value
+		}
+		if loadJob.done == nil && loadJob.status == "" {
+			startLoad() // 进页只起一次；失败由卡片里的重试钮再拉
+		}
+		if loadJob.status == "已完成" && !cfgLoaded {
+			cfgDisk = loadJob.value
+			cfgLoaded = true
+			cfgErr = ""
+			opacityText = strconv.Itoa(cfgDisk.Opacity)
+			colorText = cfgDisk.Color
+			for _, o := range modes {
+				if o.Value == cfgDisk.Mode {
+					modeSel = o
+				}
+			}
+		}
+		if loadJob.status != "" && loadJob.status != "已完成" && !cfgLoaded {
+			cfgErr = loadJob.status
 		}
 		if wasBusy && act.done == nil {
 			// 动作落定：成功用平台的如实 Note，失败把错误与逐实例结果都摆出来。
@@ -67,13 +106,17 @@ func taskbarView(mgr taskbarController, inv *vivaapp.Invalidator) func(vivaui.C)
 			// 成败都立刻重探，且旧侦查（在途或已完成）一律作废：屏上状态以
 			// 动作后的新实测为准，不等旧结果回来把状态覆盖回去、逼人手点刷新。
 			refresh()
+			if cfgLoaded || cfgErr != "" {
+				cfgLoaded, cfgErr = false, ""
+				startLoad() // 应用/重启后表单跟盘上真值对齐（含规整后的大写底色）
+			}
 		}
 		working := act.done != nil
 		shell := gx.PageShell{
 			ID:      spec.FeatureTaskbarTB,
 			Kind:    "桌面工具",
 			Title:   "任务栏透明（TaskbarTB）",
-			Summary: "启停内置的 TaskbarTB 任务栏透明工具；详细透明度、颜色在它自己的托盘里调。",
+			Summary: "启停内置的 TaskbarTB 任务栏透明工具；模式、不透明度、底色由本页直接写它的 TaskbarTB.ini。",
 		}
 		shell.View(c, func(string) {
 			gx.SectionCard(c, "运行状态", func() {
@@ -119,15 +162,83 @@ func taskbarView(mgr taskbarController, inv *vivaapp.Invalidator) func(vivaui.C)
 					vivaui.Wrap(c, "上次操作："+last).FillWidth()
 				}
 			})
+			gx.SectionCard(c, "外观配置", func() {
+				switch {
+				case loadJob.done != nil:
+					vivaui.Wrap(c, "正在读取盘上配置…").FillWidth().Muted()
+				case !cfgLoaded:
+					vivaui.Wrap(c, cond(cfgErr != "", cfgErr, "配置未载入。")).FillWidth().Color(c.Theme().WarningColor())
+					if vivaui.Button(c.Key("taskbar-cfg-retry"), "重新读取").Outline().Disabled(working).Clicked() {
+						cfgErr = ""
+						startLoad()
+					}
+				default:
+					vivaui.Flow(c).FillWidth().Gap(10).Items(vivaui.Center).Children(func() {
+						vivaui.Column(c).Gap(4).Children(func() {
+							vivaui.Text(c, "外观模式").Bold()
+							vivaui.Select(c.Key("taskbar-mode"), &modeSel, modes, func(v taskbartb.ModeOption) string { return v.Label }).Width(120).Disabled(working)
+						})
+						vivaui.Column(c).Gap(4).Children(func() {
+							vivaui.Text(c, "不透明度 · 0 到 100（0 = 完全透明）").Bold()
+							vivaui.TextField(c.Key("taskbar-opacity"), &opacityText, "不透明度", "0–100").Width(120).Disabled(working)
+						})
+						vivaui.Column(c).Gap(4).Children(func() {
+							vivaui.Text(c, "底色 · #RRGGBB（亚克力与纯色模式使用）").Bold()
+							vivaui.TextField(c.Key("taskbar-color"), &colorText, "底色", "#RRGGBB").Width(140).Disabled(working)
+						})
+					})
+					vivaui.Wrap(c, fmt.Sprintf("盘上生效值：%s · 不透明度 %s · 底色 %s。全透明和模糊不使用底色。",
+						modeText(modes, cfgDisk.Mode), taskbartb.OpacityText(cfgDisk.Opacity), cfgDisk.Color)).FillWidth().Muted()
+					vivaui.Flow(c).FillWidth().Gap(8).Items(vivaui.Center).Children(func() {
+						if vivaui.Button(c.Key("taskbar-apply"), "应用并重启生效").Disabled(working).Clicked() {
+							draft := cfgDisk
+							draft.Mode = modeSel.Value
+							draft.Color = colorText
+							op, err := strconv.Atoi(strings.TrimSpace(opacityText))
+							if err != nil {
+								cfgBad = "不透明度要填 0 到 100 的整数"
+							} else {
+								draft.Opacity = op
+								if verr := taskbartb.Validate(draft); verr != nil {
+									cfgBad = verr.Error()
+								} else {
+									cfgBad = ""
+									last = ""
+									act.start(inv.Invalidate, 30*time.Second, func(context.Context) (taskbartb.Status, error) {
+										return mgr.ApplyConfig(draft)
+									})
+								}
+							}
+						}
+						if cfgBad != "" {
+							vivaui.Text(c, cfgBad).Color(c.Theme().WarningColor())
+						}
+					})
+				}
+			})
 			gx.SectionCard(c, "关于这份 TaskbarTB", func() {
-				vivaui.Wrap(c, "内置副本由机主提供（版本 1.0.0.0，字节原样嵌入），首次启动时释放到数据根 taskbartb\\TaskbarTB.exe，此后归墟按这条路径认进程、做启停。").FillWidth().Muted()
-				vivaui.Wrap(c, "透明度、颜色、任务栏模式等详细配置在 TaskbarTB 自己的托盘图标里调；本页不代管这些设置。").FillWidth().Muted()
+				vivaui.Wrap(c, "内置副本由机主提供（文件版本 1.52.0.0，字节原样嵌入），首次启动时释放到数据根 taskbartb\\TaskbarTB.exe，此后归墟按这条路径认进程、做启停。").FillWidth().Muted()
+				vivaui.Wrap(c, "「应用并重启生效」直接改写释放目录的 TaskbarTB.ini（软件自产的未知键与注释原样保留）；正在运行时先停再起，未在运行则下次启动生效。它托盘菜单里的开关（如开机自启）仍归它自己管。").FillWidth().Muted()
 				vivaui.Wrap(c, fmt.Sprintf("随附字节 %d KiB（SHA-256 前 8 位 %s），由内置功能页体积闸兜底。",
 					taskbartb.EmbeddedBytes()/1024, taskbartb.EmbeddedSHA256()[:8])).FillWidth().Muted()
-				// 预留扩展点（方案 C → B）：这里将来加一张「透明度配置」卡片，
-				// 调 taskbartb.BuildINI 生成 INI、在 Start 前写入释放目录。
-				// 本期 BuildINI 一律报 ErrConfigNotWired，页面也就绝不画半成品表单。
 			})
 		})
 	}
+}
+
+// modeText 把盘上的模式数值换成人话档位名；档位表外（手改坏值）如实带出原值。
+func modeText(modes []taskbartb.ModeOption, v int) string {
+	for _, o := range modes {
+		if o.Value == v {
+			return o.Label
+		}
+	}
+	return "非法档 " + strconv.Itoa(v)
+}
+
+func cond(ok bool, a, b string) string {
+	if ok {
+		return a
+	}
+	return b
 }

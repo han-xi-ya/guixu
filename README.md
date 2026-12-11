@@ -23,7 +23,7 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 | **桌面影音** | 快捷轮盘、任务栏透明（内置）、AirSnip 轻截、Keyviz、MarkerOn、QuickLook、Bili23 Downloader、果核看图、PicLite |
 | **开发工具** | DBX、Motty、CC Switch、GoNavi、OpenIDEA、Paseo、环境体检 |
 | **投屏互联** | escrcpy（安卓）、iPhoneMirror、ZenLink、Piik 屏幕分享、CrossDesk |
-| **网络工具** | FlClash、frpc 管理、局域网设备发现、公网 IP、WLAN 已存网络、端口扫描、端口查杀、微信机器人 |
+| **网络工具** | FlClash、frpc 管理、局域网设备发现、公网 IP、WLAN 已存网络、端口扫描、端口查杀、局域网快传、微信机器人 |
 | **系统工具** | Argus 任务管理器、BC 卸载、HEU KMS、Rufus、MangoDisk、WSL 管理、NanaZip / EarTrumpet 包页 |
 | **设置** | 开机与退出（含**归墟本体桌面快捷方式**）、通知与日志、强杀确认、外观主题（三档配色 + 色板 + 界面字体）、存储目录树、关于与更新 |
 
@@ -127,6 +127,7 @@ guixu prune                    以生效版为锚清理旧版（--confirm 才删
 guixu spec [id]                看登记清单或单家的差异面
 guixu export-ledger --out f    导出账本（数据根内路径记成 <root>/相对）
 guixu import-ledger --in f     从快照补账（默认预览差异，--apply 只补缺）
+guixu mcp                      无头 stdio MCP server（只读两工具：托管实况 / 局域网发现）
 guixu check                    工程自检（含发布产物体积预算）
 ```
 
@@ -165,6 +166,7 @@ Windows 构建自动链接 `assets/logo.ico` 多尺寸图标；替换图标后 `
 - 脱敏日志仅记录窗口事件与时间，不记录用户名、路径、命令或操作内容，保留期可调。
 - 端口查杀默认二次确认；全局热键默认一个不占，只注册机主配置的动作。
 - 局域网发现只扫直连私有网段（上限 254 地址）；公网 IP 需显式刷新。
+- 局域网快传：本机 HTTP 传输站，随机令牌门禁 + 分享根目录白名单三道穿越检查 + 上传限额；不启动即零监听。
 - 微信机器人凭据（botToken/contextToken）只存本机 `state/wechat.json`，聊天记录只在内存、不落盘；收发是真实出网动作，腾讯 iLink/CDN 端点恒定直连（不走系统代理，避免换出口触发风控）。
 
 ## 许可

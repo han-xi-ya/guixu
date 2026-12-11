@@ -3,6 +3,7 @@
 package taskbartb
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"slices"
@@ -169,8 +170,32 @@ func TestStatusFindErrorIsNotSilence(t *testing.T) {
 	}
 }
 
-func TestBuildINIRefusesUntilPlanB(t *testing.T) {
-	if _, err := BuildINI(Config{Mode: "transparent"}); !errors.Is(err, ErrConfigNotWired) {
-		t.Fatalf("预留位不该产出配置字节：%v", err)
+// TestBuildINIProducesRealConfig 是方案 B 落地闸：BuildINI 产出的字节必须能被
+// parseINI 读回、编码/换行与软件自写文件同形（UTF-16 LE + BOM、CRLF），
+// 非法配置则拒写。
+func TestBuildINIProducesRealConfig(t *testing.T) {
+	c := DefaultConfig()
+	c.Mode = 2
+	c.Opacity = 40
+	c.Color = "#1A2B3C"
+	out, err := BuildINI(c)
+	if err != nil {
+		t.Fatalf("BuildINI 失败：%v", err)
+	}
+	if !bytes.HasPrefix(out, []byte{0xFF, 0xFE}) {
+		t.Fatal("产物不是 UTF-16 LE + BOM（与实测样本不同形）")
+	}
+	if !bytes.Contains(out, []byte{0x0D, 0x00, 0x0A, 0x00}) { // UTF-16 下的 CRLF
+		t.Fatal("产物不是 CRLF 换行（与实测样本不同形）")
+	}
+	d, err := parseINI(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.config(); got != c {
+		t.Fatalf("序列化再解析变了样： %+v != %+v", got, c)
+	}
+	if _, err := BuildINI(Config{Mode: 9, Opacity: 120}); err == nil {
+		t.Fatal("非法配置没被拒写")
 	}
 }

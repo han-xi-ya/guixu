@@ -88,6 +88,14 @@ func (a *acceptanceTaskbar) Stop() (taskbartb.Status, error) {
 	return taskbartb.Status{Note: "PID 4242: 已确认退出（优雅路径）（验收桩）"}, nil
 }
 
+func (a *acceptanceTaskbar) ReadConfig() (taskbartb.Config, error) {
+	return taskbartb.DefaultConfig(), nil
+}
+
+func (a *acceptanceTaskbar) ApplyConfig(taskbartb.Config) (taskbartb.Status, error) {
+	return taskbartb.Status{Running: a.running, Note: "配置已写入（验收桩，不落真盘）"}, nil
+}
+
 type acceptanceApp struct {
 	t        *testing.T
 	root     string
@@ -214,6 +222,9 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 			return portReleaseView(inv, func(uint16) ([]releaseRow, error) { return nil, nil }, nil)
 		case spec.FeaturePortscan:
 			return newPortScanView(inv)
+		case spec.FeatureFileshare:
+			// 验收桩：只渲染空态页；传输站必须点「启动」才起，测试不触监听。
+			return newFileshareView(inv)
 		case spec.FeatureSysInfo:
 			return newSystemReportView(inv)
 		case spec.FeatureEnvCheck:

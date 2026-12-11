@@ -4,11 +4,12 @@
 //
 // 机主裁定（2026-12-11）：TaskbarTB 作为**内置功能**接入而不是托管软件——
 // exe 字节随归墟产物走（go:embed），首次使用时释放到数据根
-// `<root>/taskbartb/TaskbarTB.exe`，归墟按路径认进程做启停（方案 C：
-// 只接线启停，完整配置留在 TaskbarTB 自己的托盘里；配置写回见 config_windows.go 的预留位）。
+// `<root>/taskbartb/TaskbarTB.exe`，归墟按路径认进程做启停。
+// 配置写回（方案 B）已接线：归墟直接读写释放目录的 TaskbarTB.ini，
+// 键位/编码/换行以机主实测样本为准，见 config_windows.go。
 //
 // 字节固定纪律：嵌入的 exe 来自机主提供的 docs/TaskbarTB.exe（PE32+ GUI
-// x64，版本 1.0.0.0），一个字节都不许改；TestEmbeddedExeBytes 钉死其摘要。
+// x64，文件版本 1.52.0.0），一个字节都不许改；TestEmbeddedExeBytes 钉死其摘要。
 package taskbartb
 
 import (
@@ -46,6 +47,9 @@ func Dir(root string) string { return filepath.Join(root, Subdir) }
 
 // ExePath 返回释放目标的完整路径 `<root>/taskbartb/TaskbarTB.exe`。
 func ExePath(root string) string { return filepath.Join(Dir(root), FileName) }
+
+// IniPath 返回释放目录里配置文件的完整路径 `<root>/taskbartb/TaskbarTB.ini`。
+func IniPath(root string) string { return filepath.Join(Dir(root), IniFileName) }
 
 // Extract 把嵌入字节释放到数据根下，返回落点路径。幂等：
 //
