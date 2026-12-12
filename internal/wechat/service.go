@@ -291,6 +291,31 @@ func (s *Service) RenameAccount(id, remarkName string) error {
 	return err
 }
 
+// SetTargetUserID 写账号的默认目标用户（空串 = 清除，发送时回落 ilinkUserId）；
+// 页面「目标用户」内联编辑的持久化落点，对齐 hanxi 的 UpdateAccount 语义。
+func (s *Service) SetTargetUserID(id, target string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("账号 ID 不能为空")
+	}
+	target = strings.TrimSpace(target)
+	found := false
+	err := s.store.Update(func(list *[]Account) error {
+		for i := range *list {
+			if (*list)[i].ID == id {
+				(*list)[i].TargetUserID = target
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Errorf("账号不存在：%s", id)
+		}
+		return nil
+	})
+	s.notify()
+	return err
+}
+
 // DeleteAccount 删除账号：停监听、回收附件、销账。
 func (s *Service) DeleteAccount(id string) error {
 	id = strings.TrimSpace(id)
