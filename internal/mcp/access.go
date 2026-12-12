@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"guixu/internal/spec"
 )
@@ -23,24 +24,33 @@ const (
 	toolKeyLogRead = "logread" // 归墟自身日志回读
 )
 
-// ToolSwitch 是面板一行：键、展示名、风险档、当前开关态。
+// ToolSwitch 是面板一行：键、展示名、风险档、一句话说明（从 Surface 同源聚合）、当前开关态。
 type ToolSwitch struct {
 	Key     string
 	Name    string
 	Risk    string
+	Desc    string
 	Enabled bool
 }
 
-// switchKeys 是七件工具的开关键（portkill 二段算一件），顺序与 Surface 对齐。
-func switchKeys() []struct{ key, name, risk string } {
-	return []struct{ key, name, risk string }{
-		{toolKeyHosted, "托管实况", "只读"},
-		{spec.FeatureEnvCheck, "工具链体检", "只读"},
-		{spec.FeatureSysInfo, "软硬件档案", "只读"},
-		{toolKeyLogRead, "日志回读", "只读"},
-		{spec.FeatureLan, "局域网发现", "出网"},
-		{spec.FeaturePortscan, "端口探测", "出网"},
-		{spec.FeaturePortKill, "端口查杀（二段）", "破坏性"},
+// switchKeys 是七件工具的开关键（portkill 二段算一件），顺序与 Surface 对齐；
+// tools 指向 Surface 的注册名，说明文字从那里单源取，面板不再另列一份工具面。
+func switchKeys() []struct {
+	key, name, risk, desc string
+	tools                 []string
+} {
+	return []struct {
+		key, name, risk, desc string
+		tools                 []string
+	}{
+		{toolKeyHosted, "托管实况", "只读", "", []string{"guixu_hosted_status"}},
+		{spec.FeatureEnvCheck, "工具链体检", "只读", "", []string{"guixu_envcheck"}},
+		{spec.FeatureSysInfo, "软硬件档案", "只读", "", []string{"guixu_sysinfo"}},
+		{toolKeyLogRead, "日志回读", "只读", "", []string{"guixu_log_read"}},
+		{spec.FeatureLan, "局域网发现", "出网", "", []string{"guixu_lan_scan"}},
+		{spec.FeaturePortscan, "端口探测", "出网", "", []string{"guixu_portscan"}},
+		// 二段合成一行，Surface 两句拼接太长放不下——这里给短档，双保险细节在面板纪律段。
+		{spec.FeaturePortKill, "端口查杀（二段）", "破坏性", "侦察发一次性令牌（120 秒），执行复核三指纹后杀进程", []string{"guixu_portkill_prepare", "guixu_portkill_execute"}},
 	}
 }
 
@@ -102,9 +112,13 @@ func toolEnabled(root, key string) bool {
 	return !ok || on
 }
 
-// ToolSwitches 给面板：七行开关现场。
+// ToolSwitches 给面板：七行开关现场，说明从 Surface 单源聚合。
 func ToolSwitches(root string) []ToolSwitch {
 	doc, reason := readAccessDoc(root)
+	surf := make(map[string]string, 8)
+	for _, t := range Surface() {
+		surf[t.Name] = t.Desc
+	}
 	out := make([]ToolSwitch, 0, 7)
 	for _, k := range switchKeys() {
 		enabled := reason == ""
@@ -112,7 +126,19 @@ func ToolSwitches(root string) []ToolSwitch {
 			v, ok := doc[k.key]
 			enabled = !ok || v
 		}
-		out = append(out, ToolSwitch{Key: k.key, Name: k.name, Risk: k.risk, Enabled: enabled})
+		descs := make([]string, 0, len(k.tools))
+		for _, tn := range k.tools {
+			if d, ok := surf[tn]; ok {
+				descs = append(descs, d)
+			} else {
+				descs = append(descs, tn) // 名字对不上时兜底出注册名，不静默丢行
+			}
+		}
+		desc := k.desc
+		if desc == "" {
+			desc = strings.Join(descs, "；")
+		}
+		out = append(out, ToolSwitch{Key: k.key, Name: k.name, Risk: k.risk, Desc: desc, Enabled: enabled})
 	}
 	return out
 }

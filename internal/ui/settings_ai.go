@@ -186,26 +186,9 @@ func (p *SettingsPanel) aiClientsSection(c ui.C) {
 	}
 }
 
-// aiSurfaceTab 画"工具与授权"页签：归墟自家 MCP 工具面、逐件开关与 portkill 纪律。
+// aiSurfaceTab 画"工具与授权"页签：七件工具一行一件，说明与开关同排，不再另列工具面。
 func (p *SettingsPanel) aiSurfaceTab(c ui.C) {
-	ui.Wrap(c, "归墟 MCP 对外提供的工具面与授权开关。关掉后客户端调用会被如实拒绝；"+
-		"每次调用现读，即时生效。").FillWidth()
-	for _, t := range mcp.Surface() {
-		ui.Row(c.Key("ai-tool-" + t.Name)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-			tone := BadgeAccent
-			switch t.Risk {
-			case "出网":
-				tone = BadgeWarning
-			case "破坏性":
-				tone = BadgeDanger
-			}
-			Badge(c, t.Risk, tone)
-			ui.Text(c, t.Name).Grow(1).Ellipsis()
-			ui.Text(c, t.Desc).Muted().Width(300).Ellipsis()
-		})
-	}
-	ui.Divider(c)
-	ui.Text(c, "工具开关（默认全开）").Bold()
+	ui.Wrap(c, "归墟 MCP 对外提供七件工具。关掉后客户端调用会被如实拒绝；每次调用现读，即时生效。").FillWidth()
 	for _, sw := range p.aiSwitches {
 		ui.Row(c.Key("ai-sw-" + sw.Key)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
 			tone := BadgeAccent
@@ -216,7 +199,8 @@ func (p *SettingsPanel) aiSurfaceTab(c ui.C) {
 				tone = BadgeDanger
 			}
 			Badge(c, sw.Risk, tone)
-			ui.Text(c, sw.Name).Grow(1)
+			ui.Text(c, sw.Name).Width(120).Ellipsis()
+			ui.Text(c, sw.Desc).Muted().Grow(1).Ellipsis()
 			cur := sw.Enabled
 			label := map[bool]string{true: "开", false: "关"}[cur]
 			sb := button(c.Key("ai-sw-toggle-"+sw.Key), label, buttonInline)
@@ -234,8 +218,8 @@ func (p *SettingsPanel) aiSurfaceTab(c ui.C) {
 		})
 	}
 	// portkill 的运行时双保险不随开关消失——关的是入口，不关的是纪律。
-	ui.Wrap(c, "portkill 即便开着，杀伤仍需 prepare 一次性令牌（120 秒）+ execute 三指纹复核；"+
-		"系统关键进程与归墟自身永久拒杀。授权文件坏掉时只有 portkill 按关处理（fail-closed）。").Muted()
+	ui.Wrap(c, "portkill 的杀伤另有双保险：系统关键进程与归墟自身永久拒杀；"+
+		"授权文件坏掉时只有 portkill 按关处理（fail-closed），其余工具默认全开不受连坐。").Muted()
 	accessPath := filepath.Join(p.Root(), "state", "mcp-access.json")
 	ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
 		ui.Text(c, accessPath).Muted().Grow(1).Ellipsis()
