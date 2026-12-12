@@ -1,6 +1,6 @@
 package main
 
-// wechat_page.go 是「微信机器人」功能页：多账号扫码绑定、长轮询收消息、
+// wechat_page.go 是「微信 ClawBot」功能页：多账号扫码绑定、长轮询收消息、
 // 文字/图片/文件收发。协议与服务全在 internal/wechat，本页只摆数据
 // （尺寸、状态词由服务算好——ui-numeric-single-source 口径）。
 // 二维码位图与 Wi-Fi 密码页同一手法：qrcode 矩阵直画像素，不走 PNG 回环。
@@ -73,7 +73,7 @@ type wxPreview struct {
 	errMsg string
 }
 
-// wechatPage 画微信机器人页。svc 生命周期归装配层（随窗口起停），本页只读状态、投意图。
+// wechatPage 画微信 ClawBot 页。svc 生命周期归装配层（随窗口起停），本页只读状态、投意图。
 func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 	selected := ""
 	var notice string
@@ -213,9 +213,9 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 		shell := gx.PageShell{
 			ID:      spec.FeatureWechat,
 			Kind:    "网络工具",
-			Title:   "微信机器人",
-			Summary: "经微信 iLink 网关收发本机微信的消息：扫码绑定、长轮询接收、文字与图片文件推送。",
-			Scroll:  func(string) string { return "滚动微信机器人页" },
+			Title:   "微信 ClawBot",
+			Summary: "经微信 ClawBot（iLink）网关收发本机微信的消息：扫码绑定、长轮询接收、文字与图片文件推送。",
+			Scroll:  func(string) string { return "滚动微信 ClawBot 页" },
 		}
 		shell.View(c, func(string) {
 			vivaui.Wrap(c, "凭据与消息只存本机数据根；收发是真实出网动作（腾讯 iLink/CDN 端点恒定直连，不走系统代理）。"+
@@ -310,7 +310,7 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 				entries := svc.Chat(selected)
 				gx.SectionCard(c, fmt.Sprintf("消息流 · %d（旧→新）", len(entries)), func() {
 					if len(entries) == 0 {
-						vivaui.Wrap(c, "暂无消息：手机端给机器人发一条消息，或点上方「刷新会话」拉一轮。").Muted()
+						vivaui.Wrap(c, "暂无消息：手机端给 ClawBot 发一条消息，或点上方「刷新会话」拉一轮。").Muted()
 					}
 					for i, e := range entries {
 						key := c.Key(fmt.Sprintf("msg-%d", i))

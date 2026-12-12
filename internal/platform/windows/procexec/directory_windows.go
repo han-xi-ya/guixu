@@ -26,7 +26,7 @@ func OpenDirectory(dir string) error {
 }
 
 // OpenFile 用系统关联程序打开普通文件（ShellExecute "open" 语义，
-// 与微信机器人"打开入站文件"同一诉求；目录请走 OpenDirectory）。
+// 与微信 ClawBot"打开入站文件"同一诉求；目录请走 OpenDirectory）。
 func OpenFile(path string) error {
 	fi, err := os.Lstat(path)
 	if err != nil {

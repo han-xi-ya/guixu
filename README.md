@@ -23,7 +23,7 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 | **桌面影音** | 快捷轮盘、任务栏透明（内置）、AirSnip 轻截、Keyviz、MarkerOn、QuickLook、Bili23 Downloader、果核看图、PicLite |
 | **开发工具** | DBX、Motty、CC Switch、GoNavi、OpenIDEA、Paseo、环境体检 |
 | **投屏互联** | escrcpy（安卓）、iPhoneMirror、ZenLink、Piik 屏幕分享、CrossDesk |
-| **网络工具** | FlClash、frpc 管理、测网速、局域网设备发现、公网 IP、WLAN 已存网络、端口扫描、端口查杀、局域网快传、微信机器人 |
+| **网络工具** | FlClash、frpc 管理、测网速、局域网设备发现、公网 IP、WLAN 已存网络、端口扫描、端口查杀、局域网快传、微信 ClawBot |
 | **系统工具** | Argus 任务管理器、BC 卸载、HEU KMS、Rufus、MangoDisk、WSL 管理、NanaZip / EarTrumpet 包页 |
 | **设置** | 开机与退出（含**归墟本体桌面快捷方式**）、通知与日志、强杀确认、外观主题（三档配色 + 色板 + 界面字体）、存储目录树、关于与更新 |
 
@@ -103,7 +103,7 @@ guixudata\
 ├── logs\       运行日志，一天一份
 ├── runtime\    单实例锁等现场
 ├── piik\       Piik 本机服务的配置与日志
-├── wechat\     微信机器人受管附件明文（账号账在 state/wechat.json）
+├── wechat\     微信 ClawBot 受管附件明文（账号账在 state/wechat.json）
 └── taskbartb\  内置任务栏透明的工作副本
 ```
 
@@ -193,7 +193,7 @@ stdout 即协议通道、日志只走 stderr；不进单实例锁、不写任何
 - 局域网发现只扫直连私有网段（上限 254 地址）；公网 IP 需显式刷新。
 - 测网速对固定测速端点跑一轮 延迟→下行→上行（每腿约 7 秒有界窗，主动出网）：下行只拉，上行只发**随机字节**，不读取也不发送任何本机内容；结果只存带宽数字与节点/对端 IP，代理与否照实标注；测的是到该节点的路径带宽，页面明说"不等于运营商签约速度"。
 - 局域网快传：本机 HTTP 传输站，随机令牌门禁 + 分享根目录白名单三道穿越检查 + 上传限额；不启动即零监听。
-- 微信机器人凭据（botToken/contextToken）只存本机 `state/wechat.json`，聊天记录只在内存、不落盘；收发是真实出网动作，腾讯 iLink/CDN 端点恒定直连（不走系统代理，避免换出口触发风控）。
+- 微信 ClawBot 凭据（botToken/contextToken）只存本机 `state/wechat.json`，聊天记录只在内存、不落盘；收发是真实出网动作，腾讯 iLink/CDN 端点恒定直连（不走系统代理，避免换出口触发风控）。
 
 ## 许可
 

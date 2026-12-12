@@ -1,6 +1,6 @@
 package wechat
 
-// service.go 是微信机器人的门面：多账号管理、扫码绑定、监听生命周期、
+// service.go 是微信 ClawBot 的门面：多账号管理、扫码绑定、监听生命周期、
 // 收发（文字/图片/文件）与入站附件的预览/打开/保存。
 //
 // 与旧实现的口径差（归墟装配纪律）：
@@ -64,7 +64,7 @@ type AccountView struct {
 	IsListening           bool
 }
 
-// Service 微信机器人服务门面。
+// Service 微信 ClawBot 服务门面。
 type Service struct {
 	store         *Store
 	attachments   *attachmentStore
@@ -207,7 +207,7 @@ func (s *Service) CheckQRStatus(qrcode, remarkName string) (*QRStatus, error) {
 			if res.IlinkUserID != "" {
 				remark = fmt.Sprintf("微信助手 (%s)", res.IlinkUserID)
 			} else {
-				remark = fmt.Sprintf("微信机器人 (%s)", accountID)
+				remark = fmt.Sprintf("微信 ClawBot (%s)", accountID)
 			}
 		}
 		acc := Account{
@@ -341,7 +341,7 @@ func (s *Service) RefreshContextToken(accountID string) (string, error) {
 		return "", err
 	}
 	if token == "" {
-		return "", fmt.Errorf("未获取到 context_token，请确保手机微信已向机器人发送任意消息")
+		return "", fmt.Errorf("未获取到 context_token，请确保手机微信已向 ClawBot 发送任意消息")
 	}
 	s.notify()
 	return token, nil
@@ -368,7 +368,7 @@ func (s *Service) resolveAccount(accountID, toUserID string) (Account, string, e
 		return acc, "", fmt.Errorf("未登录，请先扫码绑定微信账号")
 	}
 	if acc.ContextToken == "" {
-		return acc, "", fmt.Errorf("未获取到 context_token，请先在手机微信给机器人发送一条任意消息以建立会话")
+		return acc, "", fmt.Errorf("未获取到 context_token，请先在手机微信给 ClawBot 发送一条任意消息以建立会话")
 	}
 	toUserID = strings.TrimSpace(toUserID)
 	if toUserID == "" {

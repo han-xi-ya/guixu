@@ -147,7 +147,7 @@ var productDirs = []string{
 	"internal/unpack",     // 解包三道闸（ZipSlip / 炸弹 / 非常规条目）
 	"internal/fileshare",  // 局域网快传引擎（HTTP 传输站 + go:embed 访客页）
 	"internal/mcp",        // 无头 stdio MCP server（只读两工具）
-	"internal/wechat",     // 微信机器人（协议与服务，软件名差异面的例外：它是功能不是托管家）
+	"internal/wechat",     // 微信 ClawBot（协议与服务，软件名差异面的例外：它是功能不是托管家）
 	"internal/ui",
 	"tools/mkicon",
 }

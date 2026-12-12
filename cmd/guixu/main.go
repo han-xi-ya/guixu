@@ -348,7 +348,7 @@ func runGUI() error {
 	settings.OnOpenRepo = procexec.OpenRelease
 	settings.OnCheckUpdate = selfUpdateCheck
 	wireSelfUpdate(settings, func() { _ = lock.Release() })
-	// 微信机器人：账号账与受管附件目录都在数据根；监听随窗口起停。
+	// 微信 ClawBot：账号账与受管附件目录都在数据根；监听随窗口起停。
 	wxSvc := wx.NewService(
 		wx.NewStore(filepath.Join(dataroot.Root(), "state", spec.FeatureWechat+".json")),
 		filepath.Join(dataroot.Root(), spec.FeatureWechat),

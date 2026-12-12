@@ -69,7 +69,7 @@ func (c *Client) SendTextMessage(ctx context.Context, botToken, contextToken, to
 		return fmt.Errorf("bot_token 不能为空")
 	}
 	if contextToken == "" {
-		return fmt.Errorf("context_token 不能为空，请先在微信中给机器人发送一条任意消息以激活会话")
+		return fmt.Errorf("context_token 不能为空，请先在微信中给 ClawBot 发送一条任意消息以激活会话")
 	}
 	if toUserID == "" {
 		return fmt.Errorf("目标用户 ID 不能为空")
@@ -133,7 +133,7 @@ func (c *Client) SendImageMessage(ctx context.Context, botToken, contextToken, t
 		return fmt.Errorf("bot_token 不能为空")
 	}
 	if contextToken == "" {
-		return fmt.Errorf("context_token 不能为空，请先在微信中给机器人发送一条任意消息以激活会话")
+		return fmt.Errorf("context_token 不能为空，请先在微信中给 ClawBot 发送一条任意消息以激活会话")
 	}
 	if toUserID == "" {
 		return fmt.Errorf("目标用户 ID 不能为空")
@@ -192,7 +192,7 @@ func (c *Client) SendFileMessage(ctx context.Context, botToken, contextToken, to
 		return fmt.Errorf("bot_token 不能为空")
 	}
 	if contextToken == "" {
-		return fmt.Errorf("context_token 不能为空，请先在微信中给机器人发送一条任意消息以激活会话")
+		return fmt.Errorf("context_token 不能为空，请先在微信中给 ClawBot 发送一条任意消息以激活会话")
 	}
 	if toUserID == "" {
 		return fmt.Errorf("目标用户 ID 不能为空")
