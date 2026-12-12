@@ -1,15 +1,11 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -43,7 +39,7 @@ import (
 // Windows 目录、csrss/wininit/services/lsass/smss/winlogon 等名单、别的会话、
 // 自身）之外，通道层再补"同 exe 基名即归墟自身"一条——两闸独立于授权态。
 
-// ---------- 授权闸（默认全关） ----------
+// ---------- 授权闸（逐工具开关 · 默认全开 · 坏档 fail-closed） ----------
 
 const (
 	accessFileName    = "mcp-access.json"
@@ -54,50 +50,12 @@ const (
 // portkillAllowed 现读授权文件判 portkill 键。任何异常收敛为"拒绝 + 原因"
 // （fail-closed：宁可错杀，绝不带病放行）。
 func portkillAllowed(root string) (bool, string) {
-	path := filepath.Join(root, accessDirName, accessFileName)
-	fi, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Sprintf("授权文件不存在（%s，默认全关）", path)
+	doc, reason := readAccessDoc(root)
+	if reason != "" {
+		return false, reason
 	}
-	if err != nil {
-		return false, fmt.Sprintf("授权文件不可读：%v", err)
-	}
-	if !fi.Mode().IsRegular() {
-		return false, fmt.Sprintf("授权文件不是常规文件（%s）", path)
-	}
-	if fi.Size() > maxAccessFileByte {
-		return false, fmt.Sprintf("授权文件超过 %d 字节上限（%d 字节），视为异常拒读", maxAccessFileByte, fi.Size())
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false, fmt.Sprintf("授权文件读取失败：%v", err)
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	var doc map[string]json.RawMessage
-	if err := dec.Decode(&doc); err != nil {
-		return false, fmt.Sprintf("授权文件不是合法 JSON 对象：%v", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return false, "授权文件尾部有多余内容，视为损坏"
-	}
-	// 全键过一遍再裁决：命中键先返回会把"portkill:true + 未知键"的坏文件
-	// 因 map 遍历序时而时而放行时而拒——判据不许看洗牌脸色。
-	var on *bool
-	for k, raw := range doc {
-		if k != spec.FeaturePortKill {
-			return false, fmt.Sprintf("授权文件含未知键 %q（契约外字段一律不采信）", k)
-		}
-		var v bool
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return false, fmt.Sprintf("键 %q 的值不是布尔：%v", k, err)
-		}
-		on = &v
-	}
-	switch {
-	case on == nil:
-		return false, fmt.Sprintf("授权文件里没有 %q 键（缺键按默认关处理）", spec.FeaturePortKill)
-	case !*on:
-		return false, fmt.Sprintf("键 %q 未开（文件在但值为 false）", spec.FeaturePortKill)
+	if on, ok := doc[spec.FeaturePortKill]; ok && !on {
+		return false, fmt.Sprintf("键 %q 已关（归墟面板关掉或文件写了 false）", spec.FeaturePortKill)
 	}
 	return true, ""
 }
@@ -105,9 +63,9 @@ func portkillAllowed(root string) (bool, string) {
 // accessGuidance 是给模型的完整指引（两个 handler 共用的错误文案）。
 func accessGuidance(root string, reason string) string {
 	path := filepath.Join(root, accessDirName, accessFileName)
-	return fmt.Sprintf("端口查杀未获机主授权：%s。请机主在 %s 写入 {\"%s\": true} 后重试"+
-		"（授权每次调用现读，即时生效，无需重启本服务）；双保险：文件放行后仍需 "+
-		"%s → %s 二段确认才能落地杀伤。",
+	return fmt.Sprintf("端口查杀开关当前关闭：%s。请机主在归墟「设置 → AI 接入 → 工具开关」打开，"+
+		"或在 %s 删除 %q 键 / 置 true（每次调用现读，即时生效，无需重启本服务）；"+
+		"双保险：放行后仍需 %s → %s 一次性令牌 + 三指纹复核才能落地杀伤。",
 		reason, path, spec.FeaturePortKill, toolPortkillPrepare, toolPortkillExecute)
 }
 
@@ -432,7 +390,7 @@ func portkillPrepareTool() mcp.Tool {
 			"（PID/进程名/可执行路径/启动时间/端点清单），并为每个可查杀目标发放一次性确认 token"+
 			"（内存态、单次使用、120 秒过期）。本工具不结束任何进程；token 须交 "+
 			"guixu_portkill_execute 二次确认后才生效。系统关键进程与归墟自身标记 killable=false 且不发 token。"+
-			"双保险前置：需机主在 <数据根>/state/mcp-access.json 写入 {\"portkill\": true} 才放行（默认全关），"+
+			"双保险前置：默认放行，机主可在归墟「设置 → AI 接入」随时关闭（mcp-access.json 的 portkill 键）；"+
 			"未授权时只返回指引错误、不做任何查询。"),
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDestructiveHintAnnotation(false),
@@ -514,7 +472,7 @@ func portkillExecuteTool() mcp.Tool {
 			"guixu_portkill_prepare 发放的一次性确认 token，结束该 token 绑定的进程"+
 			"（pid+可执行路径+启动时间三重指纹，执行前对系统实况复查；平台层在进程句柄内"+
 			"还做第三重复核，防 PID 复用杀错）。令牌单次使用、120 秒过期，过期/已用/现场已变均中止且不补杀。"+
-			"双保险：需 <数据根>/state/mcp-access.json 的 portkill 键为 true（默认全关，未授权拒执行不烧令牌）"+
+			"双保险：机主关闭 portkill 后拒执行且不烧令牌；执行仍需一次性令牌 + 三指纹复核"+
 			"且持有本次 prepare 签发的有效令牌；系统关键进程与归墟自身永久拒杀，授权也绕不过。"),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(true), // 如实申报杀伤面，客户端确认 UI 据此呈现

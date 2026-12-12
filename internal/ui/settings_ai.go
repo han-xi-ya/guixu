@@ -19,6 +19,10 @@ import (
 // 客户端一键接入是主角；手动片段收进折叠区兜底；工具面与 portkill 闸
 // 如实呈现——面板只读授权状态，开闸必须机主手改文件（两把钥匙不同源）。
 func (p *SettingsPanel) aiAccessSection(c ui.C) {
+	if !p.aiScanned {
+		p.aiRefresh()
+		p.aiScanned = true
+	}
 	if p.aiTab == "" {
 		p.aiTab = "MCP"
 	}
@@ -43,7 +47,6 @@ func (p *SettingsPanel) aiAccessSection(c ui.C) {
 }
 
 func (p *SettingsPanel) aiMcpTab(c ui.C) {
-	p.aiRefresh()
 	exe := p.exePath
 	if exe == "" {
 		exe = "guixu.exe"
@@ -131,40 +134,55 @@ func (p *SettingsPanel) aiMcpTab(c ui.C) {
 			})
 		}
 	}
-	// portkill 闸状态是安全事实，不折叠、常驻一行。
-	accessPath := filepath.Join(p.Root(), "state", "mcp-access.json")
+	// ── 工具开关：逐件独立，默认全开（机主裁定）；每次调用现读，即时生效 ──
+	if p.aiSurfaceOpen {
+		ui.Divider(c)
+	}
+	ui.Text(c, "工具开关（默认全开 · 关掉后客户端调用会被如实拒绝）").Bold()
+	for _, sw := range p.aiSwitches {
+		ui.Row(c.Key("ai-sw-" + sw.Key)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+			tone := BadgeAccent
+			switch sw.Risk {
+			case "出网":
+				tone = BadgeWarning
+			case "破坏性":
+				tone = BadgeDanger
+			}
+			Badge(c, sw.Risk, tone)
+			ui.Text(c, sw.Name).Grow(1)
+			cur := sw.Enabled
+			label := map[bool]string{true: "开", false: "关"}[cur]
+			sb := button(c.Key("ai-sw-toggle-"+sw.Key), label, buttonInline)
+			if cur {
+				sb.Outline()
+			}
+			if sb.Clicked() {
+				if err := mcp.SetToolSwitch(p.Root(), sw.Key, !cur); err != nil {
+					p.aiNote = "写开关失败：" + err.Error()
+				} else {
+					p.aiNote = sw.Name + "：" + map[bool]string{true: "已开启", false: "已关闭"}[!cur] + "（正在跑的客户端会话下一次调用即生效）"
+				}
+				p.aiRefresh()
+			}
+		})
+	}
+	// portkill 的运行时双保险不随开关消失——关的是入口，不关的是纪律。
+	ui.Wrap(c, "portkill 即便开着，杀伤仍需 prepare 一次性令牌（120 秒）+ execute 三指纹复核；"+
+		"系统关键进程与归墟自身永久拒杀。授权文件坏掉时只有 portkill 按关处理（fail-closed）。").Muted()
 	ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-		switch {
-		case p.aiAccessErr != "":
-			Badge(c, "闸异常", BadgeDanger)
-		case p.aiPortkill:
-			Badge(c, "portkill 已放行", BadgeWarning)
-		default:
-			Badge(c, "portkill 默认关", BadgeNeutral)
-		}
-		switch {
-		case p.aiAccessErr != "":
-			ui.Wrap(c, "授权文件读不动："+p.aiAccessErr).Grow(1).Color(c.Theme().Danger)
-		case p.aiPortkill:
-			ui.Wrap(c, "查杀两件已进 tools/list；执行仍需一次性 token + 三指纹复核，系统关键进程与归墟自身永久拒杀。").Grow(1).Muted()
-		default:
-			ui.Wrap(c, "查杀两件在 tools/list 里根本不出现，客户端看不见也调不动。").Grow(1).Muted()
-		}
-		if p.OnOpenDataDir != nil && button(c.Key("ai-open"), "打开闸文件", buttonInline).Outline().Clicked() {
+		accessPath := filepath.Join(p.Root(), "state", "mcp-access.json")
+		ui.Text(c, accessPath).Muted().Grow(1).Ellipsis()
+		if p.OnOpenDataDir != nil && button(c.Key("ai-open"), "打开所在目录", buttonInline).Outline().Clicked() {
 			if err := p.OnOpenDataDir(filepath.Dir(accessPath)); err != nil {
 				p.aiNote = "打开目录失败：" + err.Error()
-			} else {
-				p.aiNote = "已打开 state 目录（闸文件 " + filepath.Base(accessPath) + "，写 {\"portkill\": true} 放行）"
-				p.aiRefresh()
 			}
 		}
 	})
-	ui.Wrap(c, "开/关闸只认手改这个文件——面板刻意不做开关：界面一键放行等于没有闸。").Muted()
-	ui.Text(c, accessPath).Muted().FontSize(c.Theme().Metrics.ScaledText(font12)).FillWidth().Ellipsis()
+	if p.aiNote != "" {
+		ui.Wrap(c, p.aiNote).Muted()
+	}
 }
 
-// aiSkillsTab 管各客户端的本地技能目录：扫描现状、一键装/卸"归墟使用
-// 技能"（教客户端 agent 调 guixu 工具面的 SKILL.md）、开目录看明细。
 func (p *SettingsPanel) aiSkillsTab(c ui.C) {
 	ui.Wrap(c, "扫描已建档客户端的技能目录（SKILL.md 约定）。可一键把「归墟使用技能」装进客户端——"+
 		"装进去的是教它的 agent 怎么调 guixu 工具面的说明书，卸载只认归墟自己生成的档。").FillWidth()
@@ -278,7 +296,7 @@ func (p *SettingsPanel) aiRefresh() {
 	}
 	p.aiClients = mcpwizard.Detect(p.exePath)
 	p.aiSkillRoots = mcpwizard.ScanSkills()
-	p.aiPortkill, p.aiAccessErr = false, ""
+	p.aiSwitches = mcp.ToolSwitches(p.Root())
 	data, err := os.ReadFile(filepath.Join(p.Root(), "state", "mcp-access.json"))
 	if err != nil {
 		if !os.IsNotExist(err) {

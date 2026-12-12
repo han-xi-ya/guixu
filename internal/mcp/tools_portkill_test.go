@@ -85,10 +85,10 @@ func TestPortkillAllowed(t *testing.T) {
 		wantOK  bool
 		wantWhy string
 	}{
-		{"缺文件默认全关", nil, false, "不存在"},
+		{"缺文件默认全开", nil, true, ""},
 		{"键为 true 放行", new(allowedDoc(true)), true, ""},
 		{"键为 false 拒", new(allowedDoc(false)), false, "false"},
-		{"空对象缺键拒", new(`{}`), false, "没有"},
+		{"空对象缺键放行", new(`{}`), true, ""},
 		{"未知键整体拒读", new(`{"portkill": true, "everything": true}`), false, "未知键"},
 		{"值非布尔拒", new(`{"portkill": "yes"}`), false, "不是布尔"},
 		{"坏 JSON 拒", new(`{"portkill":`), false, "不是合法 JSON"},
@@ -170,7 +170,8 @@ func TestKillTokensIssueConsume(t *testing.T) {
 }
 
 func TestPortkillPrepareRequiresAccess(t *testing.T) {
-	root := t.TempDir() // 无授权文件
+	root := t.TempDir() // 无授权文件 = 默认全开，必须显式关
+	writeAccessFile(t, root, allowedDoc(false))
 	rel := &fakeRelease{}
 	h := portkillPrepareHandler(root, rel, newKillTokens(portkillTokenTTL, nil))
 	res, err := h(t.Context(), mcpCallReq(map[string]any{"port": 12345}))
@@ -181,7 +182,7 @@ func TestPortkillPrepareRequiresAccess(t *testing.T) {
 	if err == nil {
 		t.Fatalf("未授权必须走错误信封，got %s", text)
 	}
-	if !strings.Contains(err.Error(), "未获机主授权") || !strings.Contains(err.Error(), accessFileName) {
+	if !strings.Contains(err.Error(), "开关当前关闭") || !strings.Contains(err.Error(), accessFileName) {
 		t.Errorf("指引错误要说明授权文件路径：%v", err)
 	}
 	if rel.occupantsCalls != 0 {
@@ -439,13 +440,11 @@ func TestPortkillExecuteGateOffKeepsToken(t *testing.T) {
 	tokens := newKillTokens(portkillTokenTTL, nil)
 	tok := prepareThenToken(t, root, rel, tokens)
 
-	// 机主撤权：删掉授权文件，正在途的令牌不得被无权通道烧掉。
-	if err := os.RemoveAll(filepath.Join(root, accessDirName)); err != nil {
-		t.Fatalf("撤权失败：%v", err)
-	}
+	// 机主撤权：显式关停 portkill，正在途的令牌不得被无权通道烧掉。
+	writeAccessFile(t, root, allowedDoc(false))
 	res, _ := portkillExecuteHandler(root, rel, tokens)(t.Context(), mcpCallReq(map[string]any{"token": tok}))
 	_, err := resultText(res)
-	if err == nil || !strings.Contains(err.Error(), "未获机主授权") || !strings.Contains(err.Error(), "未消耗任何令牌") {
+	if err == nil || !strings.Contains(err.Error(), "开关当前关闭") || !strings.Contains(err.Error(), "未消耗任何令牌") {
 		t.Fatalf("闸关要指引错误并明说没烧令牌（err=%v）", err)
 	}
 	if tokens.Pending() != 1 {

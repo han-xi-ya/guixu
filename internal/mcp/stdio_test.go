@@ -39,7 +39,8 @@ func TestStdioFrameSmoke(t *testing.T) {
 		macs:  map[string]string{"192.168.50.1": "02:00:00:00:50:01"},
 		names: map[string]string{"192.168.50.1": "router.home"},
 	}
-	root := t.TempDir() // 无 state/mcp-access.json：portkill 面必须停在授权闸外
+	root := t.TempDir() // 显式关停 portkill（默认全开世界里要测闸就得先关它）
+	writeAccessFile(t, root, allowedDoc(false))
 	rel := &fakeRelease{}
 	srv := NewMCPServer(Deps{
 		OwnRoot: root, Version: "smoke", Neighbors: fake,
@@ -203,7 +204,7 @@ func TestStdioFrameSmoke(t *testing.T) {
 	}})
 	mustResult(t, expect(5), &callRes)
 	if !callRes.IsError || len(callRes.Content) == 0 ||
-		!strings.Contains(callRes.Content[0].Text, "未获机主授权") {
+		!strings.Contains(callRes.Content[0].Text, "开关当前关闭") {
 		t.Fatalf("portkill 授权关着应给指引错误：%+v", callRes)
 	}
 	if rel.occupantsCalls != 0 {

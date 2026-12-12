@@ -201,3 +201,20 @@ func parentExists(path string) bool {
 	fi, err := os.Stat(filepath.Dir(path))
 	return err == nil && fi.IsDir()
 }
+
+// ReadSkillMD 读技能正文供面板预览：只认 .md 主档，超 8 KiB 截断并说明
+// （预览是给人扫一眼的，不是分页器）。
+func ReadSkillMD(dir string) (string, error) {
+	for _, name := range []string{"SKILL.md", "skill.md"} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err == nil {
+			const cap = 8 << 10
+			text := string(data)
+			if len(text) > cap {
+				text = text[:cap] + "\n…（预览截断，全文在磁盘原档）"
+			}
+			return text, nil
+		}
+	}
+	return "", fmt.Errorf("%s 里没有可读的 SKILL.md", dir)
+}

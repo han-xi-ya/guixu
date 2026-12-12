@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"guixu/internal/spec"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -80,12 +82,12 @@ func NewMCPServer(deps Deps) *server.MCPServer {
 		server.WithToolCapabilities(false),
 		server.WithRecovery(),
 	)
-	srv.AddTool(hostedStatusTool(), hostedStatusHandler(deps.OwnRoot))
-	srv.AddTool(envcheckTool(), envcheckHandler(env))
-	srv.AddTool(sysinfoTool(), sysinfoHandler(machine))
-	srv.AddTool(logReadTool(), logsHandler(deps.OwnRoot))
-	srv.AddTool(lanScanTool(), lanScanHandler(nb))
-	srv.AddTool(portscanTool(), portscanHandler(probe))
+	srv.AddTool(hostedStatusTool(), gated(deps.OwnRoot, toolKeyHosted, hostedStatusHandler(deps.OwnRoot)))
+	srv.AddTool(envcheckTool(), gated(deps.OwnRoot, spec.FeatureEnvCheck, envcheckHandler(env)))
+	srv.AddTool(sysinfoTool(), gated(deps.OwnRoot, spec.FeatureSysInfo, sysinfoHandler(machine)))
+	srv.AddTool(logReadTool(), gated(deps.OwnRoot, toolKeyLogRead, logsHandler(deps.OwnRoot)))
+	srv.AddTool(lanScanTool(), gated(deps.OwnRoot, spec.FeatureLan, lanScanHandler(nb)))
+	srv.AddTool(portscanTool(), gated(deps.OwnRoot, spec.FeaturePortscan, portscanHandler(probe)))
 	srv.AddTool(portkillPrepareTool(), portkillPrepareHandler(deps.OwnRoot, rel, tokens))
 	srv.AddTool(portkillExecuteTool(), portkillExecuteHandler(deps.OwnRoot, rel, tokens))
 	return srv
@@ -129,4 +131,16 @@ func firstText(res *mcp.CallToolResult) string {
 		}
 	}
 	return ""
+}
+
+// gated 把逐工具开关焊进 handler：每次调用现读 mcp-access.json（≤16 KiB，
+// 面板拨完即生效，客户端不用重连）。tools/list 保持稳定——被关的工具调用
+// 回来的是如实指引，不是静默失踪（hanxi 同口径）。
+func gated(root, key string, h server.ToolHandlerFunc) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if !toolEnabled(root, key) {
+			return mcp.NewToolResultError(accessGuidanceFor(root, key)), nil
+		}
+		return h(ctx, req)
+	}
 }

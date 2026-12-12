@@ -25,6 +25,7 @@ import (
 
 	"guixu/internal/dataroot"
 	"guixu/internal/ledger"
+	"guixu/internal/mcp"
 	"guixu/internal/mcpwizard"
 	"guixu/internal/spec"
 )
@@ -454,6 +455,9 @@ func (p *SettingsPanel) Page(c ui.C) {
 					b.Outline()
 				}
 				if b.Clicked() {
+					if name == "AI 接入" {
+						p.aiScanned = false // 进分区重新扫现场（客户端配置可能已被手改）
+					}
 					p.section = name
 				}
 			}

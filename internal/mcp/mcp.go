@@ -7,8 +7,8 @@
 //     软硬件档案（guixu_sysinfo）、自身日志回读（guixu_log_read）；
 //     出网探测两件——有界局域网发现（guixu_lan_scan）、单目标多端口
 //     TCP 探测（guixu_portscan，≤200 口、超时钳 3s）；
-//     破坏性族一件两段（guixu_portkill_prepare / _execute，默认全关：
-//     <数据根>/state/mcp-access.json 的 portkill 键 + 一次性确认 token +
+//     破坏性族一件两段（guixu_portkill_prepare / _execute，逐工具开关默认全开（机主裁定 2026-12-12）：
+//     <数据根>/state/mcp-access.json 的 portkill 键显式 false 才关（坏档 fail-closed）+ 一次性确认 token +
 //     pid/路径/启动时间三指纹复核，系统关键进程与归墟自身永久拒杀）。
 //     没有安装/启停/删除/写配置的可调面——tools/list 里没有的东西，客户端
 //     永远调不到，这是编译期事实而非运行期约束；边界如实写进工具描述，
@@ -67,6 +67,6 @@ func Surface() []ToolInfo {
 		{"guixu_lan_scan", "出网", "直连私网网段一轮有界在线探测（≤254 地址）"},
 		{"guixu_portscan", "出网", "单目标多端口 TCP 探测（≤200 口、超时钳 3s）"},
 		{"guixu_portkill_prepare", "破坏性", "端口占用查杀·侦察段：列明细并发放一次性确认 token（120 秒）"},
-		{"guixu_portkill_execute", "破坏性", "端口占用查杀·执行段：复核三指纹后结束进程（默认全关，见下）"},
+		{"guixu_portkill_execute", "破坏性", "端口占用查杀·执行段：复核三指纹后结束进程（面板可逐工具关停）"},
 	}
 }
