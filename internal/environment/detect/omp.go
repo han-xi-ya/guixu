@@ -6,6 +6,10 @@ import "regexp"
 // 样本：omp/18.16.0（斜杠前缀不在通用词类内，实测形态单独锚定）。
 // oh-my-pi 正主 npm 包是 scoped 的 @oh-my-pi/pi-coding-agent；裸名 oh-my-pi 与
 // omp 均为无关占名包，本模块不走 npm 安装面，只对比官方 GitHub Releases。
+// ToolOmp 是 omp 工具名的唯一拼写正主（spec 差异面判据：软件名只许单源，
+// mcpwizard 的客户端建档引用这里，不再自拼字面量）。
+const ToolOmp = "omp"
+
 var ompVersionRe = regexp.MustCompile(`(?m)^omp/v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)`)
 
 // ompDetector 实现 Detector，探测 Oh My Pi（omp）。

@@ -48,3 +48,25 @@ func Run(opts Options) error {
 	return server.ServeStdio(srv,
 		server.WithErrorLogger(log.New(os.Stderr, "guixu-mcp: ", log.LstdFlags)))
 }
+
+// ToolInfo 是工具面的一行台账（设置页"AI 接入"分区展示用）。
+type ToolInfo struct {
+	Name string
+	Risk string // 只读 / 出网 / 破坏性
+	Desc string
+}
+
+// Surface 返回七工具面（八枚名字）的静态清单：顺序即风险档，
+// 与 tools/list 的注册同源同序，设置页照抄不臆造。
+func Surface() []ToolInfo {
+	return []ToolInfo{
+		{"guixu_hosted_status", "只读", "托管软件实况：装了哪些、哪个版本在跑"},
+		{"guixu_envcheck", "只读", "开发工具链体检：Git/Go/Node/Python/.NET 等路径与版本"},
+		{"guixu_sysinfo", "只读", "本机软硬件档案快照（overview / detail 两档）"},
+		{"guixu_log_read", "只读", "归墟自身运行日志按日期回读（排障用）"},
+		{"guixu_lan_scan", "出网", "直连私网网段一轮有界在线探测（≤254 地址）"},
+		{"guixu_portscan", "出网", "单目标多端口 TCP 探测（≤200 口、超时钳 3s）"},
+		{"guixu_portkill_prepare", "破坏性", "端口占用查杀·侦察段：列明细并发放一次性确认 token（120 秒）"},
+		{"guixu_portkill_execute", "破坏性", "端口占用查杀·执行段：复核三指纹后结束进程（默认全关，见下）"},
+	}
+}

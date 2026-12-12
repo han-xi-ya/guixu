@@ -132,6 +132,7 @@ var productDirs = []string{
 	"internal/hotkey",
 	"internal/ledger",
 	"internal/mcp", // `guixu mcp` 无头 stdio server（只读两工具面）
+	"internal/mcpwizard", // 设置 → AI 接入的一键挂接引擎（写客户端自己的配置，先备份）
 	"internal/migrate",
 	"internal/platform",
 	"internal/platform/windows",

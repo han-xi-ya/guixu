@@ -25,6 +25,7 @@ import (
 
 	"guixu/internal/dataroot"
 	"guixu/internal/ledger"
+	"guixu/internal/mcpwizard"
 	"guixu/internal/spec"
 )
 
@@ -335,6 +336,13 @@ type SettingsPanel struct {
 	Autostart AutostartView
 
 	// OnOpenDataDir 打开数据目录（界面不认识 shell/注册表，必须注入）。
+	// AI 接入分区状态：自身 exe 路径、portkill 授权回读、行尾话术。
+	exePath     string
+	aiPortkill  bool
+	aiClients   []mcpwizard.Status
+	aiAccessErr string
+	aiNote      string
+
 	OnOpenDataDir func(root string) error
 	// OnCheckUpdate 查一次上游更新，返回六档之一 + 补充事实。
 	OnCheckUpdate func() (UpdateOutcome, string)
@@ -436,7 +444,7 @@ func (p *SettingsPanel) Page(c ui.C) {
 	ui.Column(c.Key("settings")).Fill().Gap(space8).Children(func() {
 		nav := c.Key("settings-navigation")
 		ui.Flow(nav).FillWidth().Gap(space4).Children(func() {
-			for _, name := range [...]string{"常规偏好", "外观主题", "存储目录", "系统管理", "关于与更新"} {
+			for _, name := range [...]string{"常规偏好", "外观主题", "存储目录", "AI 接入", "系统管理", "关于与更新"} {
 				b := button(nav.Key(name), name, buttonToolbar)
 				if p.section != name {
 					b.Outline()
@@ -465,6 +473,8 @@ func (p *SettingsPanel) Page(c ui.C) {
 					})
 				}
 				switch p.section {
+				case "AI 接入":
+					group(p.section, p.aiAccessSection)
 				case "系统管理":
 					p.systemManagement(c)
 				case "存储目录":

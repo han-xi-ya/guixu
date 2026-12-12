@@ -780,6 +780,7 @@ const (
 	badgeNeutral badgeTone = iota
 	badgeAccent
 	badgeWarning
+	badgeDanger
 )
 
 // ButtonSize and BadgeTone expose the hosted-page styling kit so page owners in
@@ -798,6 +799,7 @@ const (
 	BadgeNeutral BadgeTone = badgeNeutral
 	BadgeAccent  BadgeTone = badgeAccent
 	BadgeWarning BadgeTone = badgeWarning
+	BadgeDanger  BadgeTone = badgeDanger
 )
 
 // Button is the exported face of the styled button recipe.
@@ -816,6 +818,9 @@ func badge(c ui.C, label string, tone badgeTone) ui.Box {
 		background = foreground.WithAlpha(0.10).Over(t.Card)
 	case badgeWarning:
 		foreground = t.WarningColor()
+		background = foreground.WithAlpha(0.10).Over(t.Card)
+	case badgeDanger:
+		foreground = t.Danger
 		background = foreground.WithAlpha(0.10).Over(t.Card)
 	}
 	return ui.Text(c, label).FontSize(t.Metrics.ScaledText(font11)).Weight(gfx.WeightMedium).
