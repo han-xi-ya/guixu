@@ -344,6 +344,11 @@ type SettingsPanel struct {
 	aiSurfaceOpen bool
 	aiTab         string // 分区内的页签："MCP" / "Skills"
 	aiSkillRoots  []mcpwizard.SkillRoot
+	aiSwitches    []mcp.ToolSwitch
+	aiLib         []libEntry // 内置技能库 × 客户端 的落地对账（进分区算一次）
+	aiScanned     bool       // 进分区扫一次；逐帧读客户端大档是性能地雷
+	aiPreviewKey  string     // 正在预览的技能（client/name 复合键；再点同一枚 = 收起）
+	aiPreviewText string
 	aiClients     []mcpwizard.Status
 	aiAccessErr   string
 	aiNote        string

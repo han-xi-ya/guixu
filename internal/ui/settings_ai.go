@@ -12,6 +12,7 @@ import (
 
 	"guixu/internal/mcp"
 	"guixu/internal/mcpwizard"
+	"guixu/internal/skilllib"
 	"guixu/internal/spec"
 )
 
@@ -243,9 +244,87 @@ func (p *SettingsPanel) aiSkillsTab(c ui.C) {
 			}
 		}
 	}
+	p.aiLibSection(c)
 	if p.aiNote != "" {
 		ui.Wrap(c, p.aiNote).Muted()
 	}
+}
+
+// libEntry / libClient 是技能库一行的对账现场（aiRefresh 里算好，逐帧只画）。
+type libEntry struct {
+	Skill   skilllib.Skill
+	Clients []libClient
+}
+
+type libClient struct {
+	ID, Name string
+	St       skilllib.State
+}
+
+func shortClient(name string) string {
+	if len(name) > 6 {
+		return name[:6]
+	}
+	return name
+}
+
+// aiLibSection 画"归墟内置技能库"：库空也要明说怎么办（纪律 3）。
+func (p *SettingsPanel) aiLibSection(c ui.C) {
+	ui.Divider(c)
+	ui.Text(c, fmt.Sprintf("归墟内置技能库（%d 枚）", len(p.aiLib))).Bold()
+	if len(p.aiLib) == 0 {
+		ui.Wrap(c, "库是空的：往源码 internal/skilllib/skills/ 放技能目录（一枚 = 一个含 SKILL.md 的子文件夹），"+
+			"重新构建后这里就能一键分发到各客户端。").Muted()
+		return
+	}
+	for _, e := range p.aiLib {
+		ui.Row(c.Key("ai-lib-" + e.Skill.Name)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+			ui.Text(c, e.Skill.Name).Bold().Width(150).Ellipsis()
+			ui.Text(c, e.Skill.Desc).Muted().Grow(1).Ellipsis()
+			for _, cl := range e.Clients {
+				key := "ai-lib-" + e.Skill.Name + "-" + cl.ID
+				switch {
+				case cl.St.Modified:
+					Badge(c, cl.Name+"·改过", BadgeNeutral)
+				case cl.St.Updatable:
+					if button(c.Key(key), "更新"+cl.Name, buttonInline).Outline().Clicked() {
+						p.aiLibAct(e.Skill.Name, cl.ID, "安装")
+					}
+				case cl.St.Installed:
+					if button(c.Key(key), "卸载"+cl.Name, buttonInline).DestructiveOutline().Clicked() {
+						p.aiLibAct(e.Skill.Name, cl.ID, "卸载")
+					}
+				default:
+					if button(c.Key(key), "装到"+cl.Name, buttonInline).Outline().Clicked() {
+						p.aiLibAct(e.Skill.Name, cl.ID, "安装")
+					}
+				}
+			}
+		})
+	}
+}
+
+func (p *SettingsPanel) aiLibAct(name, clientID, kind string) {
+	for _, r := range p.aiSkillRoots {
+		if r.ClientID != clientID {
+			continue
+		}
+		var (
+			note string
+			err  error
+		)
+		if kind == "安装" {
+			note, err = skilllib.Install(name, r.Path)
+		} else {
+			note, err = skilllib.Uninstall(name, r.Path)
+		}
+		if err != nil {
+			p.aiNote = name + " × " + r.ClientName + "：" + err.Error()
+		} else {
+			p.aiNote = name + " × " + r.ClientName + "：" + note
+		}
+	}
+	p.aiRefresh()
 }
 
 func toggleLabel2(open bool) string {
@@ -281,6 +360,16 @@ func (p *SettingsPanel) aiRefresh() {
 	p.aiClients = mcpwizard.Detect(p.exePath)
 	p.aiSkillRoots = mcpwizard.ScanSkills()
 	p.aiSwitches = mcp.ToolSwitches(p.Root())
+	p.aiLib = nil
+	for _, sk := range skilllib.List() {
+		e := libEntry{Skill: sk}
+		for _, r := range p.aiSkillRoots {
+			if r.Exists {
+				e.Clients = append(e.Clients, libClient{ID: r.ClientID, Name: shortClient(r.ClientName), St: skilllib.Check(sk, r.Path)})
+			}
+		}
+		p.aiLib = append(p.aiLib, e)
+	}
 	data, err := os.ReadFile(filepath.Join(p.Root(), "state", "mcp-access.json"))
 	if err != nil {
 		if !os.IsNotExist(err) {

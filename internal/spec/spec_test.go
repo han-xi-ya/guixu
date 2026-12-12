@@ -131,7 +131,7 @@ var productDirs = []string{
 	"internal/gates",
 	"internal/hotkey",
 	"internal/ledger",
-	"internal/mcp", // `guixu mcp` 无头 stdio server（只读两工具面）
+	"internal/mcp",       // `guixu mcp` 无头 stdio server（只读两工具面）
 	"internal/mcpwizard", // 设置 → AI 接入的一键挂接引擎（写客户端自己的配置，先备份）
 	"internal/migrate",
 	"internal/platform",
@@ -143,10 +143,11 @@ var productDirs = []string{
 	"internal/platform/windows/singleinstance",
 	"internal/spec",
 	"internal/selfupdate", // 归墟自更新的执行引擎（计划/下载校验/落位/重启交接）
-	"internal/unpack",    // 解包三道闸（ZipSlip / 炸弹 / 非常规条目）
-	"internal/fileshare", // 局域网快传引擎（HTTP 传输站 + go:embed 访客页）
-	"internal/mcp",       // 无头 stdio MCP server（只读两工具）
-	"internal/wechat",    // 微信机器人（协议与服务，软件名差异面的例外：它是功能不是托管家）
+	"internal/skilllib",   // 内置技能库（go:embed 分发）
+	"internal/unpack",     // 解包三道闸（ZipSlip / 炸弹 / 非常规条目）
+	"internal/fileshare",  // 局域网快传引擎（HTTP 传输站 + go:embed 访客页）
+	"internal/mcp",        // 无头 stdio MCP server（只读两工具）
+	"internal/wechat",     // 微信机器人（协议与服务，软件名差异面的例外：它是功能不是托管家）
 	"internal/ui",
 	"tools/mkicon",
 }
