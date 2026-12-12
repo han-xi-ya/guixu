@@ -9,6 +9,9 @@
 # 归墟自己的账不落库（那是运行时产物，且含本机绝对路径）
 *.local.json
 
+# 便携模式在 exe 同级生成的数据根（运行时产物，绝不入库）
+/guixudata/
+
 # 图标生成器的可执行产物（源码在 tools/mkicon/，产物在 assets/）
 /tools/mkicon/mkicon
 /tools/mkicon/mkicon.exe

@@ -207,6 +207,25 @@ func (m *Manager) ApplyConfig(c Config) (Status, error) {
 	return st, nil
 }
 
+// Restart 把盘上 INI 应用到运行实例：没在跑就 no-op（下次启动自然生效），
+// 在跑则停干净再起。页面的自动写盘只负责落文件，看得见的重启由机主点
+// 「重启生效」触发——静默重启会让任务栏反复闪。
+func (m *Manager) Restart() (Status, error) {
+	if st := m.Status(); !st.Running {
+		st.Note = "未在运行，无需重启；下次启动自然用新配置"
+		return st, nil
+	}
+	if st, err := m.Stop(); err != nil {
+		return st, err
+	}
+	st, err := m.Start()
+	if err != nil {
+		return st, errors.Join(errors.New("taskbartb: 旧实例已停，但重新启动失败"), err)
+	}
+	st.Note = "已重启生效"
+	return st, nil
+}
+
 // Stop 结束该路径起的全部实例，收尾再按 find 复核一次：
 // 本来没跑就说"本来就未在运行"；复核仍在跑就返回错误，不粉饰成停成功。
 func (m *Manager) Stop() (Status, error) {

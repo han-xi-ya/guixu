@@ -122,6 +122,30 @@ func TrayModeOptions() []ModeOption {
 	}
 }
 
+// MaximizedModeOptions 返回"窗口最大化时"外观（MaximizedMode）的合法档位：
+// 比平时多一档 -1=不改变（沿用平时外观），其余同 ModeOptions。
+func MaximizedModeOptions() []ModeOption {
+	return []ModeOption{
+		{-1, "不改变"},
+		{0, "全透明"},
+		{1, "模糊"},
+		{2, "亚克力"},
+		{3, "纯色"},
+		{4, "系统默认"},
+	}
+}
+
+// PanelOverWindowOptions 返回"面板后有窗口时外观"（PanelOverWindow）的合法档位
+// （仅 Win11；口径 = 实测 INI 注释表）。
+func PanelOverWindowOptions() []ModeOption {
+	return []ModeOption{
+		{0, "不改变"},
+		{1, "系统磨砂"},
+		{2, "模糊加深"},
+		{3, "纯色"},
+	}
+}
+
 // OpacityText 把不透明度算成给人看的文案（如 "60%"），换算只在这里做一次。
 func OpacityText(v int) string { return strconv.Itoa(v) + "%" }
 
@@ -140,6 +164,11 @@ func (c Config) normalize() Config {
 	c.TrayColor = normalizeColor(c.TrayColor)
 	return c
 }
+
+// Validate 如实检查一份配置能不能写回；错误文案直接可上屏。
+// Normalize 导出给页面：自动应用前把草稿规整成落盘形状（底色大写补 #），
+// 保证屏面显示的永远是"将要写进去的那份"。
+func Normalize(c Config) Config { return c.normalize() }
 
 // Validate 如实检查一份配置能不能写回；错误文案直接可上屏。
 func Validate(c Config) error {

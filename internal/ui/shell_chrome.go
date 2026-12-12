@@ -128,6 +128,17 @@ func (s *PageShell) header(c ui.C) {
 
 // SectionCard is the titled card every managed page groups its content in: same
 // padding, border and shadow as the hosted console, plus its heading.
+// SectionCardInline 是标题与内容**同排**的紧凑卡：只有一行内容的头部卡
+// （如"运行状态"）用它，标题不再独占一行（机主要求整卡一行排完）。
+func SectionCardInline(c ui.C, title string, body func()) {
+	panelCard(c.Key(title)).Children(func() {
+		ui.Row(c.Key(title + ":row")).FillWidth().Items(ui.Center).Gap(10).Children(func() {
+			ui.Text(c, title).FontSize(c.Theme().Metrics.ScaledText(17)).Bold()
+			body()
+		})
+	})
+}
+
 func SectionCard(c ui.C, title string, body func()) {
 	panelCard(c.Key(title)).Children(func() {
 		ui.Wrap(c, title).FontSize(c.Theme().Metrics.ScaledText(17)).Bold()

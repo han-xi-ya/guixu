@@ -92,8 +92,10 @@ func (a *acceptanceTaskbar) ReadConfig() (taskbartb.Config, error) {
 	return taskbartb.DefaultConfig(), nil
 }
 
-func (a *acceptanceTaskbar) ApplyConfig(taskbartb.Config) (taskbartb.Status, error) {
-	return taskbartb.Status{Running: a.running, Note: "配置已写入（验收桩，不落真盘）"}, nil
+func (a *acceptanceTaskbar) WriteConfig(taskbartb.Config) error { return nil }
+
+func (a *acceptanceTaskbar) Restart() (taskbartb.Status, error) {
+	return taskbartb.Status{Running: a.running, Note: "已重启生效（验收桩，不动真进程）"}, nil
 }
 
 type acceptanceApp struct {
