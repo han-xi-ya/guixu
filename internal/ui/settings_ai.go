@@ -16,11 +16,9 @@ import (
 	"guixu/internal/spec"
 )
 
-// aiAccessSection 是"设置 → AI 接入"（机主 2026-12-12 裁定 B 案改版）：
-// 按**客户端**切页 → 按**客户端**切卡——每枚卡片把 MCP 接入现场与技能目录
-// 现场装进同一帧，动作就地完成；技能库、工具开关、服务台账、手动片段是
-// 全局块，收在客户端卡之后。面板只读授权状态，开闸必须机主手改文件
-// （两把钥匙不同源）。
+// aiAccessSection 是"设置 → AI 接入"（机主 2026-12-12 两轮裁定：先 B 案合卡，
+// 再按内容切四页签）：客户端 / 技能库 / 工具与授权 / 台账与片段。
+// 面板只读授权状态，开闸必须机主手改文件（两把钥匙不同源）。
 func (p *SettingsPanel) aiAccessSection(c ui.C) {
 	if !p.aiScanned {
 		p.aiRefresh()
@@ -266,7 +264,6 @@ func (p *SettingsPanel) aiGlobalSection(c ui.C) {
 
 	ui.Wrap(c, "扫描已建档客户端的技能目录（SKILL.md 约定）：看装了什么、点开直接预览正文。"+
 		"归墟不自装说明书技能——MCP 接上后工具清单与用法由 tools/list 自带，重复建档只会过时。").FillWidth()
-	p.aiLibSection(c)
 // libEntry / libClient 是技能库一行的对账现场（aiRefresh 里算好，逐帧只画）。
 type libEntry struct {
 	Skill   skilllib.Skill
