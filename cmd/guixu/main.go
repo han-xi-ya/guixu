@@ -379,6 +379,8 @@ func runGUI() error {
 			return newTaskbarView(dataroot.Root(), invalidator)
 		case spec.FeatureNettest:
 			return newNetworkView(invalidator)
+		case spec.FeatureSpeedtest:
+			return newSpeedtestView(invalidator, pageLife, true)
 		case spec.FeatureLan:
 			return newLANView(invalidator)
 		case spec.FeaturePublicIP:

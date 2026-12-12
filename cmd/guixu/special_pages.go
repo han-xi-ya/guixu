@@ -18,6 +18,7 @@ var featurePages = []softwarePage{
 	{spec.FeatureQuickwheel, "快捷轮盘", "desktop", nil},
 	{spec.FeatureTaskbarTB, "任务栏透明", "desktop", nil},
 	{spec.FeatureNettest, "网络测试", "network", nil},
+	{spec.FeatureSpeedtest, "测网速", "network", nil},
 	{spec.FeatureLan, "局域网扫描", "network", nil},
 	{spec.FeaturePublicIP, "IP 查看", "network", nil},
 	{spec.FeatureWiFi, "Wi-Fi 密码", "network", nil},

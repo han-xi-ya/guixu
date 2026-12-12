@@ -209,6 +209,8 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 			return taskbarView(&acceptanceTaskbar{}, inv)
 		case spec.FeatureNettest:
 			return newNetworkView(inv)
+		case spec.FeatureSpeedtest:
+			return newSpeedtestView(inv, pageLife, false)
 		case spec.FeatureLan:
 			return lanView(inv, fixtureLANLinks)
 		case spec.FeaturePublicIP:

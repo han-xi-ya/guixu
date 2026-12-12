@@ -30,6 +30,13 @@ def paint(name, base):
         line([(48, 56), (65, 34)], LIGHT)
         d.ellipse((41, 49, 55, 63), fill=WHITE)
         line([(28, 71), (68, 71)], width=6)
+    elif name == "speedtest":
+        # 满圈表盘 + 高转速指针 + 两缕速度线：区别于 nettest 的半环表。
+        d.ellipse((17, 17, 79, 79), outline=WHITE, width=7)
+        line([(48, 48), (67, 29)], LIGHT, 8)
+        d.ellipse((40, 40, 56, 56), fill=WHITE)
+        line([(21, 34), (29, 42)], width=5)
+        line([(15, 48), (25, 48)], width=5)
     elif name == "lan":
         line([(48, 38), (48, 54)], LIGHT)
         line([(25, 64), (25, 53), (71, 53), (71, 64)], LIGHT)
@@ -96,6 +103,7 @@ if __name__ == "__main__":
     import sys
     palette = {
         "quickwheel": "#97441c", "nettest": "#14735c",
+        "speedtest": "#a97a12",
         "lan": "#2765aa", "publicip": "#226e85", "wifi": "#355ba0",
         "portkill": "#9c3e48", "portscan": "#7d3b62",
         "sysinfo": "#39566e", "envcheck": "#346b49",

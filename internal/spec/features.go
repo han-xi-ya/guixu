@@ -15,6 +15,7 @@ const (
 	FeatureQuickwheel = "quickwheel" // 右键快捷轮盘设置页
 	FeatureTaskbarTB  = "taskbartb"  // 任务栏透明（内置 TaskbarTB 启停，方案 C）
 	FeatureNettest    = "nettest"    // TCP 连通性测试
+	FeatureSpeedtest  = "speedtest"  // 测网速（固定测速端点的有界下载探测，主动出网；结果只含带宽数字）
 	FeatureLan        = "lan"        // 局域网发现
 	FeaturePublicIP   = "publicip"   // 公网 IP 查看
 	FeatureWiFi       = "wifi"       // Wi-Fi 密码查看

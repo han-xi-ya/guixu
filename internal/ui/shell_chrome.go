@@ -145,3 +145,7 @@ func SectionCard(c ui.C, title string, body func()) {
 		body()
 	})
 }
+
+// Card 是无标题的卡片壳（panelCard 单源的导出面）：整页内容自带头部时，
+// 不再重复一枚小标题（如测速页的表盘卡）。
+func Card(c ui.C) ui.Box { return panelCard(c) }
