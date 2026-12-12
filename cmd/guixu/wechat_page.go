@@ -1,9 +1,12 @@
 package main
 
 // wechat_page.go 是「微信 ClawBot」功能页：多账号扫码绑定、长轮询收消息、
-// 文字/图片/文件收发。协议与服务全在 internal/wechat，本页只摆数据
-// （尺寸、状态词由服务算好——ui-numeric-single-source 口径）。
-// 二维码位图与 Wi-Fi 密码页同一手法：qrcode 矩阵直画像素，不走 PNG 回环。
+// 文字/图片/文件收发。协议与服务全在 internal/wechat，本页只翻话
+// （状态词、尺寸、时间串由服务算好——ui-numeric-single-source 口径）。
+// 版面：外壳双标签「绑定与账号 / 消息收发」，消息区不挤占绑定主视区；
+// 扫码进行中二维码大位居中，四态（等待扫码/已扫待确认/已绑定/过期出错）
+// 用徽标色调一眼分清。二维码位图与 Wi-Fi 密码页同一手法：qrcode 矩阵直画
+// 像素，不走 PNG 回环；载荷按跨线契约取 info.ScanContent()。
 
 import (
 	"bytes"
@@ -18,12 +21,22 @@ import (
 
 	"github.com/skip2/go-qrcode"
 	vivaapp "github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	vivaui "github.com/vivaui/viva/ui"
 
 	"guixu/internal/spec"
 	gx "guixu/internal/ui"
 	wx "guixu/internal/wechat"
 )
+
+// 本页标签词单源（§2.1 口径：标签字符串只在这一处定义）。
+const (
+	wechatTabBind = "绑定与账号"
+	wechatTabMsg  = "消息收发"
+)
+
+// wechatQRSize 是二维码位图的绘制边长（像素），页面展示与生成同一枚数。
+const wechatQRSize = 264
 
 var wechatQRSerial atomic.Uint64
 
@@ -66,6 +79,45 @@ func wechatQRBitmap(content string, side int) (vivaui.Bitmap, error) {
 	return vivaui.Bitmap{Pix: pix, Width: n, Height: n, Stride: n * 4, ID: 1<<49 | wechatQRSerial.Add(1)}, nil
 }
 
+// wxQRPhase 把服务层状态词（models.go 封闭词表：wait|scaned|confirmed|expired|
+// scaned_but_redirect|binded_redirect|verify_code_blocked|need_verifycode*，外加页面
+// 自用的 error）翻成屏面话：徽标文案、色调、二维码是否罩灰。词表之外的值按等待
+// 处理（服务是新词的唯一出处，页面只翻话不猜义）。
+func wxQRPhase(state string) (label string, tone gx.BadgeTone, dim bool) {
+	switch state {
+	case wx.QRStatusScaned, wx.QRStatusScanedRedirect:
+		return "已扫码 · 待手机确认", gx.BadgeWarning, false
+	case wx.QRStatusConfirmed:
+		return "已绑定", gx.BadgeAccent, true
+	case wx.QRStatusExpired:
+		return "已过期", gx.BadgeDanger, true
+	case wx.QRStatusBindedRedirect:
+		return "该机器人已绑定过", gx.BadgeDanger, true
+	case wx.QRStatusVerifyCodeBlocked:
+		return "PIN 连错被锁", gx.BadgeDanger, true
+	case "error":
+		return "出错", gx.BadgeDanger, true
+	default:
+		return "等待扫码", gx.BadgeNeutral, false
+	}
+}
+
+// wxQRStateTerminal 报告页面态是否终态（停轮询协程，重取由按钮驱动）。
+// scaned_but_redirect 非终态：服务已自动切主机续轮。
+func wxQRStateTerminal(state string) bool {
+	switch state {
+	case wx.QRStatusConfirmed, wx.QRStatusExpired, wx.QRStatusBindedRedirect, wx.QRStatusVerifyCodeBlocked, "error":
+		return true
+	}
+	return wx.QRStatusNeedsVerifyCode(state)
+}
+
+// wxQRTerminal 报告该轮询回执是否该收摊：err 非空即终（含 res 同非空的半确认），
+// 否则看状态词。
+func wxQRTerminal(res *wx.QRStatus, err error) bool {
+	return err != nil || (res != nil && wxQRStateTerminal(res.Status))
+}
+
 // wxPreview 是入站图片预览的异步现场。
 type wxPreview struct {
 	bitmap vivaui.Bitmap
@@ -75,12 +127,12 @@ type wxPreview struct {
 
 // wechatPage 画微信 ClawBot 页。svc 生命周期归装配层（随窗口起停），本页只读状态、投意图。
 func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
+	tabState := ""
 	selected := ""
-	var notice string
+	var notice, noticeKind string // noticeKind："" 中性 | "ok" 成事 | "err" 坏事
 	// 扫码绑定现场
-	var qrCode, qrState, qrNote, remark string
+	var qrToken, qrState, qrNote, remark string
 	var qrBitmap vivaui.Bitmap
-	var qrBusy bool
 	var qrGen int // 代数：旧轮询协程经代数比对自我作废，重新取码/关闭不留尾巴
 	var qrCancel context.CancelFunc
 	// 发送现场
@@ -88,6 +140,15 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 	// 预览缓存（attachmentID → 现场）
 	var pvMu sync.Mutex
 	previews := map[string]*wxPreview{}
+	// 账号行 ⋯ 菜单的开合位（每账号一个稳定地址，Menu 的 scope 认指针）
+	menuOpen := map[string]*bool{}
+
+	// 分段绘制器（先声明后赋值：返回闭包按页签调用它们）。
+	var drawBindTab func(vivaui.C, []wx.AccountView)
+	var drawAccountCard func(vivaui.C, wx.AccountView)
+	var drawMsgTab func(vivaui.C, []wx.AccountView)
+
+	setNotice := func(kind, msg string) { noticeKind, notice = kind, msg }
 
 	stopQR := func() {
 		qrGen++
@@ -95,27 +156,30 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 			qrCancel()
 			qrCancel = nil
 		}
-		qrCode, qrBitmap, qrBusy, qrState, qrNote = "", vivaui.Bitmap{}, false, "", ""
+		qrToken, qrBitmap, qrState, qrNote = "", vivaui.Bitmap{}, "", ""
 	}
 
 	startQR := func() {
 		info, err := svc.GetLoginQRCode()
 		if err != nil {
-			notice = "取二维码失败：" + err.Error()
+			setNotice("err", "取二维码失败："+err.Error())
 			return
 		}
-		bm, err := wechatQRBitmap(info.QRCode, 264)
+		// 跨线契约：图形载荷走 ScanContent()（优先 qrcode_img_content，空则回退 token）；
+		// 状态轮询仍用 token（qrToken），两者不混用。
+		bm, err := wechatQRBitmap(info.ScanContent(), wechatQRSize)
 		if err != nil {
-			notice = "二维码渲染失败：" + err.Error()
+			setNotice("err", "二维码渲染失败："+err.Error())
 			return
 		}
-		notice = ""
+		notice, noticeKind = "", ""
 		qrCancelSafe := qrCancel
 		qrCancel = nil
 		if qrCancelSafe != nil {
 			qrCancelSafe()
 		}
-		qrCode, qrBitmap, qrState, qrNote, qrBusy = info.QRCode, bm, "wait", "请用系统微信扫描左侧二维码确认授权。", true
+		qrToken, qrBitmap, qrState, qrNote = info.QRCode, bm, wx.QRStatusWait, "请用系统微信扫描上方二维码，并在手机上确认授权。"
+		tabState = "" // 绑定现场是主角：拉码即切回「绑定与账号」页
 		gen := qrGen
 		ctx, cancel := context.WithCancel(context.Background())
 		qrCancel = cancel
@@ -127,27 +191,38 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 						return
 					}
 					if err != nil {
-						qrState, qrNote, qrBusy = "error", "轮询失败："+err.Error()+"，可重新取码。", false
+						// res 与 err 可能同非空（confirmed 但凭证不全，绑定未完成）：按 err 如实显示，停轮此码。
+						qrState, qrNote = "error", "轮询失败："+err.Error()+"，可重新取码。"
 						return
 					}
-					switch res.Status {
-					case "confirmed":
-						notice = "已确认，账号已入账并开启监听。"
-						stopQR()
-					case "scaned":
-						qrState, qrNote = "scaned", "已扫码，请在手机上确认授权。"
-					case "expired":
-						qrState, qrNote, qrBusy = "expired", "二维码已过期，请重新获取。", false
+					switch {
+					case res.Status == wx.QRStatusConfirmed:
+						qrState, qrNote = res.Status, "已确认，账号已入账并开启监听；可在「消息收发」页查看会话。"
+					case res.Status == wx.QRStatusScanedRedirect:
+						qrState, qrNote = wx.QRStatusScaned, "已扫码，网关已切换轮询主机续轮；请在手机微信里点确认授权。"
+					case res.Status == wx.QRStatusBindedRedirect:
+						qrState, qrNote = res.Status, "该机器人此前已绑定过，网关不再签发新凭证；请重新取码绑定别的机器人，或直接使用已入账账号。"
+					case res.Status == wx.QRStatusVerifyCodeBlocked:
+						qrState, qrNote = res.Status, "PIN 连错已被锁定，须重新取码扫码。"
+					case wx.QRStatusNeedsVerifyCode(res.Status):
+						qrState, qrNote = "error", "手机端要求回填 PIN 数字，本工具无 PIN 输入面；请重新取码扫码。"
+					case res.Status == wx.QRStatusExpired:
+						qrState, qrNote = res.Status, "二维码已过期，请重新获取。"
+					case res.Status == wx.QRStatusScaned:
+						qrState, qrNote = res.Status, "已扫码，请在手机微信里点确认授权。"
+					case res.Status == wx.QRStatusWait:
+						qrState, qrNote = res.Status, "请用系统微信扫描上方二维码，并在手机上确认授权。"
 					default:
-						qrState, qrNote = "wait", "等待扫码…"
+						// 词表外的新词：如实报词，不猜义、不折成等待。
+						qrState, qrNote = res.Status, "服务返回未识别状态「"+res.Status+"」，继续轮询中，请留意手机微信端提示。"
 					}
 				}
 				if !inv.Post(apply) {
 					apply()
 					inv.Invalidate()
 				}
-				if err == nil && (res.Status == "confirmed" || res.Status == "expired") {
-					return
+				if wxQRTerminal(res, err) {
+					return // 终态收摊：屏面留话，重取由按钮驱动
 				}
 				select {
 				case <-ctx.Done():
@@ -254,23 +329,11 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 							if a.IsListening && vivaui.Button(row.Key("stop"), "停止监听").Small().Outline().Clicked() {
 								_ = svc.StopAccountListener(a.ID)
 							}
-							if vivaui.Button(row.Key("refresh"), "刷新会话").Small().Outline().Clicked() {
-								if _, err := svc.RefreshContextToken(a.ID); err != nil {
-									notice = "刷新失败：" + err.Error()
-								} else {
-									notice = "已拉取一轮消息并刷新会话令牌。"
 								}
 							}
-							if vivaui.Button(row.Key("select"), map[bool]string{true: "当前会话", false: "查看会话"}[selected == a.ID]).Small().Outline().Disabled(selected == a.ID).Clicked() {
-								selected = a.ID
 							}
-							if vivaui.Button(row.Key("del"), "删除").Small().Outline().Clicked() {
-								_ = svc.DeleteAccount(a.ID)
-								if selected == a.ID {
-									selected = ""
 								}
 								stopQR()
-								notice = "账号已删除，监听与附件现场一并回收。"
 							}
 						})
 					})
@@ -332,7 +395,6 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 										if e.SizeText != "" {
 											line += " · " + e.SizeText
 										}
-										vivaui.Wrap(key, line)
 									}
 									if e.AttachmentError != "" {
 										vivaui.Wrap(key, "附件不可用："+e.AttachmentError).Color(c.Theme().Danger)
@@ -347,30 +409,8 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 										if pv != nil && pv.errMsg != "" {
 											vivaui.Wrap(key, "预览失败："+pv.errMsg).Color(c.Theme().Danger)
 										}
-										vivaui.Flow(key).Gap(6).Children(func() {
-											if e.Type == 2 && vivaui.Button(key.Key("pv"), "预览").Small().Outline().Clicked() {
-												requestPreview(e.AttachmentID)
 											}
-											if vivaui.Button(key.Key("open"), "打开").Small().Outline().Clicked() {
-												if path, err := svc.OpenInboundFile(e.AttachmentID); err != nil {
-													notice = err.Error()
-												} else {
-													notice = "已用系统程序打开：" + path
-												}
 											}
-											if vivaui.Button(key.Key("save"), "保存到下载").Small().Outline().Clicked() {
-												if path, err := svc.SaveInboundFile(e.AttachmentID); err != nil {
-													notice = err.Error()
-												} else {
-													notice = "已保存：" + path
-												}
-											}
-											if vivaui.Button(key.Key("reveal"), "定位文件").Small().Outline().Clicked() {
-												if err := svc.RevealAttachment(e.AttachmentID); err != nil {
-													notice = err.Error()
-												}
-											}
-										})
 									}
 								})
 							})
@@ -408,7 +448,7 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 						})
 					})
 				})
-			}
+			})
 		})
 	}
 }

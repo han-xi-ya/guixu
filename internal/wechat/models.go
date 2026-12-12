@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // QRInfo 微信登录二维码信息
@@ -13,14 +14,54 @@ type QRInfo struct {
 	QRCodeURL string `json:"qrcodeUrl"`
 }
 
-// QRStatus 登录状态响应
+// ScanContent 返回应编码进二维码图形的内容：服务端 qrcode_img_content 给的是
+// 微信可识别的绑定链接（实测形如 https://liteapp.weixin.qq.com/q/…?qrcode=<token>&bot_type=3，
+// 官方协议文档明言"客户端展示 qrcode_img_content"），空则回退 qrcode token。
+// 注意：状态轮询用的仍是 QRCode token，不是这里的返回值——画码与轮询是两个字段。
+func (q *QRInfo) ScanContent() string {
+	if q == nil {
+		return ""
+	}
+	if s := strings.TrimSpace(q.QRCodeURL); s != "" {
+		return s
+	}
+	return q.QRCode
+}
+
+// QR 绑定状态词表（get_qrcode_status 实际返回的封闭集合，对照官方协议文档
+// Tencent/openclaw-weixin docs/protocol_zh_CN.md 与 login-qr.ts 状态联合类型；
+// 真机实测：不存在的 qrcode 回 {"ret":0,"status":"expired"}）。
+// 拼写以服务端为准：是 scaned（单词 n），不是 scanned。
+const (
+	QRStatusWait              = "wait"                // 等待扫码
+	QRStatusScaned            = "scaned"              // 已扫码，待手机确认
+	QRStatusConfirmed         = "confirmed"           // 确认完成，携带 bot_token 等凭证
+	QRStatusExpired           = "expired"             // 二维码过期，须重取
+	QRStatusScanedRedirect    = "scaned_but_redirect" // 已扫码但需切换轮询主机（redirect_host）
+	QRStatusBindedRedirect    = "binded_redirect"     // 该机器人已绑定过，不再签发新凭证（终态）
+	QRStatusVerifyCodeBlocked = "verify_code_blocked" // PIN 连错被锁（须重取码）
+)
+
+// qrStatusNeedVerifyCodeMark 是 PIN 询问标记：官方词表中 need_verifycode 与
+// confirmed_but_need_verifycode 两种状态都含该子串，含义都是"手机上出了数字要回填"。
+// 本客户端从不请求 verify_pin，正常走不到；留作如实识别的防线。
+const qrStatusNeedVerifyCodeMark = "need_verifycode"
+
+// QRStatusNeedsVerifyCode 报告该状态是否要求回填手机 PIN（归墟无 PIN 输入面，
+// 命中时界面应如实报错并引导重扫，不许静默当 wait 拖到过期）。
+func QRStatusNeedsVerifyCode(status string) bool {
+	return strings.Contains(status, qrStatusNeedVerifyCodeMark)
+}
+
+// QRStatus 登录状态响应（Status 原样透传服务端词表，界面按上表全量分支）。
 type QRStatus struct {
-	Status      string `json:"status"` // wait | scaned | confirmed | expired | error
-	BotToken    string `json:"botToken,omitempty"`
-	IlinkBotID  string `json:"ilinkBotId,omitempty"`
-	IlinkUserID string `json:"ilinkUserId,omitempty"`
-	BaseURL     string `json:"baseUrl,omitempty"`
-	Message     string `json:"message,omitempty"`
+	Status       string `json:"status"`
+	BotToken     string `json:"botToken,omitempty"`
+	IlinkBotID   string `json:"ilinkBotId,omitempty"`
+	IlinkUserID  string `json:"ilinkUserId,omitempty"`
+	BaseURL      string `json:"baseUrl,omitempty"`
+	RedirectHost string `json:"redirectHost,omitempty"` // 仅 scaned_but_redirect 时出现
+	Message      string `json:"message,omitempty"`
 }
 
 // WechatAccountState 微信单账号运行时状态模型

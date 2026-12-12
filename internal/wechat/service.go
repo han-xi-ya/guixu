@@ -74,8 +74,11 @@ type Service struct {
 	clients   map[string]*Client
 	mu        sync.RWMutex
 	listeners map[string]*Listener
-	logMu     sync.Mutex
-	chat      map[string][]ChatEntry
+	// 扫码绑定现场：qrcode → 轮询覆盖主机（scaned_but_redirect 的 IDC 重定向）。
+	qrMu       sync.Mutex
+	qrPollBase map[string]string
+	logMu      sync.Mutex
+	chat       map[string][]ChatEntry
 	// 注入的平台能力（装配层接线；nil 时对应动作如实报错，不演成功）。
 	OpenFile     func(path string) error
 	RevealFile   func(path string) error
@@ -102,6 +105,7 @@ func NewService(store *Store, openDir string) *Service {
 		defaultClient: NewClient(baseURL),
 		clients:       make(map[string]*Client),
 		listeners:     make(map[string]*Listener),
+		qrPollBase:    make(map[string]string),
 		chat:          make(map[string][]ChatEntry),
 	}
 	return s
@@ -181,26 +185,62 @@ func (s *Service) Accounts() []AccountView {
 	return out
 }
 
-// GetLoginQRCode 获取微信登录二维码（QRCode 是待编码内容，界面用 qrcode 渲染）。
+// GetLoginQRCode 获取微信登录二维码。画进二维码图形的内容取 QRInfo.ScanContent()
+// （qrcode_img_content 绑定链接，实测为空才回退 token）；QRCode 只作轮询参数，
+// 直接拿 QRCode 画码会扫出裸文本、微信不进入绑定流程（旧版连不上的真因）。
 func (s *Service) GetLoginQRCode() (*QRInfo, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), qrCodeFetchTimeout)
 	defer cancel()
-	return s.defaultClient.FetchLoginQRCode(ctx)
+	info, err := s.defaultClient.FetchLoginQRCode(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// 新一轮绑定现场：旧码积累的轮询重定向主机全部作废（同一时刻只有一张码在轮）。
+	s.qrMu.Lock()
+	s.qrPollBase = make(map[string]string)
+	s.qrMu.Unlock()
+	return info, nil
 }
 
-// CheckQRStatus 轮询二维码状态；confirmed 时落账并补启监听。
+// CheckQRStatus 轮询二维码状态（词表见 models.go QRStatus* 常量，Status 原样透传）；
+// confirmed 时落账并补启监听；scaned_but_redirect 时记住 redirect_host，
+// 后续轮询切过去（IDC 重定向）；终态（confirmed/expired/binded_redirect/verify_code_blocked）
+// 清理该码的重定向记录。
 func (s *Service) CheckQRStatus(qrcode, remarkName string) (*QRStatus, error) {
 	qrcode = strings.TrimSpace(qrcode)
 	if qrcode == "" {
 		return nil, fmt.Errorf("qrcode 不能为空")
 	}
+	s.qrMu.Lock()
+	base := s.qrPollBase[qrcode]
+	s.qrMu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), qrStatusPollTimeout)
 	defer cancel()
-	res, err := s.defaultClient.PollQRStatus(ctx, qrcode)
+	res, err := s.defaultClient.PollQRStatusOn(ctx, base, qrcode)
 	if err != nil {
 		return nil, err
 	}
-	if res.Status == "confirmed" && res.BotToken != "" {
+
+	switch res.Status {
+	case QRStatusScanedRedirect:
+		if host := strings.TrimSpace(res.RedirectHost); host != "" {
+			s.qrMu.Lock()
+			if s.qrPollBase == nil {
+				s.qrPollBase = make(map[string]string)
+			}
+			s.qrPollBase[qrcode] = host
+			s.qrMu.Unlock()
+		}
+	case QRStatusConfirmed, QRStatusExpired, QRStatusBindedRedirect, QRStatusVerifyCodeBlocked:
+		s.forgetQR(qrcode)
+	}
+
+	if res.Status == QRStatusConfirmed {
+		if res.BotToken == "" || res.IlinkBotID == "" {
+			// 官方把"confirmed 但缺凭证"按登录失败处理；如实报错，不落半套账。
+			return res, fmt.Errorf("服务端回 confirmed 但未给出 bot_token/ilink_bot_id，绑定未完成")
+		}
 		accountID := cleanID(res.IlinkBotID)
 		remark := strings.TrimSpace(remarkName)
 		if remark == "" {
@@ -220,6 +260,13 @@ func (s *Service) CheckQRStatus(qrcode, remarkName string) (*QRStatus, error) {
 		s.notify()
 	}
 	return res, nil
+}
+
+// forgetQR 清掉一枚二维码的轮询重定向记录（终态后不再复用）。
+func (s *Service) forgetQR(qrcode string) {
+	s.qrMu.Lock()
+	delete(s.qrPollBase, qrcode)
+	s.qrMu.Unlock()
 }
 
 // RenameAccount 更新备注名。
