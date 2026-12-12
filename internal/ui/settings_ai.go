@@ -184,21 +184,13 @@ func (p *SettingsPanel) aiMcpTab(c ui.C) {
 }
 
 func (p *SettingsPanel) aiSkillsTab(c ui.C) {
-	ui.Wrap(c, "扫描已建档客户端的技能目录（SKILL.md 约定）。可一键把「归墟使用技能」装进客户端——"+
-		"装进去的是教它的 agent 怎么调 guixu 工具面的说明书，卸载只认归墟自己生成的档。").FillWidth()
+	ui.Wrap(c, "扫描已建档客户端的技能目录（SKILL.md 约定）：看装了什么、点开直接预览正文。"+
+		"归墟不自装说明书技能——MCP 接上后工具清单与用法由 tools/list 自带，重复建档只会过时。").FillWidth()
 	for _, r := range p.aiSkillRoots {
-		ours := false
-		for _, sk := range r.Skills {
-			if sk.Ours {
-				ours = true
-			}
-		}
 		ui.Row(c.Key("ai-skill-" + r.ClientID)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
 			switch {
-			case !r.Exists && !parentExistsUI(r.Path):
+			case !r.Exists && !mcpwizard.ParentExists(r.Path):
 				Badge(c, "未检测到", BadgeNeutral)
-			case ours:
-				Badge(c, "已装归墟", BadgeAccent)
 			case len(r.Skills) > 0:
 				Badge(c, fmt.Sprintf("%d 枚技能", len(r.Skills)), BadgeWarning)
 			default:
@@ -209,59 +201,51 @@ func (p *SettingsPanel) aiSkillsTab(c ui.C) {
 			if r.Derived {
 				ui.Text(c, "推导位").Muted().FontSize(c.Theme().Metrics.ScaledText(font11))
 			}
-			if r.Exists || parentExistsUI(r.Path) {
-				ob := button(c.Key("ai-skill-install-"+r.ClientID), map[bool]string{true: "更新归墟技能", false: "安装归墟技能"}[ours], buttonInline).Outline()
-				if ob.Clicked() {
-					note, err := mcpwizard.InstallSkill(r.ClientID)
-					p.aiSkillNote(c, r.ClientName, note, err)
-				}
-				if ours {
-					if button(c.Key("ai-skill-uninstall-"+r.ClientID), "卸载", buttonInline).DestructiveOutline().Clicked() {
-						note, err := mcpwizard.UninstallSkill(r.ClientID)
-						p.aiSkillNote(c, r.ClientName, note, err)
-					}
-				}
-				if p.OnOpenDataDir != nil && r.Exists && button(c.Key("ai-skill-open-"+r.ClientID), "打开", buttonInline).Outline().Clicked() {
-					if err := p.OnOpenDataDir(r.Path); err != nil {
-						p.aiNote = "打开目录失败：" + err.Error()
-					}
+			if r.Exists && p.OnOpenDataDir != nil && button(c.Key("ai-skill-open-"+r.ClientID), "打开", buttonInline).Outline().Clicked() {
+				if err := p.OnOpenDataDir(r.Path); err != nil {
+					p.aiNote = "打开目录失败：" + err.Error()
 				}
 			}
 		})
-		// 明细：扫到的技能名一行灰字点出（含无效档如实标"缺 SKILL.md"）。
+		// 明细：技能名逐枚成钮，点开就地预览 SKILL.md；无效档如实标缺档。
 		if r.Exists && len(r.Skills) > 0 {
-			names := make([]string, 0, len(r.Skills))
-			for i, sk := range r.Skills {
-				if i >= 6 {
-					names = append(names, fmt.Sprintf("…共 %d 枚", len(r.Skills)))
-					break
+			ui.Flow(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				for _, sk := range r.Skills {
+					key := r.ClientID + "/" + sk.Name
+					label := map[bool]string{true: sk.Name, false: sk.Name + "（缺 SKILL.md）"}[sk.Valid]
+					b := button(c.Key("ai-skill-pick-"+key), label, buttonInline)
+					if p.aiPreviewKey == key {
+						b.Outline()
+					}
+					if b.Clicked() {
+						if p.aiPreviewKey == key {
+							p.aiPreviewKey, p.aiPreviewText = "", ""
+						} else if sk.Valid {
+							p.aiPreviewKey = key
+							if text, err := mcpwizard.ReadSkillMD(sk.Path); err == nil {
+								p.aiPreviewText = text
+							} else {
+								p.aiPreviewKey, p.aiPreviewText = "", ""
+								p.aiNote = err.Error()
+							}
+						} else {
+							p.aiNote = sk.Name + "：没有可读的 SKILL.md，无从预览"
+						}
+					}
 				}
-				if !sk.Valid {
-					names = append(names, sk.Name+"（缺 SKILL.md）")
-					continue
-				}
-				names = append(names, sk.Name)
+			})
+			if p.aiPreviewKey != "" && strings.HasPrefix(p.aiPreviewKey, r.ClientID+"/") {
+				ui.Column(c).FillWidth().Pad(space8).Radius(radius8).Background(c.Theme().Muted).Children(func() {
+					for _, line := range strings.Split(strings.TrimRight(p.aiPreviewText, "\n"), "\n") {
+						ui.Text(c, line).FontSize(c.Theme().Metrics.ScaledText(font12)).FillWidth()
+					}
+				})
 			}
-			ui.Text(c, strings.Join(names, " · ")).Muted().FontSize(c.Theme().Metrics.ScaledText(font12)).FillWidth().Ellipsis()
 		}
 	}
 	if p.aiNote != "" {
 		ui.Wrap(c, p.aiNote).Muted()
 	}
-}
-
-func (p *SettingsPanel) aiSkillNote(c ui.C, name, note string, err error) {
-	if err != nil {
-		p.aiNote = name + "：" + err.Error()
-	} else {
-		p.aiNote = name + "：" + note
-	}
-	p.aiRefresh()
-}
-
-func parentExistsUI(path string) bool {
-	fi, err := os.Stat(filepath.Dir(path))
-	return err == nil && fi.IsDir()
 }
 
 func toggleLabel2(open bool) string {

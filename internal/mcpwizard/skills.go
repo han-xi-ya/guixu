@@ -1,7 +1,6 @@
 package mcpwizard
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,11 +8,11 @@ import (
 	"strings"
 
 	"guixu/internal/environment/detect"
-	"guixu/internal/mcp"
 )
 
-// 技能（skills）侧：管理各 AI 客户端的本地技能目录——扫描已装技能，
-// 并把"归墟怎么用"这枚技能一键装进/摘出客户端。目录约定：
+// 技能（skills）侧：只做管理与查看——扫描各客户端已装技能、就地预览。
+// 不自装"归墟说明书"技能：MCP 接上后工具清单与用法由 tools/list 自带
+// （机主裁定 2026-12-12，重复建档只会过时）。目录约定：
 // claude=~/.claude/skills、codex=~/.codex/skills、cursor=~/.cursor/skills、
 // omp=~/.omp/skills（agent 的兄弟目录；omp 的 mcp.json 路径是实测的，
 // skills 位按同族惯例推导，面板如实标注"推导"）。
@@ -24,7 +23,6 @@ type Skill struct {
 	Desc   string // SKILL.md frontmatter 的 description（读不到留空）
 	Path   string // 技能目录
 	Valid  bool   // 有可读的 SKILL.md
-	Ours   bool   // SKILL.md 带归墟哨兵（是"归墟使用技能"本体）
 	Client string // 所属客户端 ID
 }
 
@@ -75,7 +73,6 @@ func ScanSkills() []SkillRoot {
 					if md, err := os.ReadFile(filepath.Join(sk.Path, "SKILL.md")); err == nil {
 						sk.Valid = true
 						sk.Desc = skillDesc(md)
-						sk.Ours = bytes.Contains(md, []byte(oursSentinel))
 					}
 					root.Skills = append(root.Skills, sk)
 				}
@@ -109,112 +106,25 @@ func skillDesc(md []byte) string {
 	return ""
 }
 
-// oursSentinel 钉在生成的 SKILL.md 里：卸载只认带哨兵的档，
-// 机主自己写的同名技能绝不误删。
-const oursSentinel = "<!-- guixu:skill:sentinel -->"
-
-// guixuSkillDoc 是"归墟使用技能"本体：教客户端的 agent 怎么调 guixu 的
-// MCP 工具面（与 internal/mcp 的注册同源，改工具面必须同步这里）。
-func guixuSkillDoc() string {
-	var b strings.Builder
-	b.WriteString("---\nname: guixu\ndescription: 归墟 guixu 工具箱的 MCP 接入：查询/探测/查杀三类工具与双保险闸的用法与安全约定。\n---\n\n")
-	b.WriteString("# 归墟 guixu（MCP 工具面）\n\n" + oursSentinel + "\n\n")
-	b.WriteString("归墟以 stdio MCP 服务提供以下工具（`guixu.exe mcp` 拉起，工具面与版本以归墟「设置 → AI 接入」为准）：\n\n")
-	for _, t := range mcp.Surface() {
-		fmt.Fprintf(&b, "- `%s`（%s）：%s\n", t.Name, t.Risk, t.Desc)
-	}
-	b.WriteString("\n安全约定：查询类严格只读；扫描类仅可达性探测，属出网动作；" +
-		"portkill 二段式默认全关——需机主在归墟数据根 state/mcp-access.json 写 {\"portkill\": true} 才放行，" +
-		"放行后 prepare 只发 120 秒一次性令牌，execute 复核 pid/路径/启动时间三指纹才结束进程，" +
-		"系统关键进程与归墟自身永久拒杀。\n")
-	return b.String()
-}
-
-// InstallSkill 把归墟使用技能装进指定客户端；等价内容已在 = 无变化。
-func InstallSkill(id string) (string, error) {
-	root, err := skillRootFor(id)
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(root.Path, ServerName)
-	doc := guixuSkillDoc()
-	if md, err := os.ReadFile(filepath.Join(dir, "SKILL.md")); err == nil {
-		if string(md) == doc {
-			return "已安装（无变化）", nil
-		}
-		if !bytes.Contains(md, []byte(oursSentinel)) {
-			return "", fmt.Errorf("%s 已有同名技能且不是归墟生成的——不敢覆盖，请人工处置", dir)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"+backupExt), md, 0o600); err != nil {
-			return "", fmt.Errorf("备份旧档失败：%w", err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(doc), 0o600); err != nil {
-			return "", err
-		}
-		return "已更新（旧档已备份）", nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("建技能目录失败：%w", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(doc), 0o600); err != nil {
-		return "", err
-	}
-	return "已安装", nil
-}
-
-// UninstallSkill 摘除归墟使用技能：只删带哨兵的档与空目录。
-func UninstallSkill(id string) (string, error) {
-	root, err := skillRootFor(id)
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(root.Path, ServerName)
-	md, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-	switch {
-	case os.IsNotExist(err):
-		return "本来未安装（无变化）", nil
-	case err != nil:
-		return "", fmt.Errorf("读技能档失败：%w", err)
-	}
-	if !bytes.Contains(md, []byte(oursSentinel)) {
-		return "", fmt.Errorf("%s 不是归墟生成的技能——拒绝删除", dir)
-	}
-	if err := os.RemoveAll(dir); err != nil {
-		return "", fmt.Errorf("删除失败：%w", err)
-	}
-	return "已卸载", nil
-}
-
-func skillRootFor(id string) (SkillRoot, error) {
-	for _, r := range ScanSkills() {
-		if r.ClientID == id {
-			if !r.Exists && !parentExists(r.Path) {
-				return r, fmt.Errorf("未检测到 %s——不凭空创建技能目录，请先接入或手动建目录", r.ClientName)
-			}
-			return r, nil
-		}
-	}
-	return SkillRoot{}, errUnknownClient(id)
-}
-
-func parentExists(path string) bool {
-	fi, err := os.Stat(filepath.Dir(path))
-	return err == nil && fi.IsDir()
-}
-
 // ReadSkillMD 读技能正文供面板预览：只认 .md 主档，超 8 KiB 截断并说明
 // （预览是给人扫一眼的，不是分页器）。
 func ReadSkillMD(dir string) (string, error) {
 	for _, name := range []string{"SKILL.md", "skill.md"} {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err == nil {
-			const cap = 8 << 10
+			const lim = 8 << 10
 			text := string(data)
-			if len(text) > cap {
-				text = text[:cap] + "\n…（预览截断，全文在磁盘原档）"
+			if len(text) > lim {
+				text = text[:lim] + "\n…（预览截断，全文在磁盘原档）"
 			}
 			return text, nil
 		}
 	}
 	return "", fmt.Errorf("%s 里没有可读的 SKILL.md", dir)
+}
+
+// ParentExists 给面板判断"客户端在但技能目录还没建"的场景。
+func ParentExists(path string) bool {
+	fi, err := os.Stat(filepath.Dir(path))
+	return err == nil && fi.IsDir()
 }
