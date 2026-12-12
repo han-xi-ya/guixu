@@ -222,3 +222,80 @@ func attachTOML(path, exe string) (string, error) {
 	}
 	return "已接入（追加哨兵块，原文件已备份）", nil
 }
+
+// detachJSON 摘掉 mcpServers.guixu 一枚，其余键（含空 mcpServers 本身）
+// 原样保留——那是客户端的地盘，我们只撤自己钉的钉子。
+func detachJSON(path, exe string) (string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "本来未接入（无变化）", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("读配置失败：%w", err)
+	}
+	bom := !bytes.Equal(data, stripBOM(data))
+	var top map[string]json.RawMessage
+	if jsonHasComments(data) {
+		return "", fmt.Errorf("%s 含注释，机器摘除会糟蹋它——请手动删除 guixu 条目", path)
+	}
+	if err := json.Unmarshal(stripBOM(data), &top); err != nil {
+		return "", fmt.Errorf("%s 不是可读的 JSON（%v）——拒写", path, err)
+	}
+	var servers map[string]json.RawMessage
+	raw, ok := top["mcpServers"]
+	if !ok || json.Unmarshal(raw, &servers) != nil {
+		return "本来未接入（无变化）", nil
+	}
+	old, ok := servers[ServerName]
+	if !ok {
+		return "本来未接入（无变化）", nil
+	}
+	_ = old
+	delete(servers, ServerName)
+	rawServers, err := json.MarshalIndent(servers, "", detectIndent(stripBOM(data)))
+	if err != nil {
+		return "", err
+	}
+	top["mcpServers"] = rawServers
+	out, err := json.MarshalIndent(top, "", detectIndent(stripBOM(data)))
+	if err != nil {
+		return "", err
+	}
+	out = append(out, '\n')
+	if bom {
+		out = append([]byte{0xEF, 0xBB, 0xBF}, out...)
+	}
+	if err := writeBack(path, out); err != nil {
+		return "", err
+	}
+	return "已取消接入（原文件已备份）", nil
+}
+
+// detachTOML 整段摘掉自己的哨兵块（含前后空行归位）。
+func detachTOML(path, exe string) (string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "本来未接入（无变化）", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("读配置失败：%w", err)
+	}
+	i := bytes.Index(data, []byte(tomlSentinelStart))
+	j := bytes.Index(data, []byte(tomlSentinelEnd))
+	if i < 0 && j < 0 {
+		return "本来未接入（无变化）", nil
+	}
+	if i < 0 || j <= i {
+		return "", fmt.Errorf("%s 的 guixu 哨兵块残缺（只有单边）——不敢猜，请人工核对", path)
+	}
+	out := append(append([]byte{}, data[:i]...), data[j+len(tomlSentinelEnd):]...)
+	out = bytes.TrimLeft(out, "\n")
+	if len(data[:i]) > 0 {
+		head := bytes.TrimRight(data[:i], "\n")
+		out = append(append(head, '\n', '\n'), out...)
+	}
+	if err := writeBack(path, out); err != nil {
+		return "", err
+	}
+	return "已取消接入（哨兵块已摘除，原文件已备份）", nil
+}

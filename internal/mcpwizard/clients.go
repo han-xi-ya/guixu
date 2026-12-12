@@ -96,6 +96,31 @@ func Detect(exe string) []Status {
 	return out
 }
 
+// Detach 把 guixu 从指定客户端配置里摘干净（别人的条目原样不动），
+// 同样先备份；没接入过就说"本来未接入"，不装模作样改文件。
+func Detach(id, exe string) (string, error) {
+	home, _ := os.UserHomeDir()
+	for _, c := range clientSpecs {
+		if c.ID != id {
+			continue
+		}
+		dir, path := resolve(c, home, os.Getenv)
+		if dir == "" {
+			return "", errNoHome()
+		}
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+			return "", errNotDetected(c.Name)
+		}
+		switch c.Format {
+		case fmtJSON:
+			return detachJSON(path, exe)
+		case fmtTOML:
+			return detachTOML(path, exe)
+		}
+	}
+	return "", errUnknownClient(id)
+}
+
 // Attach 把 guixu 写进指定客户端配置，返回上屏话术。
 func Attach(id, exe string) (string, error) {
 	home, _ := os.UserHomeDir()

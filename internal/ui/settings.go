@@ -337,11 +337,15 @@ type SettingsPanel struct {
 
 	// OnOpenDataDir 打开数据目录（界面不认识 shell/注册表，必须注入）。
 	// AI 接入分区状态：自身 exe 路径、portkill 授权回读、行尾话术。
-	exePath     string
-	aiPortkill  bool
-	aiClients   []mcpwizard.Status
-	aiAccessErr string
-	aiNote      string
+	exePath       string
+	aiPortkill    bool
+	aiSnippetOpen bool
+	aiSurfaceOpen bool
+	aiTab         string // 分区内的页签："MCP" / "Skills"
+	aiSkillRoots  []mcpwizard.SkillRoot
+	aiClients     []mcpwizard.Status
+	aiAccessErr   string
+	aiNote        string
 
 	OnOpenDataDir func(root string) error
 	// OnCheckUpdate 查一次上游更新，返回六档之一 + 补充事实。
@@ -622,7 +626,7 @@ func (p *SettingsPanel) selfUpdateSection(c ui.C, outcome UpdateOutcome) {
 	if p.OnSelfUpdate == nil || outcome != UpdateAvailable {
 		return
 	}
-	drain:
+drain:
 	for {
 		select {
 		case st := <-p.selfUpdateCh:

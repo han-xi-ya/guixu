@@ -134,3 +134,53 @@ func TestDetectFailClosed(t *testing.T) {
 	}
 	t.Fatal("Detect 少了 claude 档")
 }
+
+func TestSkillInstallUninstall(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir) // claude 的 env 通道 → skills 在 <dir>/skills
+	note, err := InstallSkill("claude")
+	if err != nil || note != "已安装" {
+		t.Fatalf("安装失败：%s %v", note, err)
+	}
+	if note, err = InstallSkill("claude"); err != nil || note != "已安装（无变化）" {
+		t.Fatalf("幂等失败：%s %v", note, err)
+	}
+	roots := ScanSkills()
+	var found bool
+	for _, r := range roots {
+		if r.ClientID == "claude" {
+			found = r.Exists && len(r.Skills) == 1 && r.Skills[0].Ours && r.Skills[0].Valid
+		}
+	}
+	if !found {
+		t.Fatal("扫描没认出归墟技能")
+	}
+	// 同名非归墟档：拒绝覆盖、拒绝删除。
+	other := filepath.Join(dir, "skills", "mine")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "SKILL.md"), []byte("# 机主手写的\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Attach("claude", `C:\g.exe`); err != nil {
+		t.Fatal(err)
+	}
+	roots = ScanSkills()
+	for _, r := range roots {
+		if r.ClientID != "claude" {
+			continue
+		}
+		for _, sk := range r.Skills {
+			if sk.Name == "mine" && (sk.Ours || sk.Desc != "# 机主手写的" && sk.Desc != "") {
+				t.Fatalf("机主档被误判：%+v", sk)
+			}
+		}
+	}
+	if note, err = UninstallSkill("claude"); err != nil || note != "已卸载" {
+		t.Fatalf("卸载失败：%s %v", note, err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("卸载只删归墟档，机主技能目录不许碰")
+	}
+}
