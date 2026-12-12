@@ -353,6 +353,15 @@ type SettingsPanel struct {
 	aiNote        string
 
 	OnOpenDataDir func(root string) error
+	// 托盘菜单分区（tray_menu.go）：目录与选文件回调由装配层注入；
+	// TrayNote 是最近一次结果话术（页面与托盘启动失败都写它）。
+	TrayCatalog func() []TrayChoice
+	OnPickExe   func() (string, error)
+	TrayNote    string
+	trayEntries []TrayEntry
+	trayErr     string
+	trayLoaded  bool // 进分区重读一次现场（配置可能被手改）
+	trayPicking bool
 	// OnCheckUpdate 查一次上游更新，返回六档之一 + 补充事实。
 	OnCheckUpdate func() (UpdateOutcome, string)
 	// OnSelfUpdate 执行一次「更新并重启」：装配层把 Plan→Download→Apply→Relaunch
@@ -453,7 +462,7 @@ func (p *SettingsPanel) Page(c ui.C) {
 	ui.Column(c.Key("settings")).Fill().Gap(space8).Children(func() {
 		nav := c.Key("settings-navigation")
 		ui.Flow(nav).FillWidth().Gap(space4).Children(func() {
-			for _, name := range [...]string{"常规偏好", "外观主题", "存储目录", "AI 接入", "系统管理", "关于与更新"} {
+			for _, name := range [...]string{"常规偏好", "托盘菜单", "外观主题", "存储目录", "AI 接入", "系统管理", "关于与更新"} {
 				b := button(nav.Key(name), name, buttonToolbar)
 				if p.section != name {
 					b.Outline()
@@ -461,6 +470,9 @@ func (p *SettingsPanel) Page(c ui.C) {
 				if b.Clicked() {
 					if name == "AI 接入" {
 						p.aiScanned = false // 进分区重新扫现场（客户端配置可能已被手改）
+					}
+					if name == "托盘菜单" {
+						p.trayLoaded = false // 同理：guixu-tray.json 可能被手改
 					}
 					p.section = name
 				}
@@ -493,6 +505,8 @@ func (p *SettingsPanel) Page(c ui.C) {
 					group(p.section, p.storageManagement)
 				case "外观主题":
 					group(p.section, p.appearanceSettings)
+				case "托盘菜单":
+					group(p.section, p.trayMenuSection)
 				case "常规偏好":
 					// 设置总览并入本页（2026-12-11 机主裁定）：总览里的配色与外观主题重复、
 					// 通知与本页重复，整页是冗余;合并后按主题拆三张卡,不再是一根长卡片。

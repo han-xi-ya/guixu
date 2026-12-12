@@ -113,15 +113,14 @@ func runPreferenceWindow(panel *ui.SettingsPanel, config app.Config, page vivaui
 				record(windowRestored)
 			}
 		}
+		post := func(fn func()) { fn() }
+		if pp, ok := page.Invalidator.(interface{ Post(func()) }); ok {
+			post = pp.Post
+		}
 		_, err = a.AddStatusItem(app.StatusItemConfig{
 			Tooltip: "归墟", Icon: app.StatusIcon{Size: config.Icon.Size, RGBA: config.Icon.RGBA},
 			OnClick: func(app.StatusClick) { restore() },
-			Menu: func() []app.MenuItem {
-				return []app.MenuItem{
-					{ID: "restore", Title: "恢复窗口", OnSelect: restore},
-					{ID: "quit", Title: "退出归墟", OnSelect: a.Quit},
-				}
-			},
+			Menu:    trayMenuIntegration(panel, post, restore, a.Quit),
 		})
 		p.TrayAvailable = err == nil
 		if err != nil {
