@@ -93,7 +93,9 @@ type Prefs struct {
 
 // DefaultPrefs 造一枚默认偏好（不落盘）。
 func DefaultPrefs() *Prefs {
-	return &Prefs{Schema: PrefsSchema, Theme: DefaultTheme, Accent: "teal", Font: "plain", Notify: DefaultNotify}
+	// 关窗留托盘是托盘程序的本职（机主裁定 2026-12-12）：默认开，
+	// 设置 → 常规偏好 里可关回"关窗即退"。
+	return &Prefs{Schema: PrefsSchema, Theme: DefaultTheme, Accent: "teal", Font: "plain", Notify: DefaultNotify, CloseToTray: true}
 }
 
 // PrefsPath 返回偏好文件的路径。
@@ -117,7 +119,9 @@ func ReadPrefs(root string) (*Prefs, error) {
 		}
 		return nil, fmt.Errorf("读偏好 %s 失败: %w", path, err)
 	}
-	var p Prefs
+	// 先铺默认再覆盖解码：旧文件没有 closeToTray 键时，零值 false 会把
+	// "默认留托盘"吃回去——缺键必须跟 DefaultPrefs 同口径。
+	p := *DefaultPrefs()
 	if err := json.Unmarshal(data, &p); err != nil {
 		return nil, fmt.Errorf("偏好 %s 解析失败（不是格式我认识的 json）: %w", path, err)
 	}
