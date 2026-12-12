@@ -49,6 +49,38 @@ func seedSrc(t *testing.T) (string, string) {
 	return src, h
 }
 
+// frontField/isTrueish：frontmatter 声明位的解析口径——requires-mcp 决定
+// 面板的"搭配 MCP"提示与组合安装，解析错一枚就漏提示。
+func TestFrontField(t *testing.T) {
+	md := []byte("---\nname: demo\nrequires-mcp: true\ndescription: \"带引号的说明：冒号: 也要保住。\"\n---\n正文\n")
+	if got := frontField(md, "description"); got != "带引号的说明：冒号: 也要保住。" {
+		t.Errorf("description 抠错：%q", got)
+	}
+	if !isTrueish(frontField(md, "requires-mcp")) {
+		t.Error("requires-mcp: true 必须判真")
+	}
+	if isTrueish(frontField(md, "name")) {
+		t.Error("name 的值不是布尔，不得判真")
+	}
+	for _, v := range []string{"TRUE", "yes", "1"} {
+		if !isTrueish(v) {
+			t.Errorf("%q 应判真", v)
+		}
+	}
+	for _, v := range []string{"", "false", "no", "maybe"} {
+		if isTrueish(v) {
+			t.Errorf("%q 应判假", v)
+		}
+	}
+	// 无 frontmatter / 缺键：一律空串，不炸
+	if frontField([]byte("# 直接正文\n"), "description") != "" {
+		t.Error("无 frontmatter 必须给空")
+	}
+	if frontField(md, "no-such-key") != "" {
+		t.Error("缺键必须给空")
+	}
+}
+
 func TestInstallCheckUninstall(t *testing.T) {
 	src, h := seedSrc(t)
 	root := t.TempDir()

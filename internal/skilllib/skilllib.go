@@ -4,6 +4,8 @@
 //
 // 库的规矩：
 //   - 一枚技能 = skills/<名字>/ 目录，必须含 SKILL.md；子目录/附属文件随带。
+//   - frontmatter 可声明 requires-mcp: true——正文靠归墟 MCP 工具干活；
+//     面板据此提示搭配关系，安装时可代机主先补齐 MCP 接入。
 //   - 内容哈希 = 全部文件（路径排序 + 字节）的 SHA-256：装过没装过、
 //     上游有没有新版、机主有没有改过，全靠哈希对账，不靠版本号嘴说。
 //   - 落地目录写 .guixu.json 清单（名字/哈希/时间）：卸载与更新只认
@@ -31,10 +33,11 @@ const manifestName = ".guixu.json"
 
 // Skill 是库里的一枚内置技能。
 type Skill struct {
-	Name  string
-	Desc  string
-	Hash  string
-	Files int
+	Name        string
+	Desc        string
+	Hash        string
+	Files       int
+	RequiresMCP bool // frontmatter requires-mcp: true——与归墟 MCP 成套才顺手
 }
 
 // List 扫内置库（只认含 SKILL.md 的一级子目录）。
@@ -56,7 +59,13 @@ func List() []Skill {
 		if err != nil {
 			continue
 		}
-		out = append(out, Skill{Name: e.Name(), Desc: frontDesc(md), Hash: hash, Files: n})
+		out = append(out, Skill{
+			Name:        e.Name(),
+			Desc:        frontField(md, "description"),
+			RequiresMCP: isTrueish(frontField(md, "requires-mcp")),
+			Hash:        hash,
+			Files:       n,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -271,9 +280,10 @@ func hashDir(dir string) (string, int, error) {
 	return hex.EncodeToString(h.Sum(nil)), len(ents), nil
 }
 
-// frontDesc 抠 frontmatter 的 description（与 mcpwizard 同款口径，
-// 两处独立实现换零跨包耦合——各二十行，不值得共享一个内部包）。
-func frontDesc(md []byte) string {
+// frontField 抠 frontmatter 的顶层键值（与 mcpwizard 同款口径，两处独立
+// 实现换零跨包耦合——各二十行，不值得共享一个内部包）。只认"键: 值"一行式，
+// 不解析嵌套 YAML：技能档是手写的，description / requires-mcp 够用。
+func frontField(md []byte, key string) string {
 	text := strings.ReplaceAll(string(md), "\r\n", "\n")
 	if !strings.HasPrefix(text, "---\n") {
 		return ""
@@ -283,9 +293,18 @@ func frontDesc(md []byte) string {
 		return ""
 	}
 	for _, line := range strings.Split(text[4:4+end], "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "description:"); ok {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), key+":"); ok {
 			return strings.Trim(strings.TrimSpace(v), `"'`)
 		}
 	}
 	return ""
+}
+
+// isTrueish 宽容布尔：true/yes/1 算真，缺省与其它值算假——声明位不搞严格解析陷阱。
+func isTrueish(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "true", "yes", "1":
+		return true
+	}
+	return false
 }
