@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	vivaui "github.com/vivaui/viva/ui"
+	"guixu/internal/platform/windows/workset"
 	"guixu/internal/ui"
 )
 
@@ -62,14 +64,37 @@ func runPreferenceWindow(panel *ui.SettingsPanel, config app.Config, page vivaui
 			cancel()
 		}
 	}()
+	if logs != nil && os.Getenv("GUIXU_MEMLOG") != "" {
+		// 内存取证模式：每 3 分钟一行堆现场，趋势自己会说话。
+		ctx, stop := context.WithCancel(context.Background())
+		cancel = stop
+		go func() {
+			t := time.NewTicker(3 * time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case now := <-t.C:
+					_ = writeWindowMem(logs, now)
+				}
+			}
+		}()
+	}
 	return app.RunApplication(func(a *app.Application) error {
 		var w *app.Window
 		config.OnCloseRequest = func(allow func()) {
 			if p.TrayAvailable && p.Prefs.CloseToTray {
 				w.Hide()
 				record(windowHidden)
+				go workset.Trim() // 收进托盘即交还工作集：驻留数字不该挂着图形高点
 			} else {
 				allow()
+			}
+		}
+		config.OnMinimize = func(minimized bool) {
+			if minimized {
+				go workset.Trim() // 最小化同理：看不见就不占着
 			}
 		}
 		config.OnClosed = func() { record(windowClosed) }

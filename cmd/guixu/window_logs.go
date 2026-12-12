@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -63,4 +64,21 @@ func pruneWindowLogs(root *os.Root, now time.Time, days int) error {
 		failures = errors.Join(failures, root.Remove(name))
 	}
 	return failures
+}
+
+// writeWindowMem 往同一本窗口日志追一行堆现场（GUIXU_MEMLOG=1 才有人调）：
+// 机主问"内存怎么越来越多"时，用数据分家——Go 堆多大、runtime 向 OS 要了
+// 多少、GC 跑了多少轮，看趋势就知道是垃圾堆积还是图形面的底。
+func writeWindowMem(root *os.Root, now time.Time) error {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	name := logPrefix + now.Format(time.DateOnly) + ".log"
+	f, err := root.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(f, "%s mem heap=%.1fMB sys=%.1fMB stack=%.1fMB gc=%d\n",
+		now.Format(time.RFC3339),
+		float64(ms.HeapInuse)/(1<<20), float64(ms.Sys)/(1<<20), float64(ms.StackInuse)/(1<<20), ms.NumGC)
+	return errors.Join(err, f.Close())
 }

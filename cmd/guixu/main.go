@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -253,6 +254,10 @@ type softwarePage struct {
 }
 
 func runGUI() error {
+	// 声明式 UI 每帧都在造小垃圾：默认 GOGC=100 会让堆在"活体×2"的高水位
+	// 趴着，工作集观感只涨不消。软顶 96MB + 更早回收，把还回去的节奏提上来。
+	debug.SetMemoryLimit(96 << 20)
+	debug.SetGCPercent(60)
 	// 自更新的启动清理：上次替换暂存的 <exe>.old（旧映像随旧进程退出才松手，
 	// 此刻删得动）。删不动也不碍事——静默跳过，下次启动再试。
 	if exe, err := os.Executable(); err == nil {
