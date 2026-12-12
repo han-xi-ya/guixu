@@ -24,13 +24,30 @@ func (p *SettingsPanel) aiAccessSection(c ui.C) {
 		p.aiRefresh()
 		p.aiScanned = true
 	}
-	ui.Wrap(c, "一枚 AI 客户端一张卡：MCP 接没接上、技能装了几枚、路径在哪、下一步做什么，同帧看全。"+
-		"归墟自家的工具面、技能库与服务台账属于全局，收在卡片之后。").FillWidth()
-	p.aiClientsSection(c)
-	ui.Divider(c)
-	p.aiLibSection(c)
-	ui.Divider(c)
-	p.aiGlobalSection(c)
+	if p.aiTab == "" {
+		p.aiTab = "客户端"
+	}
+	ui.Flow(c.Key("ai-tabs")).FillWidth().Gap(space4).Children(func() {
+		for _, tab := range [...]string{"客户端", "技能库", "工具与授权", "台账与片段"} {
+			b := button(c.Key("ai-tab-"+tab), tab, buttonToolbar)
+			if p.aiTab != tab {
+				b.Outline()
+			}
+			if b.Clicked() {
+				p.aiTab, p.aiNote = tab, ""
+			}
+		}
+	})
+	switch p.aiTab {
+	case "技能库":
+		p.aiLibSection(c)
+	case "工具与授权":
+		p.aiSurfaceTab(c)
+	case "台账与片段":
+		p.aiLedgerTab(c)
+	default:
+		p.aiClientsSection(c)
+	}
 	if p.aiNote != "" {
 		ui.Wrap(c, p.aiNote).Muted()
 	}
@@ -169,122 +186,145 @@ func (p *SettingsPanel) aiClientsSection(c ui.C) {
 	}
 }
 
-// aiGlobalSection 收全局块：工具面与开关、本机 MCP 服务台账、手动接入片段。
-func (p *SettingsPanel) aiGlobalSection(c ui.C) {
-	// ── 工具面与开关 ─────────────────────────────────────────────
-	if button(c.Key("ai-surface-toggle"), "归墟工具面与开关 "+toggleLabel2(p.aiSurfaceOpen), buttonToolbar).Outline().Clicked() {
-		p.aiSurfaceOpen = !p.aiSurfaceOpen
-	}
-	if p.aiSurfaceOpen {
-		for _, t := range mcp.Surface() {
-			ui.Row(c.Key("ai-tool-" + t.Name)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-				tone := BadgeAccent
-				switch t.Risk {
-				case "出网":
-					tone = BadgeWarning
-				case "破坏性":
-					tone = BadgeDanger
-				}
-				Badge(c, t.Risk, tone)
-				ui.Text(c, t.Name).Grow(1).Ellipsis()
-				ui.Text(c, t.Desc).Muted().Width(300).Ellipsis()
-			})
-		}
-		ui.Text(c, "工具开关（默认全开 · 关掉后客户端调用会被如实拒绝）").Bold()
-		for _, sw := range p.aiSwitches {
-			ui.Row(c.Key("ai-sw-" + sw.Key)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-				tone := BadgeAccent
-				switch sw.Risk {
-				case "出网":
-					tone = BadgeWarning
-				case "破坏性":
-					tone = BadgeDanger
-				}
-				Badge(c, sw.Risk, tone)
-				ui.Text(c, sw.Name).Grow(1)
-				cur := sw.Enabled
-				label := map[bool]string{true: "开", false: "关"}[cur]
-				sb := button(c.Key("ai-sw-toggle-"+sw.Key), label, buttonInline)
-				if cur {
-					sb.Outline()
-				}
-				if sb.Clicked() {
-					if err := mcp.SetToolSwitch(p.Root(), sw.Key, !cur); err != nil {
-						p.aiNote = "写开关失败：" + err.Error()
-					} else {
-						p.aiNote = sw.Name + "：" + map[bool]string{true: "已开启", false: "已关闭"}[!cur] + "（正在跑的客户端会话下一次调用即生效）"
-					}
-					p.aiRefresh()
-				}
-			})
-		}
-		// portkill 的运行时双保险不随开关消失——关的是入口，不关的是纪律。
-		ui.Wrap(c, "portkill 即便开着，杀伤仍需 prepare 一次性令牌（120 秒）+ execute 三指纹复核；"+
-			"系统关键进程与归墟自身永久拒杀。授权文件坏掉时只有 portkill 按关处理（fail-closed）。").Muted()
-		accessPath := filepath.Join(p.Root(), "state", "mcp-access.json")
-		ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-			ui.Text(c, accessPath).Muted().Grow(1).Ellipsis()
-			if p.OnOpenDataDir != nil && button(c.Key("ai-open"), "打开所在目录", buttonInline).Outline().Clicked() {
-				if err := p.OnOpenDataDir(filepath.Dir(accessPath)); err != nil {
-					p.aiNote = "打开目录失败：" + err.Error()
-				}
+// aiSurfaceTab 画"工具与授权"页签：归墟自家 MCP 工具面、逐件开关与 portkill 纪律。
+func (p *SettingsPanel) aiSurfaceTab(c ui.C) {
+	ui.Wrap(c, "归墟 MCP 对外提供的工具面与授权开关。关掉后客户端调用会被如实拒绝；"+
+		"每次调用现读，即时生效。").FillWidth()
+	for _, t := range mcp.Surface() {
+		ui.Row(c.Key("ai-tool-" + t.Name)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+			tone := BadgeAccent
+			switch t.Risk {
+			case "出网":
+				tone = BadgeWarning
+			case "破坏性":
+				tone = BadgeDanger
 			}
+			Badge(c, t.Risk, tone)
+			ui.Text(c, t.Name).Grow(1).Ellipsis()
+			ui.Text(c, t.Desc).Muted().Width(300).Ellipsis()
 		})
 	}
-
-	// ── 手动接入片段：默认折叠，兜底才展开 ────────────────────────
 	ui.Divider(c)
-	toggleLabel := map[bool]string{true: "▾ 收起", false: "▸ 展开"}[p.aiSnippetOpen]
-	if button(c.Key("ai-snippet-toggle"), "手动接入片段 "+toggleLabel, buttonInline).Outline().Clicked() {
-		p.aiSnippetOpen = !p.aiSnippetOpen
-		p.aiNote = ""
-	}
-	if p.aiSnippetOpen {
-		exe := p.exePath
-		if exe == "" {
-			exe = "guixu.exe"
-		}
-		snippet := "{\n  \"mcpServers\": {\n    \"guixu\": {\n      \"command\": \"" +
-			strings.ReplaceAll(exe, "\\", "/") + "\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}"
-		ui.Wrap(c, "贴进任何支持 stdio MCP 的客户端（Cline、Cursor 的其它档等），客户端会自己拉起服务。").Muted()
-		ui.Column(c).FillWidth().Pad(space8).Radius(radius8).Background(c.Theme().Muted).Children(func() {
-			for _, line := range strings.Split(snippet, "\n") {
-				ui.Text(c, line).FontSize(c.Theme().Metrics.ScaledText(font12))
+	ui.Text(c, "工具开关（默认全开）").Bold()
+	for _, sw := range p.aiSwitches {
+		ui.Row(c.Key("ai-sw-" + sw.Key)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+			tone := BadgeAccent
+			switch sw.Risk {
+			case "出网":
+				tone = BadgeWarning
+			case "破坏性":
+				tone = BadgeDanger
+			}
+			Badge(c, sw.Risk, tone)
+			ui.Text(c, sw.Name).Grow(1)
+			cur := sw.Enabled
+			label := map[bool]string{true: "开", false: "关"}[cur]
+			sb := button(c.Key("ai-sw-toggle-"+sw.Key), label, buttonInline)
+			if cur {
+				sb.Outline()
+			}
+			if sb.Clicked() {
+				if err := mcp.SetToolSwitch(p.Root(), sw.Key, !cur); err != nil {
+					p.aiNote = "写开关失败：" + err.Error()
+				} else {
+					p.aiNote = sw.Name + "：" + map[bool]string{true: "已开启", false: "已关闭"}[!cur] + "（正在跑的客户端会话下一次调用即生效）"
+				}
+				p.aiRefresh()
 			}
 		})
-		if button(c.Key("ai-copy"), "复制接入配置", buttonInline).Outline().Clicked() {
-			if err := app.SetClipboardText(snippet); err != nil {
-				p.aiNote = "复制失败：" + err.Error()
-			} else {
-				p.aiNote = "接入配置已复制（含本机 exe 绝对路径）"
+	}
+	// portkill 的运行时双保险不随开关消失——关的是入口，不关的是纪律。
+	ui.Wrap(c, "portkill 即便开着，杀伤仍需 prepare 一次性令牌（120 秒）+ execute 三指纹复核；"+
+		"系统关键进程与归墟自身永久拒杀。授权文件坏掉时只有 portkill 按关处理（fail-closed）。").Muted()
+	accessPath := filepath.Join(p.Root(), "state", "mcp-access.json")
+	ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+		ui.Text(c, accessPath).Muted().Grow(1).Ellipsis()
+		if p.OnOpenDataDir != nil && button(c.Key("ai-open"), "打开所在目录", buttonInline).Outline().Clicked() {
+			if err := p.OnOpenDataDir(filepath.Dir(accessPath)); err != nil {
+				p.aiNote = "打开目录失败：" + err.Error()
 			}
+		}
+	})
+}
+
+// aiLedgerTab 画"台账与片段"页签：本机各客户端配置里登记的 MCP 服务汇总 + 手动接入兜底。
+func (p *SettingsPanel) aiLedgerTab(c ui.C) {
+	ui.Text(c, fmt.Sprintf("本机 MCP 服务台账（%d 枚）", len(p.aiServers))).Bold()
+	ui.Wrap(c, "从各客户端配置文件只读汇总，不只 guixu 自家：command 在本机是否落位、都被谁登记了；"+
+		"带 env/headers 的条目可能含密钥，台账只出旗标不出值。").Muted().FillWidth()
+	if len(p.aiServers) == 0 {
+		ui.Wrap(c, "各客户端配置里还没登记任何 MCP 服务。").Muted().FillWidth()
+	}
+	for _, sv := range p.aiServers {
+		ui.Row(c.Key("ai-server-" + sv.Name)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+			label := sv.Name
+			if sv.Name == mcpwizard.ServerName {
+				label = "自家 " + label
+			}
+			ui.Text(c, label).Bold().Width(104).Ellipsis()
+			// 一行只出一枚最要紧的状态章：缺程序压过含密旗标，窄屏不叠章挤字。
+			switch {
+			case sv.URL != "":
+				break
+			case !sv.Found:
+				Badge(c, "程序缺失", BadgeDanger).Shrink(0)
+			case sv.HasEnv:
+				Badge(c, "含 env", BadgeWarning).Shrink(0)
+			}
+			target := sv.Command
+			if sv.URL != "" {
+				target = sv.URL
+			}
+			if sv.Args != "" {
+				target += " " + sv.Args
+			}
+			ui.Text(c, target).Muted().Grow(1).Ellipsis()
+			ui.Text(c, joinClients(sv.Clients)).Muted().Width(104).Ellipsis().
+				FontSize(c.Theme().Metrics.ScaledText(font11))
+		})
+	}
+	ui.Divider(c)
+	ui.Text(c, "手动接入片段").Bold()
+	exe := p.exePath
+	if exe == "" {
+		exe = "guixu.exe"
+	}
+	snippet := "{\n  \"mcpServers\": {\n    \"guixu\": {\n      \"command\": \"" +
+		strings.ReplaceAll(exe, "\\", "/") + "\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}"
+	ui.Wrap(c, "贴进任何支持 stdio MCP 的客户端（Cline、Cursor 的其它档等），客户端会自己拉起服务。").Muted()
+	ui.Column(c).FillWidth().Pad(space8).Radius(radius8).Background(c.Theme().Muted).Children(func() {
+		for _, line := range strings.Split(snippet, "\n") {
+			ui.Text(c, line).FontSize(c.Theme().Metrics.ScaledText(font12))
+		}
+	})
+	if button(c.Key("ai-copy"), "复制接入配置", buttonInline).Outline().Clicked() {
+		if err := app.SetClipboardText(snippet); err != nil {
+			p.aiNote = "复制失败：" + err.Error()
+		} else {
+			p.aiNote = "接入配置已复制（含本机 exe 绝对路径）"
 		}
 	}
 }
 
-	ui.Wrap(c, "扫描已建档客户端的技能目录（SKILL.md 约定）：看装了什么、点开直接预览正文。"+
-		"归墟不自装说明书技能——MCP 接上后工具清单与用法由 tools/list 自带，重复建档只会过时。").FillWidth()
 // libEntry / libClient 是技能库一行的对账现场（aiRefresh 里算好，逐帧只画）。
+// libClient 带 MCP 侧的现场（Found/Attached），卡片才能就地给出"接入+装"的组合动作。
 type libEntry struct {
 	Skill   skilllib.Skill
 	Clients []libClient
 }
 
 type libClient struct {
-	ID, Name string
-	St       skilllib.State
+	ID, Name    string
+	St          skilllib.State
+	MCPFound    bool
+	MCPAttached bool
 }
 
-func shortClient(name string) string {
-	if len(name) > 6 {
-		return name[:6]
-	}
-	return name
-}
-
-// aiLibSection 画"归墟内置技能库"：库空也要明说怎么办（纪律 3）。
+// aiLibSection 画"归墟内置技能库"：一枚技能一张卡——名字、口径（文件数+哈希）、
+// 全量 description、MCP 搭配声明，然后逐客户端一行：落地状态 × MCP 接入状态，
+// 动作就地给出。requires-mcp 的技能在未接 MCP 的客户端上标"接入 MCP+装技能"，
+// 归墟代机主先接自家 MCP——成套的东西不该让人拼两次。库空也要明说怎么办（纪律 3）。
 func (p *SettingsPanel) aiLibSection(c ui.C) {
-	ui.Divider(c)
 	ui.Text(c, fmt.Sprintf("归墟内置技能库（%d 枚）", len(p.aiLib))).Bold()
 	if len(p.aiLib) == 0 {
 		ui.Wrap(c, "库是空的：往源码 internal/skilllib/skills/ 放技能目录（一枚 = 一个含 SKILL.md 的子文件夹），"+
@@ -292,57 +332,141 @@ func (p *SettingsPanel) aiLibSection(c ui.C) {
 		return
 	}
 	for _, e := range p.aiLib {
-		ui.Row(c.Key("ai-lib-" + e.Skill.Name)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-			ui.Text(c, e.Skill.Name).Bold().Width(150).Ellipsis()
-			ui.Text(c, e.Skill.Desc).Muted().Grow(1).Ellipsis()
-			for _, cl := range e.Clients {
-				key := "ai-lib-" + e.Skill.Name + "-" + cl.ID
-				switch {
-				case cl.St.Modified:
-					Badge(c, cl.Name+"·改过", BadgeNeutral)
-				case cl.St.Updatable:
-					if button(c.Key(key), "更新"+cl.Name, buttonInline).Outline().Clicked() {
-						p.aiLibAct(e.Skill.Name, cl.ID, "安装")
-					}
-				case cl.St.Installed:
-					if button(c.Key(key), "卸载"+cl.Name, buttonInline).DestructiveOutline().Clicked() {
-						p.aiLibAct(e.Skill.Name, cl.ID, "卸载")
-					}
-				default:
-					if button(c.Key(key), "装到"+cl.Name, buttonInline).Outline().Clicked() {
-						p.aiLibAct(e.Skill.Name, cl.ID, "安装")
-					}
+		Card(c.Key("ai-lib-" + e.Skill.Name)).Children(func() {
+			ui.Row(c.Key("ai-lib-head-" + e.Skill.Name)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+				ui.Text(c, e.Skill.Name).Bold()
+				Badge(c, fmt.Sprintf("%d 文件", e.Skill.Files), BadgeNeutral)
+				if e.Skill.RequiresMCP {
+					Badge(c, "搭配 MCP", BadgeAccent)
 				}
+				ui.Spacer(c).Grow(1)
+				ui.Text(c, "哈希 "+e.Skill.Hash[:8]).Muted().
+					FontSize(c.Theme().Metrics.ScaledText(font11))
+			})
+			ui.Wrap(c, e.Skill.Desc).Muted().FillWidth()
+			if e.Skill.RequiresMCP {
+				ui.Wrap(c, "这枚技能靠归墟 MCP 工具取证干活：MCP 没接入的客户端，装的时候归墟会顺手补上接入；"+
+					"没补也装得成，技能自动降级为 PowerShell 兜底口径，只是不如成套利索。").Muted().FillWidth()
+			}
+			if len(e.Clients) == 0 {
+				ui.Wrap(c, "没探到任何客户端技能目录——装撤无处落地。先接好客户端，再回本区重扫。").Muted().FillWidth()
+			}
+			for _, cl := range e.Clients {
+				ui.Row(c.Key("ai-lib-act-" + e.Skill.Name + "-" + cl.ID)).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+					ui.Text(c, cl.Name).Width(112).Ellipsis()
+					switch {
+					case cl.St.Modified:
+						Badge(c, "本机改过", BadgeWarning)
+					case cl.St.Updatable:
+						Badge(c, "可更新", BadgeWarning)
+					case cl.St.Installed:
+						Badge(c, "已装", BadgeAccent)
+					default:
+						Badge(c, "未装", BadgeNeutral)
+					}
+					if e.Skill.RequiresMCP {
+						switch {
+						case !cl.MCPFound:
+							Badge(c, "MCP 未建档", BadgeNeutral)
+						case cl.MCPAttached:
+							Badge(c, "MCP 已接入", BadgeAccent)
+						default:
+							Badge(c, "MCP 未接入", BadgeWarning)
+						}
+					}
+					switch {
+					case cl.St.Modified:
+						ui.Text(c, "拒覆盖拒删除——人工处置后可再操作").Muted().Grow(1).
+							FontSize(c.Theme().Metrics.ScaledText(font11))
+					case cl.St.Installed:
+						ui.Spacer(c).Grow(1)
+						if cl.St.Updatable {
+							if button(c.Key("ai-lib-update-"+e.Skill.Name+"-"+cl.ID), "更新", buttonInline).Outline().Clicked() {
+								p.aiLibAct(e, cl.ID, "安装")
+							}
+						}
+						if e.Skill.RequiresMCP && cl.MCPFound && !cl.MCPAttached {
+							if button(c.Key("ai-lib-mcp-"+e.Skill.Name+"-"+cl.ID), "接入 MCP", buttonInline).Outline().Clicked() {
+								p.aiLibAct(e, cl.ID, "接入")
+							}
+						}
+						if button(c.Key("ai-lib-remove-"+e.Skill.Name+"-"+cl.ID), "卸载", buttonInline).DestructiveOutline().Clicked() {
+							p.aiLibAct(e, cl.ID, "卸载")
+						}
+					default:
+						ui.Spacer(c).Grow(1)
+						label := "装技能"
+						if e.Skill.RequiresMCP && cl.MCPFound && !cl.MCPAttached {
+							label = "接入 MCP+装技能"
+						}
+						if button(c.Key("ai-lib-install-"+e.Skill.Name+"-"+cl.ID), label, buttonInline).Outline().Clicked() {
+							p.aiLibAct(e, cl.ID, "安装")
+						}
+					}
+				})
 			}
 		})
 	}
 }
 
-func (p *SettingsPanel) aiLibAct(name, clientID, kind string) {
+// aiLibAct 是卡片动作的落点："安装"对 requires-mcp 的技能先代接 MCP 再写档，
+// 两段结果各报各的——部分失败不演全绿。
+func (p *SettingsPanel) aiLibAct(e libEntry, clientID, kind string) {
 	for _, r := range p.aiSkillRoots {
 		if r.ClientID != clientID {
 			continue
+		}
+		var parts []string
+		if kind == "安装" && e.Skill.RequiresMCP && !mcpAttachedFor(p.aiClients, clientID) {
+			if note, err := mcpwizard.Attach(clientID, p.exePath); err != nil {
+				parts = append(parts, "MCP 接入失败（"+err.Error()+"）——技能继续装，未接时走降级口径")
+			} else {
+				parts = append(parts, "MCP："+note)
+			}
 		}
 		var (
 			note string
 			err  error
 		)
-		if kind == "安装" {
-			note, err = skilllib.Install(name, r.Path)
-		} else {
-			note, err = skilllib.Uninstall(name, r.Path)
+		switch kind {
+		case "卸载":
+			note, err = skilllib.Uninstall(e.Skill.Name, r.Path)
+		case "接入":
+			note, err = mcpwizard.Attach(clientID, p.exePath)
+		default:
+			note, err = skilllib.Install(e.Skill.Name, r.Path)
 		}
 		if err != nil {
-			p.aiNote = name + " × " + r.ClientName + "：" + err.Error()
-		} else {
-			p.aiNote = name + " × " + r.ClientName + "：" + note
+			note = err.Error()
 		}
+		parts = append(parts, note)
+		p.aiNote = r.ClientName + " · " + e.Skill.Name + "：" + strings.Join(parts, "；")
 	}
 	p.aiRefresh()
 }
 
-func toggleLabel2(open bool) string {
-	return map[bool]string{true: "▾ 收起", false: "▸ 展开"}[open]
+// joinClients 把登记方列表折成一行小字：取客户端名首词（"Claude Code"→"Claude"），
+// 全列不抢行——登记方只是溯源摘要，完整名在客户端行与配置路径里。
+func joinClients(names []string) string {
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		w := n
+		if i := strings.IndexAny(w, " "); i > 0 {
+			w = w[:i]
+		}
+		parts = append(parts, w)
+	}
+	return strings.Join(parts, "·")
+}
+
+// mcpAttachedFor 按客户端 ID 查 MCP 接入现场（aiClients 是 detect 的快照，逐帧不重扫）。
+func mcpAttachedFor(clients []mcpwizard.Status, id string) bool {
+	for _, st := range clients {
+		if st.ID == id {
+			return st.Attached
+		}
+	}
+	return false
 }
 
 // aiAct 执行接入/取消并把结果话术留在屏上，随后重扫现场。
@@ -373,13 +497,20 @@ func (p *SettingsPanel) aiRefresh() {
 	}
 	p.aiClients = mcpwizard.Detect(p.exePath)
 	p.aiSkillRoots = mcpwizard.ScanSkills()
+	p.aiServers = mcpwizard.ScanServers()
 	p.aiSwitches = mcp.ToolSwitches(p.Root())
 	p.aiLib = nil
 	for _, sk := range skilllib.List() {
 		e := libEntry{Skill: sk}
 		for _, r := range p.aiSkillRoots {
 			if r.Exists {
-				e.Clients = append(e.Clients, libClient{ID: r.ClientID, Name: shortClient(r.ClientName), St: skilllib.Check(sk, r.Path)})
+				lc := libClient{ID: r.ClientID, Name: r.ClientName, St: skilllib.Check(sk, r.Path)}
+				for _, st := range p.aiClients {
+					if st.ID == r.ClientID {
+						lc.MCPFound, lc.MCPAttached = st.Found, st.Attached
+					}
+				}
+				e.Clients = append(e.Clients, lc)
 			}
 		}
 		p.aiLib = append(p.aiLib, e)
