@@ -170,7 +170,10 @@ func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
 		ready <- fmt.Errorf("create wheel: %w", err)
 		return
 	}
-	region, _, err := popGDI.NewProc("CreateEllipticRgn").Call(0, 0, uintptr(p.size), uintptr(p.size))
+	// region 收到内容最大半径+影带（设计 248/512），不再兜整窗圆：
+	// 真 alpha 下 region 只会把盘外内容切出黑环，透明交给 ULW 逐像素。
+	regionR := uintptr(p.size * 248 / 512)
+	region, _, err := popGDI.NewProc("CreateEllipticRgn").Call(uintptr(p.size)/2-regionR, uintptr(p.size)/2-regionR, uintptr(p.size)/2+regionR, uintptr(p.size)/2+regionR)
 	if region != 0 {
 		var ok uintptr
 		ok, _, err = popUser.NewProc("SetWindowRgn").Call(h, region, 0)

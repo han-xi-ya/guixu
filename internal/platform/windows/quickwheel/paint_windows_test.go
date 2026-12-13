@@ -294,11 +294,10 @@ func TestWheelRedrawBudget(t *testing.T) {
 }
 
 // TestWheelLayeredSurfaceLive proves the ULW contract end to end: a real
-// wheel window is captured with PrintWindow(PW_RENDERFULLCONTENT), which
-// flattens the layered surface over black. The old colour-key build painted
-// the whole square with 0x010203 through GDI, so the capture must now differ
-// in three ways: the hub shows the palette content, the ring outside the
-// disc shows a soft shadow gradient instead of the key, and 0x010203 is gone.
+// wheel window is captured with PrintWindow(PW_RENDERFULLCONTENT). Transparent
+// pixels now carry the 0x010203 fallback bed (invisible under true alpha,
+// light instead of black under any opaque flatten), so the capture must show
+// palette content at the hub and the bed colour — never pure 0 — outside.
 func TestWheelLayeredSurfaceLive(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -361,18 +360,17 @@ func TestWheelLayeredSurfaceLive(t *testing.T) {
 	popGDI.NewProc("GdiFlush").Call()
 	wheelSelect.Call(mem, prev)
 	pix := unsafe.Slice(bits, size*size)
-	// PrintWindow 对 ULW 每像素 alpha 窗口只给不透明合成像，透明区断言
-	// 不可靠——盘外几何由 TestWheelRenderFrames 的 alpha 断言钉死；
-	// 本测试只锁实窗通路端到端：hub 白盘在场、旧色键 0x010203 绝迹。
+	// 实窗通路端到端：hub 白盘在场；盘外像素不得是纯 0（那会被任何
+	// 不透明合成通路画成黑洞）——兜底底色必须可见。
 	n2 := size / 2
 	centre := pix[n2*size+n2]
 	if rr, gg, bb := centre>>16&0xff, centre>>8&0xff, centre&0xff; rr < 180 || gg < 180 || bb < 180 {
 		t.Errorf("live hub colour %06x, want the white hub disc", centre&0xffffff)
 	}
-	for _, v := range []uint32{centre, pix[n2*size+n2-int(float64(size)*150/512)], pix[1*size+1]} {
-		if v&0xffffff == 0x010203 {
-			t.Error("old colour key survived on the live surface")
-		}
+	// region 内、内容外的环带（r≈187）必须见兜底色而非纯黑；
+	// region 外角落被裁剪，PrintWindow 给什么是窗口系统的事，不断言。
+	if v := pix[n2*size+n2-int(float64(size)*187/512)]; v&0xffffff == 0 {
+		t.Errorf("region 内内容外为纯 0（%06x）——flatten 通路会画成黑环", v&0xffffff)
 	}
 	msgwin.Post(h, 0x10, 0)
 	select {

@@ -238,11 +238,12 @@ func renderWheel(p *popup, size int) []uint32 {
 		row := y * size
 		for x := range size {
 			dx := float64(x) + 0.5 - ctr
+			i := row + x
 			r2 := dx*dx + dy*dy
 			if r2 > shMax2 {
+				pix[i] = 0x00010203 // 全幅兜底色：见下 cov<=0 分支注释
 				continue
 			}
-			i := row + x
 			r := math.Sqrt(r2)
 
 			// 悬空画法：从全透明起底合成。实体层（花瓣/中心盘）走覆盖直通，
@@ -388,6 +389,11 @@ func renderWheel(p *popup, size int) []uint32 {
 				}
 			}
 			if cov <= 0 {
+				// ULW 的 AC_SRC_ALPHA 只看 alpha，RGB 不参与合成——但任何
+				// 把缓冲按不透明处理的通路（BitBlt/PrintWindow/远程桌面）
+				// 都会把未触碰的 0 画成纯黑。用旧色键同族底色兜底：
+				// 真 alpha 下它不可见，误判通路下它是浅色而非黑洞。
+				pix[i] = 0x00010203
 				continue
 			}
 			ai := uint32(cov*255 + 0.5)
