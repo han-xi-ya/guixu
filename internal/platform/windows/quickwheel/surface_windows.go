@@ -10,7 +10,12 @@ type wheelBitmapInfo struct {
 	size          uint32
 	width, height int32
 	planes, bits  uint16
-	fields        [6]uint32
+	compression   uint32
+	sizeImage     uint32
+	xPerMeter     int32
+	yPerMeter     int32
+	clrUsed       uint32
+	clrImportant  uint32
 }
 
 func bitmapInfo(n int) wheelBitmapInfo {

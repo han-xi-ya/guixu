@@ -3,6 +3,7 @@
 package quickwheel
 
 import (
+	"math"
 	"os"
 	"runtime"
 	"testing"
@@ -151,6 +152,36 @@ func TestPopupNativeWindow(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 悬空命中回归（机主实测"移动到分组先弹出瞬间收回"）：展开态下
+// 父瓣、冷隙、子环必须一路有归属，只有越过 244 才判取消。
+func TestFloatingHitKeepsParentAcrossGap(t *testing.T) {
+	p := &popup{size: 512, open: 3}
+	p.items = make([]Item, 6)
+	p.items[2].Children = make([]Item, 4)
+	mid := (2 + 0.5) * 2 * math.Pi / 6
+	at := func(r float64) (int, int) {
+		return int(math.Round(256 + r*math.Sin(mid))), int(math.Round(256 - r*math.Cos(mid)))
+	}
+	for _, tc := range []struct {
+		name  string
+		r     float64
+		main  int
+		child int
+	}{
+		{"父瓣", 120, 3, 0}, {"冷隙", 167, 3, 0}, {"子环", 210, 3, 3},
+	} {
+		x, y := at(tc.r)
+		m, c, cancel := p.hit(x, y)
+		if m != tc.main || c != tc.child || cancel {
+			t.Errorf("%s: hit(%d,%d)=(%d,%d,%v), want (%d,%d,false)", tc.name, x, y, m, c, cancel, tc.main, tc.child)
+		}
+	}
+	x, y := at(250)
+	if _, _, cancel := p.hit(x, y); !cancel {
+		t.Error("越过 244 应判取消")
 	}
 }
 
