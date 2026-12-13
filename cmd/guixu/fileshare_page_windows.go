@@ -321,58 +321,172 @@ func newFileshareView(inv *vivaapp.Invalidator) func(vivaui.C) {
 		if err != nil || port < 1 || port > 65535 {
 			err = fmt.Errorf("端口需为 1 至 65535 的整数")
 		}
-		shell.View(c, func(string) {
-			vivaui.Wrap(c, "启动后同网段任何拿到访问地址的设备都能读写分享目录，地址外泄等于钥匙外泄；"+
-				"只在对自家开放的网络上使用，用完点「停止」。").Color(c.Theme().WarningColor())
+		if err == nil {
+			if strings.TrimSpace(shareDir) == "" {
+				err = fmt.Errorf("请先填写分享根目录")
+			} else if fi, e := os.Stat(shareDir); e == nil && !fi.IsDir() {
+				err = fmt.Errorf("分享根目录不是目录：%s", shareDir)
+			}
+		}
+		if err != nil {
+			setNotice("err", err.Error())
+			return
+		}
+		hosts, why := fileshareHostHints()
+		hint = why
+		srv.SetConfig(fsx.Config{Port: port, ShareDir: shareDir, InboxDir: inboxDir, HostHints: hosts})
+		if err := srv.Start(); err != nil {
+			setNotice("err", err.Error())
+		}
+	}
+	stopStation := func() {
+		if err := srv.Stop(); err != nil {
+			setNotice("err", "停止失败："+err.Error())
+		} else {
+			notice, copyMessage, hint = "", "", ""
+		}
+	}
+	refreshHints := func() {
+		hosts, why := fileshareHostHints()
+		hint = why
+		if len(hosts) > 0 {
+			srv.SetHostHints(hosts)
+		}
+	}
 
-			gx.SectionCard(c, "传输站", func() {
-				vivaui.Flow(c).FillWidth().Gap(10).Items(vivaui.Center).Children(func() {
-					vivaui.Column(c).Gap(4).Children(func() {
-						vivaui.Text(c, "监听端口").Bold()
-						vivaui.TextField(c.Key("fileshare-port"), &portText, "端口", "1-65535").Width(110).Disabled(st.Running)
-					})
-					if st.Running {
-						if vivaui.Button(c.Key("fileshare-stop"), "停止传输站").Outline().Clicked() {
-							if err := srv.Stop(); err != nil {
-								notice = "停止失败：" + err.Error()
-							} else {
-								notice, copyMessage, hint = "", "", ""
-							}
-						}
-					} else if vivaui.Button(c.Key("fileshare-start"), "启动传输站").Clicked() {
-						notice, copyMessage = "", ""
-						port, err := strconv.Atoi(strings.TrimSpace(portText))
-						if err != nil || port < 1 || port > 65535 {
-							err = fmt.Errorf("端口需为 1 至 65535 的整数")
-						}
-						if err == nil {
-							if strings.TrimSpace(shareDir) == "" {
-								err = fmt.Errorf("请先填写分享根目录")
-							} else if fi, e := os.Stat(shareDir); e == nil && !fi.IsDir() {
-								err = fmt.Errorf("分享根目录不是目录：%s", shareDir)
-							}
-						}
-						if err != nil {
-							notice = err.Error()
-						} else {
-							hosts, why := fileshareHostHints()
-							hint = why
-							srv.SetConfig(fsx.Config{Port: port, ShareDir: shareDir, InboxDir: inboxDir, HostHints: hosts})
-							if err := srv.Start(); err != nil {
-								notice = err.Error()
-							}
-						}
-						st = srv.Status()
+	// browseDir 走系统真目录框（OpenDirectory 是阻塞弹窗，必须在协程里跑）。
+	browseDir := func(current string, apply func(string)) {
+		if pickingDir {
+			return
+		}
+		pickingDir = true
+		go func() {
+			dir, err := vivaapp.OpenDirectory(vivaapp.OpenDirectoryOptions{Title: "选择目录", InitialDirectory: current})
+			uiPost(func() {
+				pickingDir = false
+				if err != nil {
+					if !errors.Is(err, vivaapp.ErrCanceled) {
+						setNotice("err", "打开目录选择框失败："+err.Error())
 					}
-					if st.Running && vivaui.Button(c.Key("fileshare-refresh"), "刷新网卡").Outline().Small().Clicked() {
-						hosts, why := fileshareHostHints()
-						hint = why
-						if len(hosts) > 0 {
-							srv.SetHostHints(hosts)
-							st = srv.Status()
-						}
+					return // 取消即无声：不是故障，不占提示位
+				}
+				if strings.TrimSpace(dir) != "" {
+					apply(dir)
+				}
+			})
+		}()
+	}
+
+	// dropFiles 快速分享：多选协程化（弹窗与复制都不冻 UI），逐件成败如实记账。
+	dropFiles := func() {
+		if dropping {
+			return
+		}
+		dropping = true
+		root := shareDir
+		go func() {
+			files, err := vivaapp.OpenFiles(vivaapp.OpenFileOptions{Title: "选择文件扔进分享区", AllowMultiple: true})
+			outs := make([]fileshareDropOutcome, 0, len(files))
+			if err == nil {
+				for _, path := range files {
+					outs = append(outs, fileshareDropOne(root, path, os.Stat, fileshareCopyFile))
+				}
+			}
+			uiPost(func() {
+				dropping = false
+				if err != nil {
+					if !errors.Is(err, vivaapp.ErrCanceled) {
+						setNotice("err", "打开文件选择框失败："+err.Error())
 					}
-				})
+					return // 取消即无声
+				}
+				ok, bad := 0, 0
+				for _, o := range outs {
+					if o.Err != nil {
+						bad++
+						queue.publish(fsx.Event{At: time.Now(), Kind: "fail", Text: o.Err.Error()})
+						continue
+					}
+					ok++
+					dropped = append([]fileshareDropEntry{{Name: o.Name, Size: ledger.SizeText(o.Size)}}, dropped...)
+					queue.publish(fsx.Event{At: time.Now(), Kind: "local", Text: o.Text})
+				}
+				switch {
+				case ok > 0 && bad == 0:
+					setNotice("ok", "已放入 "+strconv.Itoa(ok)+" 件，传输站开着就能下载")
+				case ok == 0 && bad > 0:
+					setNotice("err", strconv.Itoa(bad)+" 件全部失败，逐件原因见传输日志")
+				case bad > 0:
+					setNotice("err", strconv.Itoa(ok)+" 件成功、"+strconv.Itoa(bad)+" 件失败，失败逐件原因见传输日志")
+				}
+				wake()
+			})
+		}()
+	}
+
+	openShareFolder := func() {
+		root := shareDir
+		if strings.TrimSpace(root) == "" {
+			setNotice("err", "请先在高级设置里填写分享根目录")
+			return
+		}
+		go func() {
+			err := procexec.OpenDirectory(root)
+			uiPost(func() {
+				if err != nil {
+					setNotice("err", "打开分享文件夹失败："+err.Error())
+				}
+			})
+		}()
+	}
+
+	// ---- 版面 ----
+
+	pageHead := func(c vivaui.C) {
+		vivaui.Row(c.Key("fs-head")).FillWidth().Shrink(0).Gap(10).Items(vivaui.Center).Children(func() {
+			gx.Logo(c, spec.FeatureFileshare, 30)
+			vivaui.Text(c, "网络工具").Muted().FontSize(c.Theme().Metrics.ScaledText(11))
+			vivaui.Text(c, "局域网快传").Bold().FontSize(c.Theme().Metrics.ScaledText(22))
+			vivaui.Text(c, "本机起一个传输站，同网段手机/电脑扫码即可互传文件与文本；令牌即钥匙，用完请停止。").
+				Muted().FontSize(c.Theme().Metrics.ScaledText(12)).Basis(0).Grow(1).Ellipsis()
+		})
+	}
+
+	statusLine := func(c vivaui.C) {
+		if notice == "" && copyMessage == "" {
+			return
+		}
+		vivaui.Row(c.Key("fs-status")).FillWidth().Shrink(0).Gap(6).Items(vivaui.Center).Children(func() {
+			if copyMessage != "" {
+				vivaui.Text(c, copyMessage).Muted().FontSize(c.Theme().Metrics.ScaledText(12))
+			}
+			if notice == "" {
+				return
+			}
+			line := vivaui.Text(c, notice).Basis(0).Grow(1).Ellipsis().FontSize(c.Theme().Metrics.ScaledText(12))
+			switch noticeKind {
+			case "err":
+				line.Color(c.Theme().Danger)
+			case "ok":
+				line.Color(c.Theme().Success)
+			default:
+				line.Muted()
+			}
+			if vivaui.Button(c.Key("fs-notice-x"), "✕").Ghost().Small().Clicked() {
+				notice, noticeKind = "", ""
+			}
+		})
+	}
+
+	// 左·接入卡（英雄位）：未启动是大钮，已启动是 260px 大码+地址+徽章+控制。
+	accessCard := func(c vivaui.C, st fsx.Status, wide bool) {
+		card := gx.Card(c.Key("fs-access"))
+		if wide {
+			card = card.Basis(0).Grow(1)
+		}
+		card.Children(func() {
+			vivaui.Text(c, "接入").Bold().FontSize(c.Theme().Metrics.ScaledText(17))
+			body := func() {
 				if !st.Running {
 					vivaui.Column(c.Key("fs-idle")).FillWidth().Gap(10).Items(vivaui.Center).Pad(18).Children(func() {
 						if gx.Button(c.Key("fileshare-start"), "启动传输站", gx.ButtonPrimary).Width(220).Height(46).Clicked() {
