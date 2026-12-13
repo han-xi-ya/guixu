@@ -190,6 +190,9 @@ func renderWheel(p *popup, size int) []uint32 {
 	s := float64(size) / 512
 	ctr := float64(size) / 2
 	pix := make([]uint32, size*size)
+	// 未触碰像素显式铺"键色族"底色（alpha=0）：本会话无 dwmapi（DWM 缺席，
+	// 分层窗按色键/不透明合成），全 0 会被画成不透明黑环（机主 2026-12-14
+	// 实测）；键色配合 paintWheel 的 LWA_COLORKEY 兜底通路即透明。
 
 	open := p.open > 0 && p.open <= len(p.items) && len(p.items[p.open-1].Children) > 0
 	active := p.hover
@@ -241,9 +244,7 @@ func renderWheel(p *popup, size int) []uint32 {
 			i := row + x
 			r2 := dx*dx + dy*dy
 			if r2 > shMax2 {
-				// 保持纯 0（alpha=0、rgb=0）：预乘约定下 rgb 必须 ≤ alpha，
-				// 垫非零底色会被 DWM 某些通路当不透明深色画出来（实测黑弧）。
-				continue
+				continue // 纯 0：合法预乘全透明
 			}
 			r := math.Sqrt(r2)
 

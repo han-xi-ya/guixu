@@ -4,6 +4,7 @@ package quickwheel
 
 import (
 	"sync/atomic"
+	"syscall"
 	"unsafe"
 )
 
@@ -36,6 +37,17 @@ const (
 
 var _ [bitmapSizeLockNeg]struct{}
 var _ [bitmapSizeLockPos]struct{}
+
+// dwmPresent：dwmapi 可加载 = DWM 合成在场，ULW 每像素 alpha 有效；
+// 缺席（经典会话）时 paintWheel 补挂色键兜底。
+var dwmPresent = func() bool {
+	d, err := syscall.LoadDLL("dwmapi.dll")
+	if err != nil {
+		return false
+	}
+	_, err = d.FindProc("DwmIsCompositionEnabled")
+	return err == nil
+}()
 
 var (
 	wheelULW      = popUser.NewProc("UpdateLayeredWindow")
@@ -123,10 +135,8 @@ func paintWheel(h uintptr, p *popup) {
 	src := wheelPoint{}
 	sz := wheelPoint{int32(size), int32(size)}
 	blend := blendFunction{0, 0, 255, 2} // AC_SRC_OVER, ULW_ALPHA, AC_SRC_ALPHA
-	if ret, _, e := wheelULW.Call(h, screen, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&sz)),
+	if ret, _, e := wheelULW.Call(h, 0, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&sz)),
 		mem, uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), 2); ret == 0 {
-		// ULW 失手（个别驱动/远程会话会吃 ERROR_NOT_SUPPORTED）：
-		// 退色键模式——把透明区涂成键色再走 LWA_COLORKEY，黑环不可能出现。
 		reportULWFailure(e)
 		fallbackColorKey(h, screen, mem, bits, pix, size)
 	}
