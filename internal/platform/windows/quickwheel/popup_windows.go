@@ -290,6 +290,11 @@ func (p *popup) hit(x, y int) (main, child int, cancel bool) {
 	// 展开态先判子环扇区（170..240 角带），带内落空=无归属；取消边界
 	// 维持旧口径 244（子环外缘再留 4 单位缓冲，防北缘扫过误触）。
 	// 未展开：主环 78..165 之外即取消；环间冷隙悬空无归属，不串位。
+	// 环间冷隙（165..177）在展开态必须仍归父组：指针从主瓣移向子项
+	// 途中若丢归属，分组会在手底下自动收拢（机主实测"移动到分组上不对"）。
+	if p.open != 0 && d > petalRA && d < childRI {
+		return p.open, 0, false
+	}
 	if p.open != 0 {
 		if d >= 170 && d <= 240 {
 			n := len(p.items[p.open-1].Children)

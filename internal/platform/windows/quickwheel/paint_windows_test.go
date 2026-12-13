@@ -254,6 +254,24 @@ func TestWheelRenderFrames(t *testing.T) {
 	}
 }
 
+// 悬空花瓣的夜盘外缘不得暗成"黑边"：外缘亮度必须明显高于纯黑，
+// 且与主环影带（近黑）可分。
+func TestNightPetalEdgeNotBlack(t *testing.T) {
+	p := &popup{size: 512, dark: true, items: sixWheelItems(), hover: 3}
+	pix := renderWheel(p, 512)
+	step := 2 * math.Pi / float64(len(p.items))
+	midA := step / 2
+	for _, r := range []float64{100, 130, 155} {
+		rr, gg, bb, aa := sampleWheel(pix, 512, midA, r)
+		if aa < 250 {
+			t.Fatalf("r=%.0f 花瓣本体应不透明，alpha=%d", r, aa)
+		}
+		if lum := int(rr) + int(gg) + int(bb); lum < 120 {
+			t.Errorf("r=%.0f 外缘过暗（和=%d，%02x%02x%02x），会读成黑边", r, lum, rr, gg, bb)
+		}
+	}
+}
+
 func TestWheelRedrawBudget(t *testing.T) {
 	states := []wheelState{{hover: 3}, {open: 3, childHover: 2}}
 	worst := time.Duration(0)
@@ -367,4 +385,3 @@ func TestWheelLayeredSurfaceLive(t *testing.T) {
 		t.Fatal("window did not close")
 	}
 }
-

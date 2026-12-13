@@ -51,7 +51,7 @@ var (
 	// Night: deep slate, warm gold active petal (tokens: teal.dark.page/panel/
 	// soft/selected/border/text/mutedText; amber.dark.primary for the gold ramp).
 	nightWheel = wheelPaint{
-		petalIn: rgb(0x203239), petalOut: rgb(0x12252c),
+		petalIn: rgb(0x23363e), petalOut: rgb(0x1b2c35),
 		actIn: rgb(0x7d5518), actMid: rgb(0xc98a3a), actOut: rgb(0xf0b35c),
 		ink: rgb(0xc6d6da), actInk: rgb(0x21160a),
 		glyph: rgb(0x8ba1aa), actGlyph: rgb(0x2b1c05),
@@ -71,7 +71,7 @@ var (
 		shadow: rgb(0x54333a), shadowA: 90, hubShadowA: 74,
 	}
 	cancelNightWheel = wheelPaint{
-		petalIn: rgb(0x291a1d), petalOut: rgb(0x1d1214),
+		petalIn: rgb(0x2c1e22), petalOut: rgb(0x24171a),
 		actIn: rgb(0x8a2b36), actMid: rgb(0xb14b55), actOut: rgb(0xff8b93),
 		ink: rgb(0xe6d2d4), actInk: rgb(0x2b0d10),
 		glyph: rgb(0xc99ba0), actGlyph: rgb(0xffe9ea),
@@ -263,7 +263,7 @@ func renderWheel(p *popup, size int) []uint32 {
 			// 逐瓣柔影：沿瓣形外扩一圈的衰减带，压在花瓣下。
 			// 悬空画法没有底衬，影必须落在透明像素上：用 alpha 通道直写，
 			// 而不是往预乘色里加黑色（那只会得到透明黑=看不见）。
-			shK := float64(c.shadowA) / 255 * 0.8
+			shK := float64(c.shadowA) / 255 * 0.4
 
 			// Main petals: half-plane distances to the padded boundary rays
 			// (the wedge span never exceeds pi, so the sign of the cross
@@ -654,7 +654,7 @@ func (r *rasterizer) blitMask(cx, cy int, cov []uint8, w, h int, col wrgb) {
 			cur := r.pix[i]
 			ca := cur >> 24
 			inv := 255 - a
-			na := a + ((ca * inv) + 127) / 255
+			na := a + ((ca*inv)+127)/255
 			if na > 255 {
 				na = 255
 			}
@@ -694,7 +694,7 @@ func (r *rasterizer) blitPremult(cx, cy int, tile []uint32, side int) {
 			cur := r.pix[i]
 			ca := cur >> 24
 			inv := 255 - a
-			na := a + ((ca * inv) + 127) / 255
+			na := a + ((ca*inv)+127)/255
 			if na > 255 {
 				na = 255
 			}
