@@ -429,4 +429,3 @@ func popProc(h, msg, w, l uintptr) uintptr {
 	r, _, _ := popUser.NewProc("DefWindowProcW").Call(h, msg, w, l)
 	return r
 }
-

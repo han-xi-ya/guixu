@@ -25,35 +25,35 @@ func rgb(h uint32) wrgb { return wrgb{uint8(h >> 16), uint8(h >> 8), uint8(h)} }
 // 归墟 accent tokens in internal/ui/appearance.go (the platform layer must not
 // import ui); the token name is cited next to each family.
 type wheelPaint struct {
-	discIn, discOut wrgb // base plate radial gradient (cool paper / deep slate)
-	groove          wrgb // recessed bed the petals sit in
-	bed             wrgb // child-ring bed
-	edge            wrgb // rim stroke rings
-	gap             wrgb // cool gap between rings
-	petalIn, petalOut wrgb
-	actIn, actMid, actOut wrgb // active petal radial gradient
-	ink, actInk           wrgb // label ink on petal / on active petal
-	glyph, actGlyph       wrgb // pictogram tint
-	accent                wrgb // hint text, halo, ticks of the active sector
-	tick                  wrgb
+	discIn, discOut                wrgb // base plate radial gradient (cool paper / deep slate)
+	groove                         wrgb // recessed bed the petals sit in
+	bed                            wrgb // child-ring bed
+	edge                           wrgb // rim stroke rings
+	gap                            wrgb // cool gap between rings
+	petalIn, petalOut              wrgb
+	actIn, actMid, actOut          wrgb // active petal radial gradient
+	ink, actInk                    wrgb // label ink on petal / on active petal
+	glyph, actGlyph                wrgb // pictogram tint
+	accent                         wrgb // hint text, halo, ticks of the active sector
+	tick                           wrgb
 	hubIn, hubOut, hubRing, hubInk wrgb
-	shadow                      wrgb
-	shadowA, hubShadowA         uint8
+	shadow                         wrgb
+	shadowA, hubShadowA            uint8
 }
 
 var (
 	// Day: teal accent, light ramp (tokens: teal.light.primary/page/panel/
 	// selected/border/text/mutedText).
 	dayWheel = wheelPaint{
-		discIn: rgb(0xfcfdfe), discOut: rgb(0xe9f0f2), groove: rgb(0xd2e0e5),
-		bed: rgb(0xdde9ec), edge: rgb(0xb7cad1), gap: rgb(0x9db8c1),
+		discIn: rgb(0xfcfdfe), discOut: rgb(0xe9f0f2), groove: rgb(0xcbdbe1),
+		bed: rgb(0xcfdfe4), edge: rgb(0xb7cad1), gap: rgb(0x9db8c1),
 		petalIn: rgb(0xfdfefe), petalOut: rgb(0xeef4f6),
 		actIn: rgb(0x0a6a70), actMid: rgb(0x0d8284), actOut: rgb(0x35ada6),
 		ink: rgb(0x14252c), actInk: rgb(0xf2fbfa),
 		glyph: rgb(0x0d8284), actGlyph: rgb(0xf4fdfc),
-		accent: rgb(0x0d8284), tick: rgb(0x9fb2b9),
+		accent: rgb(0x0d8284), tick: rgb(0xa9bcc3),
 		hubIn: rgb(0xffffff), hubOut: rgb(0xf1f7f8), hubRing: rgb(0xc7d6d9), hubInk: rgb(0x14252c),
-		shadow: rgb(0x3d5157), shadowA: 88, hubShadowA: 74,
+		shadow: rgb(0x3d5157), shadowA: 88, hubShadowA: 62,
 	}
 	// Night: deep slate plate, warm gold active petal (tokens:
 	// teal.dark.page/panel/soft/selected/border/text/mutedText;
@@ -138,12 +138,11 @@ const (
 )
 
 var (
-	wheelSelect  = popGDI.NewProc("SelectObject")
-	wheelCreate  = popGDI.NewProc("CreateFontW")
-	wheelDelete  = popGDI.NewProc("DeleteObject")
-	wheelStock   = popGDI.NewProc("GetStockObject")
-	wheelText    = popUser.NewProc("DrawTextW")
-	wheelIcon    = popUser.NewProc("DrawIconEx")
+	wheelSelect   = popGDI.NewProc("SelectObject")
+	wheelCreate   = popGDI.NewProc("CreateFontW")
+	wheelDelete   = popGDI.NewProc("DeleteObject")
+	wheelText     = popUser.NewProc("DrawTextW")
+	wheelIcon     = popUser.NewProc("DrawIconEx")
 	wheelFace, _  = syscall.UTF16PtrFromString("Microsoft YaHei UI")
 	symbolFace, _ = syscall.UTF16PtrFromString("Segoe MDL2 Assets")
 )
@@ -255,7 +254,7 @@ func renderWheel(p *popup, size int) []uint32 {
 	}
 	hubShOut2 := hubShOut * s * hubShOut * s
 	hubR2 := hubR * s * hubR * s
-	tickR2 := [2]float64{(hubR - 9.5) * s * (hubR - 9.5) * s, (hubR - 4.0) * s * (hubR - 4.0) * s}
+	tickR2 := [2]float64{(hubR - 8.5) * s * (hubR - 8.5) * s, (hubR - 3.5) * s * (hubR - 3.5) * s}
 
 	discGrad := [3]float64{float64(c.discIn.r), float64(c.discIn.g), float64(c.discIn.b)}
 	discSpan := [3]float64{float64(c.discOut.r) - discGrad[0], float64(c.discOut.g) - discGrad[1], float64(c.discOut.b) - discGrad[2]}
@@ -406,12 +405,12 @@ func renderWheel(p *popup, size int) []uint32 {
 						if e < 0 {
 							e = -e
 						}
-						if e < 2.2*s+aa {
+						if e < 1.1*s+aa {
 							tint := c.tick
 							if sp.act {
 								tint = c.accent
 							}
-							rr, gg, bb = overC(rr, gg, bb, sstep(-aa, aa, 2.2*s+aa-e)*band(r, (hubR-9.5)*s, (hubR-4.0)*s, 0.8*s), tint)
+							rr, gg, bb = overC(rr, gg, bb, sstep(-aa, aa, 1.1*s+aa-e)*band(r, (hubR-7.5)*s, (hubR-4.5)*s, 0.6*s), tint)
 						}
 					}
 				}
@@ -535,4 +534,366 @@ func (sp *sec) bbox(ctr, s float64) {
 	sp.y0 = int32(max(0, math.Floor(ctr+y0-m)))
 	sp.x1 = int32(min(2*ctr-1, math.Ceil(ctr+x1+m)))
 	sp.y1 = int32(min(2*ctr-1, math.Ceil(ctr+y1+m)))
+}
+
+// rasterizer composites the content layers (labels, glyphs, icons, logo
+// artwork, hub captions) onto the geometry buffer. Text goes through a GDI
+// white-on-black luminance mask so the stock font rasteriser supplies the
+// anti-aliasing; icons are read back with a black/white two-pass draw that
+// recovers a premultiplied tile; embedded logo bitmaps are already
+// premultiplied BGRA and mix directly.
+type rasterizer struct {
+	c     *wheelPaint
+	pix   []uint32
+	n     int
+	s     float64
+	ctr   float64
+	mem   uintptr
+	fonts [6]uintptr
+	procD []uintptr
+	ok    bool
+}
+
+func newRasterizer(c *wheelPaint, pix []uint32, n int, s, ctr float64) *rasterizer {
+	r := &rasterizer{c: c, pix: pix, n: n, s: s, ctr: ctr}
+	r.mem, _, _ = popGDI.NewProc("CreateCompatibleDC").Call(0)
+	if r.mem == 0 {
+		return r
+	}
+	mk := func(height float64, weight uintptr, face *uint16) uintptr {
+		h, _, _ := wheelCreate.Call(uintptr(-int32(math.Round(height*s))), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(face)))
+		return h
+	}
+	r.fonts = [6]uintptr{
+		mk(13, 500, wheelFace),   // petal label
+		mk(21, 400, symbolFace),  // petal pictogram
+		mk(17, 600, wheelFace),   // hub title
+		mk(11.5, 500, wheelFace), // hub hint
+		mk(12, 500, wheelFace),   // child label
+		mk(19, 400, symbolFace),  // child pictogram
+	}
+	for _, f := range r.fonts {
+		if f == 0 {
+			return r
+		}
+	}
+	r.ok = true
+	return r
+}
+
+func (r *rasterizer) close() {
+	for _, f := range r.fonts {
+		if f != 0 {
+			wheelDelete.Call(f)
+		}
+	}
+	if r.mem != 0 {
+		popGDI.NewProc("DeleteDC").Call(r.mem)
+	}
+}
+
+type textExtent struct{ x, y int32 }
+
+// textMask rasterises a white label on a black DIB and returns the per-pixel
+// coverage. maxW clamps the box so DrawText can ellipsify long labels.
+func (r *rasterizer) textMask(font uintptr, label []uint16, maxW int) ([]uint8, int, int) {
+	if !r.ok || len(label) == 0 {
+		return nil, 0, 0
+	}
+	prev, _, _ := wheelSelect.Call(r.mem, font)
+	var ext textExtent
+	popGDI.NewProc("GetTextExtentPoint32W").Call(r.mem, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)), uintptr(unsafe.Pointer(&ext)))
+	w := min(int(ext.x)+6, maxW)
+	h := int(ext.y) + 4
+	if w < 4 || h < 4 {
+		wheelSelect.Call(r.mem, prev)
+		return nil, 0, 0
+	}
+	info := bitmapInfo(w)
+	info.height = -int32(h)
+	var bits *uint32
+	bmp, _, _ := popGDI.NewProc("CreateDIBSection").Call(r.mem, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 {
+		wheelSelect.Call(r.mem, prev)
+		return nil, 0, 0
+	}
+	old, _, _ := wheelSelect.Call(r.mem, bmp)
+	popGDI.NewProc("SetTextColor").Call(r.mem, 0x00ffffff)
+	popGDI.NewProc("SetBkMode").Call(r.mem, 1)
+	rc := popRect{0, 0, int32(w), int32(h)}
+	// DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS|DT_NOCLIP
+	wheelText.Call(r.mem, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)), uintptr(unsafe.Pointer(&rc)), 0x8925)
+	popGDI.NewProc("GdiFlush").Call()
+	src := unsafe.Slice(bits, w*h)
+	cov := make([]uint8, w*h)
+	for i, v := range src {
+		a := byte(v)
+		if g := byte(v >> 8); g > a {
+			a = g
+		}
+		if b := byte(v >> 16); b > a {
+			a = b
+		}
+		cov[i] = a
+	}
+	wheelSelect.Call(r.mem, old)
+	wheelDelete.Call(bmp)
+	wheelSelect.Call(r.mem, prev)
+	return cov, w, h
+}
+
+// blitMask centres a coverage mask at (cx, cy) using col as the ink.
+func (r *rasterizer) blitMask(cx, cy int, cov []uint8, w, h int, col wrgb) {
+	x0, y0 := cx-w/2, cy-h/2
+	for j := 0; j < h; j++ {
+		y := y0 + j
+		if y < 0 || y >= r.n {
+			continue
+		}
+		for x := 0; x < w; x++ {
+			px := x0 + x
+			if px < 0 || px >= r.n {
+				continue
+			}
+			a := uint32(cov[j*w+x])
+			if a == 0 {
+				continue
+			}
+			i := y*r.n + px
+			cur := r.pix[i]
+			inv := 255 - a
+			nb := (uint32(col.b)*a + (cur&0xff)*inv + 127) / 255
+			ng := (uint32(col.g)*a + ((cur>>8)&0xff)*inv + 127) / 255
+			nr := (uint32(col.r)*a + ((cur>>16)&0xff)*inv + 127) / 255
+			r.pix[i] = 0xff000000 | nr<<16 | ng<<8 | nb
+		}
+	}
+}
+
+// blitPremult centres a premultiplied BGRA tile; the canvas interior is
+// opaque, so one over-composite per channel suffices.
+func (r *rasterizer) blitPremult(cx, cy int, tile []uint32, side int) {
+	x0, y0 := cx-side/2, cy-side/2
+	for j := 0; j < side; j++ {
+		y := y0 + j
+		if y < 0 || y >= r.n {
+			continue
+		}
+		for x := 0; x < side; x++ {
+			px := x0 + x
+			if px < 0 || px >= r.n {
+				continue
+			}
+			v := tile[j*side+x]
+			a := v >> 24
+			if a == 0 {
+				continue
+			}
+			i := y*r.n + px
+			cur := r.pix[i]
+			inv := 255 - a
+			nb := min(255, (v&0xff)+((cur&0xff)*inv)>>8)
+			ng := min(255, ((v>>8)&0xff)+(((cur>>8)&0xff)*inv)>>8)
+			nr := min(255, ((v>>16)&0xff)+(((cur>>16)&0xff)*inv)>>8)
+			r.pix[i] = 0xff000000 | nr<<16 | ng<<8 | nb
+		}
+	}
+}
+
+// iconTile reads a 32-bit icon back into a premultiplied BGRA tile. Drawing
+// the icon over black yields the premultiplied colour; drawing over white
+// additionally exposes the coverage via (white - black) per channel.
+func (r *rasterizer) iconTile(icon uintptr, side int) ([]uint32, bool) {
+	if !r.ok || icon == 0 || side < 2 {
+		return nil, false
+	}
+	var pass [2][]uint32
+	for k := range pass {
+		info := bitmapInfo(side)
+		var bits *uint32
+		bmp, _, _ := popGDI.NewProc("CreateDIBSection").Call(r.mem, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+		if bmp == 0 {
+			return nil, false
+		}
+		prev, _, _ := wheelSelect.Call(r.mem, bmp)
+		if k == 1 {
+			popGDI.NewProc("PatBlt").Call(r.mem, 0, 0, uintptr(side), uintptr(side), 0x00ffffff) // WHITENESS
+		}
+		wheelIcon.Call(r.mem, 0, 0, icon, uintptr(side), uintptr(side), 0, 0, 3) // DI_NORMAL
+		popGDI.NewProc("GdiFlush").Call()
+		pass[k] = unsafe.Slice(bits, side*side)
+		out := make([]uint32, side*side)
+		copy(out, pass[k])
+		pass[k] = out
+		wheelSelect.Call(r.mem, prev)
+		wheelDelete.Call(bmp)
+	}
+	tile := make([]uint32, side*side)
+	for i := range tile {
+		b, w := pass[0][i], pass[1][i]
+		// (white - black) per channel measures the transparent remainder;
+		// its inverse is the coverage, and the black render is already the
+		// premultiplied colour.
+		da := max(max(uint32(w>>16)-uint32(b>>16), uint32((w>>8)&0xff)-uint32((b>>8)&0xff)), uint32(w&0xff)-uint32(b&0xff))
+		a := uint32(255) - da
+		if a > 255 {
+			a = 255
+		}
+		if a == 0 {
+			continue
+		}
+		nb := min(b&0xff, a)
+		ng := min((b>>8)&0xff, a)
+		nr := min((b>>16)&0xff, a)
+		tile[i] = a<<24 | nr<<16 | ng<<8 | nb
+	}
+	return tile, true
+}
+
+// blitLogo box-averages embedded premultiplied BGRA artwork down to side and
+// composites it directly (no icon round trip).
+func (r *rasterizer) blitLogo(b *Bitmap, cx, cy, side int) {
+	if b == nil || side < 2 || b.Side < 2 || b.Stride < b.Side*4 || len(b.Pix) < b.Stride*(b.Side-1)+b.Side*4 {
+		return
+	}
+	tile := make([]uint32, side*side)
+	for ty := range side {
+		y0 := ty * b.Side / side
+		y1 := max(y0+1, (ty+1)*b.Side/side)
+		for tx := range side {
+			x0 := tx * b.Side / side
+			x1 := max(x0+1, (tx+1)*b.Side/side)
+			var sumB, sumG, sumR, sumA, cnt uint32
+			for sy := y0; sy < y1; sy++ {
+				row := b.Pix[sy*b.Stride:]
+				for sx := x0; sx < x1; sx++ {
+					o := sx * 4
+					a := uint32(row[o+3])
+					sumB += uint32(row[o])
+					sumG += uint32(row[o+1])
+					sumR += uint32(row[o+2])
+					sumA += a
+					cnt++
+				}
+			}
+			a := sumA / cnt
+			tile[ty*side+tx] = a<<24 | (sumR/cnt&0xff)<<16 | (sumG/cnt&0xff)<<8 | sumB/cnt&0xff
+		}
+	}
+	r.blitPremult(cx, cy, tile, side)
+}
+
+// deco paints the pictogram/icon/logo and the label of one petal.
+func (r *rasterizer) deco(sp *sec) {
+	if sp.ri <= 0 {
+		return
+	}
+	midR := (sp.ri + sp.ro) / 2
+	cx := int(math.Round(r.ctr + midR*sp.mux))
+	cy := int(math.Round(r.ctr + midR*sp.muy))
+	iconY, labelY, iconSide, labelFont, symbolFont := -10.0, 12.0, 25, r.fonts[0], r.fonts[1]
+	if sp.child {
+		iconY, labelY, iconSide, labelFont, symbolFont = -11.0, 13.0, 22, r.fonts[4], r.fonts[5]
+	}
+	icx, icy := cx, cy+int(math.Round(iconY*r.s))
+	ink, tint := r.c.ink, r.c.glyph
+	if sp.act {
+		ink, tint = r.c.actInk, r.c.actGlyph
+	}
+	switch {
+	case sp.icon != 0:
+		if tile, ok := r.iconTile(sp.icon, iconSide); ok {
+			r.blitPremult(icx, icy, tile, iconSide)
+		}
+	case sp.logo != nil:
+		r.blitLogo(sp.logo, icx, icy, iconSide)
+	default:
+		cov, w, h := r.textMask(symbolFont, []uint16{wheelGlyph(sp.it)}, iconSide*3)
+		if cov != nil {
+			r.blitMask(icx, icy, cov, w, h, tint)
+		}
+	}
+	if len(sp.label) == 0 {
+		return
+	}
+	half := min((sp.ro-sp.ri)/2+4*r.s, midR*math.Sin(min(sp.dh, math.Pi/2))-3*r.s)
+	if sp.child {
+		half = r.childFit(sp, 14*r.s)
+	}
+	cov, w, h := r.textMask(labelFont, sp.label, max(8, 2*int(half)))
+	if cov != nil {
+		r.blitMask(cx, cy+int(math.Round(labelY*r.s)), cov, w, h, ink)
+	}
+}
+
+// childFit searches the widest horizontal text box that stays inside the
+// curved child face, mirroring the old tessellated renderer's room() probe.
+func (r *rasterizer) childFit(sp *sec, labelH float64) float64 {
+	midR := (sp.ri + sp.ro) / 2
+	x, y := midR*sp.mux, midR*sp.muy+13*r.s
+	a0 := math.Atan2(sp.ux0, -sp.uy0)
+	a1 := math.Atan2(sp.ux1, -sp.uy1)
+	if a1 < a0 {
+		a1 += 2 * math.Pi
+	}
+	c0s, c0c := math.Sincos(a0)
+	c1s, c1c := math.Sincos(a1)
+	near, far := max(0.0, math.Abs(y)-labelH/2), math.Abs(y)+labelH/2
+	inner, outer := sp.ri+3*r.s, sp.ro-4.5*r.s
+	room := func(dir float64) float64 {
+		for wd := 45.0 * r.s; wd > 0; wd-- {
+			u := x + dir*wd
+			// Signed distance from the ink point to each seam line through
+			// the wheel centre: seam normals are (cos a, sin a), the main
+			// ring lies right of its start line and left of its end line.
+			g0 := u*c0c + y*c0s
+			g1 := u*c1c + y*c1s
+			if u*u+near*near >= inner*inner && u*u+far*far <= outer*outer &&
+				g0-labelH/2*math.Abs(c0s) >= 3*r.s && -g1-labelH/2*math.Abs(c1s) >= 3*r.s {
+				return wd
+			}
+		}
+		return 0
+	}
+	left, right := room(-1), room(1)
+	return max(10, (left+right)/2)
+}
+
+func (r *rasterizer) hubText(p *popup) {
+	if !r.ok {
+		return
+	}
+	label := []uint16{'快', '捷', '轮', '盘'}
+	hint := []uint16{'移', '向', '条', '目', '选', '择'}
+	actionHint := func(item Item) []uint16 {
+		if item.Run == nil {
+			return []uint16{'预', '览', '不', '执', '行'}
+		}
+		return []uint16{'点', '击', '启', '动'}
+	}
+	active := p.hover
+	if active == 0 {
+		active = p.open
+	}
+	open := p.open > 0 && p.open <= len(p.items) && len(p.items[p.open-1].Children) > 0
+	switch {
+	case p.cancel:
+		label = []uint16{'取', '消'}
+		hint = []uint16{'点', '击', '关', '闭'}
+	case open && p.childHover > 0:
+		label = p.childLabels[p.open-1][p.childHover-1]
+		hint = actionHint(p.items[p.open-1].Children[p.childHover-1])
+	case active > 0:
+		label = p.labels[active-1]
+		hint = actionHint(p.items[active-1])
+		if len(p.items[active-1].Children) != 0 {
+			hint = []uint16{'移', '向', '子', '项'}
+		}
+	}
+	if cov, w, h := r.textMask(r.fonts[2], label, int(120*r.s)); cov != nil {
+		r.blitMask(int(r.ctr), int(math.Round(r.ctr-13*r.s)), cov, w, h, r.c.hubInk)
+	}
+	if cov, w, h := r.textMask(r.fonts[3], hint, int(120*r.s)); cov != nil {
+		r.blitMask(int(r.ctr), int(math.Round(r.ctr+12*r.s)), cov, w, h, r.c.accent)
+	}
 }
