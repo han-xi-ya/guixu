@@ -286,26 +286,35 @@ func (p *popup) hit(x, y int) (main, child int, cancel bool) {
 	if a < 0 {
 		a += 2 * math.Pi
 	}
-	if p.open != 0 && d >= 170 && d <= 240 {
-		n := len(p.items[p.open-1].Children)
-		start, _ := capAngles(p.open-1, n, 0, len(p.items))
-		_, end := capAngles(p.open-1, n, n-1, len(p.items))
-		offset := math.Mod(a-start+2*math.Pi, 2*math.Pi)
-		if offset < end-start {
-			return p.open, 1 + min(n-1, int(offset*float64(n)/(end-start))), false
-		}
-	}
-	outer := 174.0
+	// 悬空画法命中分层（2026-12-14 机主裁定只留扇形后重排）：
+	// 展开态先判子环扇区（170..240 角带），带内落空=无归属；取消边界
+	// 维持旧口径 244（子环外缘再留 4 单位缓冲，防北缘扫过误触）。
+	// 未展开：主环 78..165 之外即取消；环间冷隙悬空无归属，不串位。
 	if p.open != 0 {
-		outer = 170
+		if d >= 170 && d <= 240 {
+			n := len(p.items[p.open-1].Children)
+			start, _ := capAngles(p.open-1, n, 0, len(p.items))
+			_, end := capAngles(p.open-1, n, n-1, len(p.items))
+			offset := math.Mod(a-start+2*math.Pi, 2*math.Pi)
+			if offset < end-start {
+				return p.open, 1 + min(n-1, int(offset*float64(n)/(end-start))), false
+			}
+			return 0, 0, false
+		}
+		return 0, 0, d > 244
 	}
-	if d >= 70 && d <= outer {
+	if d >= petalRI && d <= petalRA {
 		return 1 + int(a/(2*math.Pi)*float64(len(p.items)))%len(p.items), 0, false
 	}
-	return 0, 0, d > 244
+	return 0, 0, d > discCancel
 }
 
-const releaseTimer = 9 // group timers use slots 1..8
+const (
+	discCancel   = 170.0 // closed wheel: beyond the petal band is "away"
+	releaseTimer = 9
+)
+
+const _ = 0 // group timers use slots 1..8
 
 func (p *popup) stopTimer(h uintptr) {
 	if p.pending != 0 {

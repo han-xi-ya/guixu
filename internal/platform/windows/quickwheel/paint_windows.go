@@ -25,11 +25,6 @@ func rgb(h uint32) wrgb { return wrgb{uint8(h >> 16), uint8(h >> 8), uint8(h)} }
 // 归墟 accent tokens in internal/ui/appearance.go (the platform layer must not
 // import ui); the token name is cited next to each family.
 type wheelPaint struct {
-	discIn, discOut                wrgb // base plate radial gradient (cool paper / deep slate)
-	groove                         wrgb // recessed bed the petals sit in
-	bed                            wrgb // child-ring bed
-	edge                           wrgb // rim stroke rings
-	gap                            wrgb // cool gap between rings
 	petalIn, petalOut              wrgb
 	actIn, actMid, actOut          wrgb // active petal radial gradient
 	ink, actInk                    wrgb // label ink on petal / on active petal
@@ -45,8 +40,6 @@ var (
 	// Day: teal accent, light ramp (tokens: teal.light.primary/page/panel/
 	// selected/border/text/mutedText).
 	dayWheel = wheelPaint{
-		discIn: rgb(0xfcfdfe), discOut: rgb(0xe9f0f2), groove: rgb(0xcbdbe1),
-		bed: rgb(0xcfdfe4), edge: rgb(0xb7cad1), gap: rgb(0x9db8c1),
 		petalIn: rgb(0xfdfefe), petalOut: rgb(0xeef4f6),
 		actIn: rgb(0x0a6a70), actMid: rgb(0x0d8284), actOut: rgb(0x35ada6),
 		ink: rgb(0x14252c), actInk: rgb(0xf2fbfa),
@@ -55,12 +48,9 @@ var (
 		hubIn: rgb(0xffffff), hubOut: rgb(0xf1f7f8), hubRing: rgb(0xc7d6d9), hubInk: rgb(0x14252c),
 		shadow: rgb(0x3d5157), shadowA: 88, hubShadowA: 62,
 	}
-	// Night: deep slate plate, warm gold active petal (tokens:
-	// teal.dark.page/panel/soft/selected/border/text/mutedText;
-	// amber.dark.primary for the gold ramp).
+	// Night: deep slate, warm gold active petal (tokens: teal.dark.page/panel/
+	// soft/selected/border/text/mutedText; amber.dark.primary for the gold ramp).
 	nightWheel = wheelPaint{
-		discIn: rgb(0x16262e), discOut: rgb(0x0c1b22), groove: rgb(0x071318),
-		bed: rgb(0x101e26), edge: rgb(0x31505a), gap: rgb(0x052326),
 		petalIn: rgb(0x203239), petalOut: rgb(0x12252c),
 		actIn: rgb(0x7d5518), actMid: rgb(0xc98a3a), actOut: rgb(0xf0b35c),
 		ink: rgb(0xc6d6da), actInk: rgb(0x21160a),
@@ -69,11 +59,9 @@ var (
 		hubIn: rgb(0x1b262c), hubOut: rgb(0x131c22), hubRing: rgb(0xc89a55), hubInk: rgb(0xe8f2f3),
 		shadow: rgb(0x000000), shadowA: 160, hubShadowA: 128,
 	}
-	// Cancel keeps the wheel geometry but turns the whole disc red-toned
+	// Cancel keeps the wheel geometry but turns every petal red-toned
 	// (tokens: cinnabar.light/night primary family).
 	cancelDayWheel = wheelPaint{
-		discIn: rgb(0xfdfafa), discOut: rgb(0xf6ebea), groove: rgb(0xe9d6d7),
-		bed: rgb(0xf0e0e0), edge: rgb(0xd9bfc1), gap: rgb(0xc69ba0),
 		petalIn: rgb(0xfdf9f9), petalOut: rgb(0xf6ebeb),
 		actIn: rgb(0x8c1e30), actMid: rgb(0xa62a3c), actOut: rgb(0xcf5b66),
 		ink: rgb(0x3c2226), actInk: rgb(0xfff5f5),
@@ -83,8 +71,6 @@ var (
 		shadow: rgb(0x54333a), shadowA: 90, hubShadowA: 74,
 	}
 	cancelNightWheel = wheelPaint{
-		discIn: rgb(0x1c1214), discOut: rgb(0x120c0e), groove: rgb(0x0d0809),
-		bed: rgb(0x160e10), edge: rgb(0x5c3a40), gap: rgb(0x2a1418),
 		petalIn: rgb(0x291a1d), petalOut: rgb(0x1d1214),
 		actIn: rgb(0x8a2b36), actMid: rgb(0xb14b55), actOut: rgb(0xff8b93),
 		ink: rgb(0xe6d2d4), actInk: rgb(0x2b0d10),
@@ -95,6 +81,25 @@ var (
 	}
 )
 
+// Geometry, design units (512 space). The hit test in popup_windows.go uses
+// the same language: petal band 78..159/165, child band 177..235/240, cancel
+// beyond 244.
+const (
+	hubR     = 64.0 // hub disc
+	hubRingW = 2.3  // hub ring stroke thickness
+	hubShIn  = 63.0 // hub drop shadow falloff
+	hubShOut = 78.0
+	petalRI  = 78.0
+	petalRO  = 159.0
+	petalRA  = 165.0 // active petal outer edge (微外扩 +6)
+	childRI  = 177.0
+	childRO  = 235.0
+	childRA  = 240.0
+	padMain  = 0.024 // petal seam half-angle, main ring
+	padChild = 0.016 // petal seam half-angle, child ring
+)
+
+// paletteFor picks the live palette for the popup's mode.
 func paletteFor(p *popup) *wheelPaint {
 	switch {
 	case p.cancel && p.dark:
@@ -107,35 +112,6 @@ func paletteFor(p *popup) *wheelPaint {
 		return &dayWheel
 	}
 }
-
-// Geometry, design units (512 space). The hit test in popup_windows.go uses
-// the same language: petal band 78..159/165, child band 177..235/240, cancel
-// beyond 244.
-const (
-	hubR     = 64.0 // hub disc
-	hubRingW = 2.3  // hub ring stroke thickness
-	hubShIn  = 63.0 // hub drop shadow falloff
-	hubShOut = 78.0
-	plateIn  = 71.5 // recessed bed under the main petals
-	plateOut = 168.4
-	petalRI  = 78.0
-	petalRO  = 159.0
-	petalRA  = 165.0 // active petal outer edge (微外扩 +6)
-	rimIn    = 168.6
-	rimOut   = 171.8
-	discR    = 172.0 // closed silhouette radius
-	gapIn    = 171.6 // 2px cool gap before the child bed
-	gapOut   = 174.4
-	childRI  = 177.0
-	childRO  = 235.0
-	childRA  = 240.0
-	rim2In   = 242.0
-	rim2Out  = 245.0
-	childR   = 246.0 // open silhouette radius
-	shadowW  = 13.0  // outer soft shadow width
-	padMain  = 0.024 // petal seam half-angle, main ring
-	padChild = 0.016 // petal seam half-angle, child ring
-)
 
 var (
 	wheelSelect   = popGDI.NewProc("SelectObject")
@@ -220,14 +196,15 @@ func renderWheel(p *popup, size int) []uint32 {
 	if active == 0 {
 		active = p.open
 	}
-	sil := discR * s
-	if open {
-		sil = childR * s
-	}
-	sil2 := sil * sil
-	shMax := sil + shadowW*s
-	shMax2 := shMax * shMax
+	// 2026-12-14 机主裁定：背景整盘去掉，只留花瓣悬空——柔影改为逐瓣，
+	// 画布其余部分保持透明（ULW 每像素 alpha 天然支持）。
 	aa := 0.9 * s // edge anti-alias half-width
+	shPad := 2.0 * s
+	sil := petalRA*s + shPad
+	if open {
+		sil = childRA*s + shPad
+	}
+	shMax2 := sil * sil
 
 	step := 2 * math.Pi / float64(len(p.items))
 	secs := make([]sec, 0, 8)
@@ -246,8 +223,8 @@ func renderWheel(p *popup, size int) []uint32 {
 		}
 	}
 	var petalR2, childR2 [2]float64
-	petalR2 = [2]float64{(petalRI*s - aa) * (petalRI*s - aa), (petalRA*s + aa) * (petalRA*s + aa)}
-	childR2 = [2]float64{(childRI*s - aa) * (childRI*s - aa), (childRA*s + aa) * (childRA*s + aa)}
+	petalR2 = [2]float64{(petalRI*s - aa - shPad) * (petalRI*s - aa - shPad), (petalRA*s + aa + shPad) * (petalRA*s + aa + shPad)}
+	childR2 = [2]float64{(childRI*s - aa - shPad) * (childRI*s - aa - shPad), (childRA*s + aa + shPad) * (childRA*s + aa + shPad)}
 	childLo, childHi := childR2[0], childR2[1]
 	if !open {
 		childHi = -1
@@ -255,9 +232,6 @@ func renderWheel(p *popup, size int) []uint32 {
 	hubShOut2 := hubShOut * s * hubShOut * s
 	hubR2 := hubR * s * hubR * s
 	tickR2 := [2]float64{(hubR - 8.5) * s * (hubR - 8.5) * s, (hubR - 3.5) * s * (hubR - 3.5) * s}
-
-	discGrad := [3]float64{float64(c.discIn.r), float64(c.discIn.g), float64(c.discIn.b)}
-	discSpan := [3]float64{float64(c.discOut.r) - discGrad[0], float64(c.discOut.g) - discGrad[1], float64(c.discOut.b) - discGrad[2]}
 
 	for y := range size {
 		dy := float64(y) + 0.5 - ctr
@@ -269,33 +243,27 @@ func renderWheel(p *popup, size int) []uint32 {
 				continue
 			}
 			i := row + x
-			if r2 > sil2 {
-				// Outer soft shadow over the transparent margin.
-				t := (math.Sqrt(r2) - sil) / (shadowW * s)
-				a := float64(c.shadowA) * (1 - t) * (1 - t) * (1 - t)
-				if a <= 0.5 {
-					continue
-				}
-				ai := uint32(a)
-				if ai > 255 {
-					ai = 255
-				}
-				pix[i] = ai<<24 | (uint32(c.shadow.r)*ai/255)<<16 | (uint32(c.shadow.g)*ai/255)<<8 | uint32(c.shadow.b)*ai/255
-				continue
-			}
 			r := math.Sqrt(r2)
 
-			// Base plate: cool paper gradient, then the recessed petal bed
-			// and the rim stroke; open rings add a cool gap plus the child bed.
-			tg := sstep(0, 1, r/(discR*s))
-			rr, gg, bb := discGrad[0]+discSpan[0]*tg, discGrad[1]+discSpan[1]*tg, discGrad[2]+discSpan[2]*tg
-			rr, gg, bb = overC(rr, gg, bb, band(r, plateIn*s, plateOut*s, 1.1*s), c.groove)
-			rr, gg, bb = overC(rr, gg, bb, band(r, rimIn*s, rimOut*s, 0.9*s), c.edge)
-			if open {
-				rr, gg, bb = overC(rr, gg, bb, band(r, gapIn*s, gapOut*s, 0.9*s), c.gap)
-				rr, gg, bb = overC(rr, gg, bb, band(r, gapOut*s, rim2In*s, 1.1*s), c.bed)
-				rr, gg, bb = overC(rr, gg, bb, band(r, rim2In*s, rim2Out*s, 0.9*s), c.edge)
+			// 悬空画法：从全透明起底合成。实体层（花瓣/中心盘）走覆盖直通，
+			// 影层走"空处直落、有处压暗"——避免半透影把白瓣染成灰脏。
+			rr, gg, bb, cov := 0.0, 0.0, 0.0, 0.0
+			over := func(k float64, col wrgb) {
+				if k <= 0 {
+					return
+				}
+				if k > 1 {
+					k = 1
+				}
+				rr = float64(col.r)*k + rr*(1-k)
+				gg = float64(col.g)*k + gg*(1-k)
+				bb = float64(col.b)*k + bb*(1-k)
+				cov = k + cov*(1-k)
 			}
+			// 逐瓣柔影：沿瓣形外扩一圈的衰减带，压在花瓣下。
+			// 悬空画法没有底衬，影必须落在透明像素上：用 alpha 通道直写，
+			// 而不是往预乘色里加黑色（那只会得到透明黑=看不见）。
+			shK := float64(c.shadowA) / 255 * 0.8
 
 			// Main petals: half-plane distances to the padded boundary rays
 			// (the wedge span never exceeds pi, so the sign of the cross
@@ -307,17 +275,19 @@ func renderWheel(p *popup, size int) []uint32 {
 					if x < int(sp.x0) || x > int(sp.x1) || y < int(sp.y0) || y > int(sp.y1) {
 						continue
 					}
-					cov := 1.0
+					ang := 1.0
 					if !sp.full {
 						e0 := dy*sp.ux0 - dx*sp.uy0
 						e1 := dx*sp.uy1 - dy*sp.ux1
 						if e0 < -aa || e1 < -aa {
 							continue
 						}
-						cov = sstep(-aa, aa, e0) * sstep(-aa, aa, e1)
+						ang = sstep(-aa, aa, e0) * sstep(-aa, aa, e1)
 					}
-					cov *= band(r, sp.ri, sp.ro, aa)
-					if cov <= 0 {
+					// 瓣形外扩贴影：只落在透明像素上（内缘被花瓣覆盖后自动隐去）。
+					over(ang*band(r, sp.ri, sp.ro+2.5*s, 2.2*s)*shK, c.shadow)
+					pcv := ang * band(r, sp.ri, sp.ro, aa)
+					if pcv <= 0 {
 						continue
 					}
 					tf := (r - sp.ri) / (sp.ro - sp.ri)
@@ -336,9 +306,9 @@ func renderWheel(p *popup, size int) []uint32 {
 					} else {
 						col = lerp(c.petalIn, c.petalOut, tf)
 					}
-					rr, gg, bb = overC(rr, gg, bb, cov, col)
+					over(pcv, col)
 					if sp.halo > 0 {
-						rr, gg, bb = overC(rr, gg, bb, cov*0.42*band(r, sp.ro, sp.ro+sp.halo, 1.1*s), c.accent)
+						over(pcv*0.42*band(r, sp.ro, sp.ro+sp.halo, 1.1*s), c.accent)
 					}
 					if sp.kids {
 						e := dx*sp.muy - dy*sp.mux
@@ -346,11 +316,11 @@ func renderWheel(p *popup, size int) []uint32 {
 							e = -e
 						}
 						mm := sstep(-aa, aa, 2.2*s-e)
-						rr, gg, bb = overC(rr, gg, bb, mm*band(r, sp.ro-4.6*s, sp.ro-1.4*s, 0.8*s), c.accent)
+						over(mm*band(r, sp.ro-4.6*s, sp.ro-1.4*s, 0.8*s), c.accent)
 					}
 				}
 			}
-			// Child petals ride the same recipe on the outer bed.
+			// Child petals ride the same recipe, floating too.
 			if open && r2 >= childLo && r2 <= childHi {
 				for k := range csecs {
 					sp := &csecs[k]
@@ -362,8 +332,10 @@ func renderWheel(p *popup, size int) []uint32 {
 					if e0 < -aa || e1 < -aa {
 						continue
 					}
-					cov := sstep(-aa, aa, e0) * sstep(-aa, aa, e1) * band(r, sp.ri, sp.ro, aa)
-					if cov <= 0 {
+					ang := sstep(-aa, aa, e0) * sstep(-aa, aa, e1)
+					over(ang*band(r, sp.ri, sp.ro+2.5*s, 2.2*s)*shK, c.shadow)
+					pcv := ang * band(r, sp.ri, sp.ro, aa)
+					if pcv <= 0 {
 						continue
 					}
 					tf := (r - sp.ri) / (sp.ro - sp.ri)
@@ -382,22 +354,22 @@ func renderWheel(p *popup, size int) []uint32 {
 					} else {
 						col = lerp(c.petalIn, c.petalOut, tf)
 					}
-					rr, gg, bb = overC(rr, gg, bb, cov, col)
+					over(pcv, col)
 					if sp.halo > 0 {
-						rr, gg, bb = overC(rr, gg, bb, cov*0.42*band(r, sp.ro, sp.ro+sp.halo, 1.1*s), c.accent)
+						over(pcv*0.42*band(r, sp.ro, sp.ro+sp.halo, 1.1*s), c.accent)
 					}
 				}
 			}
 
-			// Hub: drop shadow, disc, ring; then the sector ticks.
+			// Hub: drop shadow (transparent ring), disc, ring; then ticks.
 			if r2 < hubShOut2 {
-				sh := float64(c.hubShadowA) * (1 - sstep(hubR*s+1.5*s, hubShOut*s, r)) * sstep(hubShIn*s-2*s, hubShIn*s+1.5*s, r)
-				rr, gg, bb = overC(rr, gg, bb, sh/255, c.gap)
+				sh := float64(c.hubShadowA) / 255 * (1 - sstep(hubR*s+1.5*s, hubShOut*s, r)) * sstep(hubShIn*s-2*s, hubShIn*s+1.5*s, r)
+				over(sh, c.shadow)
 			}
 			if r2 <= hubR2 {
 				th := sstep(0, 1, r/(hubR*s))
-				rr, gg, bb = mixC(c.hubIn, c.hubOut, th)
-				rr, gg, bb = overC(rr, gg, bb, band(r, (hubR-hubRingW)*s, hubR*s, 0.8*s), c.hubRing)
+				over(1, lerp(c.hubIn, c.hubOut, th))
+				over(band(r, (hubR-hubRingW)*s, hubR*s, 0.8*s), c.hubRing)
 				if r2 >= tickR2[0] && r2 <= tickR2[1] {
 					for k := range secs {
 						sp := &secs[k]
@@ -410,12 +382,30 @@ func renderWheel(p *popup, size int) []uint32 {
 							if sp.act {
 								tint = c.accent
 							}
-							rr, gg, bb = overC(rr, gg, bb, sstep(-aa, aa, 1.1*s+aa-e)*band(r, (hubR-7.5)*s, (hubR-4.5)*s, 0.6*s), tint)
+							over(sstep(-aa, aa, 1.1*s+aa-e)*band(r, (hubR-7.5)*s, (hubR-4.5)*s, 0.6*s), tint)
 						}
 					}
 				}
 			}
-			pix[i] = 0xff000000 | uint32(rr)&255<<16 | uint32(gg)&255<<8 | uint32(bb)&255
+			if cov <= 0 {
+				continue
+			}
+			ai := uint32(cov*255 + 0.5)
+			if ai > 255 {
+				ai = 255
+			}
+			// 存的是直通色，ULW 要预乘：写回前按 alpha 乘一次。
+			pr, pg, pb := uint32(rr*cov+0.5), uint32(gg*cov+0.5), uint32(bb*cov+0.5)
+			if pr > ai {
+				pr = ai
+			}
+			if pg > ai {
+				pg = ai
+			}
+			if pb > ai {
+				pb = ai
+			}
+			pix[i] = ai<<24 | pr<<16 | pg<<8 | pb
 		}
 	}
 
@@ -505,7 +495,8 @@ func (p *popup) makeCapSec(a0, a1 float64, on bool, s, ctr float64, item Item, l
 // bbox limits the per-petal scan to the wedge rectangle (outer arc sampled at
 // three angles so wide wedges stay inside).
 func (sp *sec) bbox(ctr, s float64) {
-	m := 3 * s
+	// 影带比花瓣本体宽：框必须罩住 ri-8 .. ro+8 的柔影衰减区。
+	m := 10 * s
 	var x0, y0, x1, y1 float64 = 1e9, 1e9, -1e9, -1e9
 	var a0, a1 float64
 	if sp.full {
@@ -661,11 +652,21 @@ func (r *rasterizer) blitMask(cx, cy int, cov []uint8, w, h int, col wrgb) {
 			}
 			i := y*r.n + px
 			cur := r.pix[i]
+			ca := cur >> 24
 			inv := 255 - a
-			nb := (uint32(col.b)*a + (cur&0xff)*inv + 127) / 255
-			ng := (uint32(col.g)*a + ((cur>>8)&0xff)*inv + 127) / 255
-			nr := (uint32(col.r)*a + ((cur>>16)&0xff)*inv + 127) / 255
-			r.pix[i] = 0xff000000 | nr<<16 | ng<<8 | nb
+			na := a + ((ca * inv) + 127) / 255
+			if na > 255 {
+				na = 255
+			}
+			// 直通色 over 直通色，再按 ULW 要求预乘回写。
+			sb := (uint32(col.b)*a + (cur&0xff)*inv + 127) / 255
+			sg := (uint32(col.g)*a + ((cur>>8)&0xff)*inv + 127) / 255
+			sr := (uint32(col.r)*a + ((cur>>16)&0xff)*inv + 127) / 255
+			if na == 0 {
+				r.pix[i] = 0
+				continue
+			}
+			r.pix[i] = na<<24 | (sr*na/255)<<16 | (sg*na/255)<<8 | sb*na/255
 		}
 	}
 }
@@ -691,11 +692,17 @@ func (r *rasterizer) blitPremult(cx, cy int, tile []uint32, side int) {
 			}
 			i := y*r.n + px
 			cur := r.pix[i]
+			ca := cur >> 24
 			inv := 255 - a
+			na := a + ((ca * inv) + 127) / 255
+			if na > 255 {
+				na = 255
+			}
+			// 双方都是预乘色：直接 src + dst*(1-srcA)。
 			nb := min(255, (v&0xff)+((cur&0xff)*inv)>>8)
 			ng := min(255, ((v>>8)&0xff)+(((cur>>8)&0xff)*inv)>>8)
 			nr := min(255, ((v>>16)&0xff)+(((cur>>16)&0xff)*inv)>>8)
-			r.pix[i] = 0xff000000 | nr<<16 | ng<<8 | nb
+			r.pix[i] = na<<24 | nr<<16 | ng<<8 | nb
 		}
 	}
 }

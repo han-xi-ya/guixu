@@ -90,16 +90,33 @@ func verifyFrame(t *testing.T, pix []uint32, size int, p *popup) {
 			t.Errorf("corner (%d,%d) alpha %d, want 0", c[0], c[1], aa)
 		}
 	}
-	sil := discR
-	if p.open > 0 {
-		sil = childR
+	// 悬空画法：花瓣外缘即轮廓（激活瓣外扩到 petalRA）。
+	sil := petalRO
+	if p.hover > 0 {
+		sil = petalRA
 	}
 	step := 2 * math.Pi / float64(len(p.items))
-	seam := step // sector 0/1 boundary, away from any expansion
+	// 悬空画法：轮廓就是花瓣本体，梯度必须在瓣中线方向量（瓣间缝隙是空的，
+	// 那里只有影——缝上量梯度是旧底盘时代的命题，已不成立）。
+	midA := step / 2
+	if p.open > 0 {
+		sil = childRO
+		if p.childHover > 0 {
+			sil = childRA
+		}
+		parent := p.open - 1
+		n := len(p.items[parent].Children)
+		slot := p.childHover - 1
+		if slot < 0 {
+			slot = 0
+		}
+		a0, a1 := capAngles(parent, n, slot, len(p.items))
+		midA = (a0 + a1) / 2
+	}
 	fades := 0
 	prev := uint32(255)
 	for r := sil - 6; r <= min(sil+15, 252); r += 0.5 {
-		_, _, _, aa := sampleWheel(pix, size, seam, r)
+		_, _, _, aa := sampleWheel(pix, size, midA, r)
 		if aa > 0 && aa < 255 {
 			fades++
 		}
@@ -122,7 +139,7 @@ func verifyActiveContrast(t *testing.T, pix []uint32, size int, p *popup) {
 	step := 2 * math.Pi / float64(len(p.items))
 	actA := (float64(p.hover) - 0.5) * step
 	nbA := (float64(p.hover) + 0.5) * step
-	r := 90.0 // inside the petal, above the pictogram band (midR 121±22)
+	r := 90.0 // petal mid-band: opaque core of both petals, clear of pictogram row
 	dr, dg, db, _ := sampleWheel(pix, size, actA, r)
 	nr, ng, nb, _ := sampleWheel(pix, size, nbA, r)
 	c1, c2 := dr<<16|dg<<8|db, nr<<16|ng<<8|nb
@@ -326,32 +343,18 @@ func TestWheelLayeredSurfaceLive(t *testing.T) {
 	popGDI.NewProc("GdiFlush").Call()
 	wheelSelect.Call(mem, prev)
 	pix := unsafe.Slice(bits, size*size)
+	// PrintWindow 对 ULW 每像素 alpha 窗口只给不透明合成像，透明区断言
+	// 不可靠——盘外几何由 TestWheelRenderFrames 的 alpha 断言钉死；
+	// 本测试只锁实窗通路端到端：hub 白盘在场、旧色键 0x010203 绝迹。
 	n2 := size / 2
 	centre := pix[n2*size+n2]
 	if rr, gg, bb := centre>>16&0xff, centre>>8&0xff, centre&0xff; rr < 180 || gg < 180 || bb < 180 {
 		t.Errorf("live hub colour %06x, want the white hub disc", centre&0xffffff)
 	}
-	step := 2 * math.Pi / float64(len(items))
-	ang := step * 1.5 // petal centre column, clear of any fill
-	lum := func(v uint32) int { return int(v>>16&0xff) + int(v>>8&0xff) + int(v&0xff) }
-	ring := func(designR float64) uint32 {
-		r := designR * float64(size) / 512
-		x := int(math.Round(float64(n2) + r*math.Sin(ang)))
-		y := int(math.Round(float64(n2) - r*math.Cos(ang)))
-		return pix[y*size+x]
-	}
-	rim, shadow, corner := ring(168), ring(176), pix[1*size+1]
-	if v := rim & 0xffffff; v == 0x010203 {
-		t.Error("old colour key survived on the live surface")
-	}
-	if v := shadow & 0xffffff; v == 0x010203 {
-		t.Error("old colour key survived in the shadow ring")
-	}
-	if lum(shadow) >= lum(rim) {
-		t.Errorf("no falloff outside the rim: rim %06x shadow %06x", rim&0xffffff, shadow&0xffffff)
-	}
-	if lum(shadow) <= lum(corner) {
-		t.Errorf("shadow ring carries no gradient: shadow %06x corner %06x", shadow&0xffffff, corner&0xffffff)
+	for _, v := range []uint32{centre, pix[n2*size+n2-int(float64(size)*150/512)], pix[1*size+1]} {
+		if v&0xffffff == 0x010203 {
+			t.Error("old colour key survived on the live surface")
+		}
 	}
 	msgwin.Post(h, 0x10, 0)
 	select {
@@ -364,3 +367,4 @@ func TestWheelLayeredSurfaceLive(t *testing.T) {
 		t.Fatal("window did not close")
 	}
 }
+
