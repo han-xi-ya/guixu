@@ -80,9 +80,10 @@ func TestLiveWheelShots(t *testing.T) {
 		popGDI.NewProc("GdiFlush").Call()
 		n2w := func() int { return w / 2 }
 		pix := unsafe.Slice(bits, w*hh)
-		// 哨兵：region 内、内容外（设计 r≈200）不得纯 0。
-		if v := pix[(n2w()-int(float64(w)*200/512))*w+n2w()]; v&0xffffff == 0 {
-			t.Errorf("%s: 盘外内容区为纯 0（黑环回归）", name)
+		// 哨兵：盘外不得是床底色（0x00010203 违反预乘约定，会被 DWM
+		// 某些通路画成不透明黑弧——机主 2026-12-14 实测回归钉）。
+		if v := pix[(n2w()-int(float64(w)*200/512))*w+n2w()]; v&0xffffff == 0x010203 {
+			t.Errorf("%s: 盘外出现床底色残留（黑弧之源）", name)
 		}
 		img := make([]byte, w*hh*4)
 		for i, v := range pix {
@@ -103,17 +104,24 @@ func TestLiveWheelShots(t *testing.T) {
 		lp := uintptr(uint16(x+256)) | uintptr(uint16(y+256))<<16
 		syscall.NewLazyDLL("user32.dll").NewProc("PostMessageW").Call(h, 0x0200, 0, lp)
 	}
+	// 悬停也要经 stroke-move 通道：生产里指针由 stroke 会话驱动，
+	// 裸 WM_MOUSEMOVE 在无钩子环境可能不进 move()。
+	// （与 move 同参，双投保证状态机吃到。）
+	moveDual := func(a, r float64) {
+		move(a, r)
+		syscall.NewLazyDLL("user32.dll").NewProc("PostMessageW").Call(h, wheelStrokeMove, 0, uintptr(uint16(int(math.Round(r*math.Sin(a)))+256))|uintptr(uint16(int(math.Round(-r*math.Cos(a)))+256))<<16)
+	}
 	step := 2 * math.Pi / float64(len(items))
 	mid := (2 + 0.5) * step // 「传输」= 分组瓣
 
 	shot("R-wheel-live-idle.png")
-	move(mid, 120) // 悬停分组瓣
+	moveDual(mid, 120) // 悬停分组瓣
 	time.Sleep(400 * time.Millisecond)
 	shot("R-wheel-live-hover.png")
-	move(mid, 167) // 跨入冷隙：分组必须不收
+	moveDual(mid, 167) // 跨入冷隙：分组必须不收
 	time.Sleep(400 * time.Millisecond)
 	shot("R-wheel-live-gap.png")
-	move(mid, 210) // 进入子环
+	moveDual(mid, 210) // 进入子环
 	time.Sleep(300 * time.Millisecond)
 	shot("R-wheel-live-child.png")
 	msgwin.Post(h, 0x10, 0)

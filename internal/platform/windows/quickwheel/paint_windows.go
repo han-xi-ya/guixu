@@ -241,7 +241,8 @@ func renderWheel(p *popup, size int) []uint32 {
 			i := row + x
 			r2 := dx*dx + dy*dy
 			if r2 > shMax2 {
-				pix[i] = 0x00010203 // 全幅兜底色：见下 cov<=0 分支注释
+				// 保持纯 0（alpha=0、rgb=0）：预乘约定下 rgb 必须 ≤ alpha，
+				// 垫非零底色会被 DWM 某些通路当不透明深色画出来（实测黑弧）。
 				continue
 			}
 			r := math.Sqrt(r2)
@@ -389,12 +390,7 @@ func renderWheel(p *popup, size int) []uint32 {
 				}
 			}
 			if cov <= 0 {
-				// ULW 的 AC_SRC_ALPHA 只看 alpha，RGB 不参与合成——但任何
-				// 把缓冲按不透明处理的通路（BitBlt/PrintWindow/远程桌面）
-				// 都会把未触碰的 0 画成纯黑。用旧色键同族底色兜底：
-				// 真 alpha 下它不可见，误判通路下它是浅色而非黑洞。
-				pix[i] = 0x00010203
-				continue
+				continue // 纯 0 = 合法的全透明像素，见上
 			}
 			ai := uint32(cov*255 + 0.5)
 			if ai > 255 {

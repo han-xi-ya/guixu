@@ -367,10 +367,10 @@ func TestWheelLayeredSurfaceLive(t *testing.T) {
 	if rr, gg, bb := centre>>16&0xff, centre>>8&0xff, centre&0xff; rr < 180 || gg < 180 || bb < 180 {
 		t.Errorf("live hub colour %06x, want the white hub disc", centre&0xffffff)
 	}
-	// region 内、内容外的环带（r≈187）必须见兜底色而非纯黑；
-	// region 外角落被裁剪，PrintWindow 给什么是窗口系统的事，不断言。
-	if v := pix[n2*size+n2-int(float64(size)*187/512)]; v&0xffffff == 0 {
-		t.Errorf("region 内内容外为纯 0（%06x）——flatten 通路会画成黑环", v&0xffffff)
+	// PrintWindow 会把 alpha=0 拍平——拍平区出现床底色 0x010203 才算异常
+	// （违反预乘约定的像素会在真 DWM 上漏成不透明黑弧，机主 2026-12-14 实测）。
+	if v := pix[n2*size+n2-int(float64(size)*187/512)]; v&0xffffff == 0x010203 {
+		t.Errorf("盘外出现床底色残留 %06x——违反预乘约定，真屏会出黑弧", v&0xffffff)
 	}
 	msgwin.Post(h, 0x10, 0)
 	select {
