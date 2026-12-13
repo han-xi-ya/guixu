@@ -4,7 +4,8 @@ package quickwheel
 
 import "unsafe"
 
-// Top-down 32-bit BI_RGB. The header is also used directly by StretchDIBits.
+// Top-down 32-bit BI_RGB. The header doubles as the layered-window surface
+// description; the pixel buffer it wraps is always premultiplied BGRA.
 type wheelBitmapInfo struct {
 	size          uint32
 	width, height int32
@@ -16,63 +17,57 @@ func bitmapInfo(n int) wheelBitmapInfo {
 	return wheelBitmapInfo{size: 40, width: int32(n), height: -int32(n), planes: 1, bits: 32}
 }
 
-func paintWheel(dc uintptr, p *popup) {
-	// Bound the offscreen surface on very high DPI displays, where a native
-	// device pixel is already smaller than a design pixel.
-	size := p.size
-	if size > 1024 {
-		drawWheel(dc, p, size)
-		return
-	}
-	mem, _, _ := popGDI.NewProc("CreateCompatibleDC").Call(dc)
-	if mem == 0 {
-		drawWheel(dc, p, size)
-		return
-	}
-	defer popGDI.NewProc("DeleteDC").Call(mem)
-	n := size * 2
-	info := bitmapInfo(n)
-	var data *uint32
-	bmp, _, _ := popGDI.NewProc("CreateDIBSection").Call(mem, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&data)), 0, 0)
-	if bmp == 0 {
-		drawWheel(dc, p, size)
-		return
-	}
-	defer popGDI.NewProc("DeleteObject").Call(bmp)
-	prev, _, _ := wheelSelect.Call(mem, bmp)
-	drawWheel(mem, p, n)
-	popGDI.NewProc("GdiFlush").Call()
-	wheelSelect.Call(mem, prev)
+var (
+	wheelULW      = popUser.NewProc("UpdateLayeredWindow")
+	wheelRect     = popUser.NewProc("GetWindowRect")
+	wheelScreenDC = popUser.NewProc("GetDC")
+	wheelRelDC    = popUser.NewProc("ReleaseDC")
+	wheelDIB      = popGDI.NewProc("CreateDIBSection")
+	wheelMemDC    = popGDI.NewProc("CreateCompatibleDC")
+	wheelKillDC   = popGDI.NewProc("DeleteDC")
+)
 
-	// Resolve each four-sample square in place. The layered window uses
-	// a binary color key: never mix that key into an otherwise opaque edge.
-	pix := unsafe.Slice(data, n*n)
-	const key = 0x030201
-	for y := range size {
-		row := y * 2 * n
-		for x := range size {
-			i := row + 2*x
-			a, b, c, d := pix[i]&0xffffff, pix[i+1]&0xffffff, pix[i+n]&0xffffff, pix[i+n+1]&0xffffff
-			color := a
-			if a != b || a != c || a != d {
-				var r, g, bl, k uint32
-				for _, s := range [...]uint32{a, b, c, d} {
-					if s != key {
-						r += s >> 16
-						g += (s >> 8) & 255
-						bl += s & 255
-						k++
-					}
-				}
-				color = key
-				if k >= 2 {
-					color = (r/k)<<16 | (g/k)<<8 | bl/k
-				}
-			}
-			pix[y*size+x] = color
-		}
+type wheelPoint struct{ x, y int32 }
+
+// blendFunction mirrors BLENDFUNCTION: AC_SRC_OVER with per-pixel alpha, the
+// mode that retires the old 0x010203 colour key so gradients and the outer
+// soft shadow survive to the desktop compositor.
+type blendFunction struct{ op, flags, alpha, srcAlpha byte }
+
+// paintWheel renders one frame and hands the whole surface to the compositor.
+// The colour key is gone: UpdateLayeredWindow with AC_SRC_ALPHA is the only
+// path, so every edge is true per-pixel alpha.
+func paintWheel(h uintptr, p *popup) {
+	size := p.size
+	pix := renderWheel(p, size)
+	screen, _, _ := wheelScreenDC.Call(0)
+	if screen == 0 {
+		return
 	}
-	info = bitmapInfo(size)
-	s := uintptr(size)
-	popGDI.NewProc("StretchDIBits").Call(dc, 0, 0, s, s, 0, 0, s, s, uintptr(unsafe.Pointer(data)), uintptr(unsafe.Pointer(&info)), 0, 0xcc0020)
+	defer wheelRelDC.Call(0, screen)
+	mem, _, _ := wheelMemDC.Call(screen)
+	if mem == 0 {
+		return
+	}
+	defer wheelKillDC.Call(mem)
+	info := bitmapInfo(size)
+	var bits *uint32
+	bmp, _, _ := wheelDIB.Call(mem, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 {
+		return
+	}
+	defer wheelDelete.Call(bmp)
+	copy(unsafe.Slice(bits, size*size), pix)
+	prev, _, _ := wheelSelect.Call(mem, bmp)
+	defer wheelSelect.Call(mem, prev)
+	var bounds popRect
+	if ok, _, _ := wheelRect.Call(h, uintptr(unsafe.Pointer(&bounds))); ok == 0 {
+		return
+	}
+	dst := wheelPoint{bounds.left, bounds.top}
+	src := wheelPoint{}
+	sz := wheelPoint{int32(size), int32(size)}
+	blend := blendFunction{0, 0, 255, 2} // AC_SRC_OVER, ULW_ALPHA, AC_SRC_ALPHA
+	wheelULW.Call(h, screen, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&sz)),
+		mem, uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), 2)
 }

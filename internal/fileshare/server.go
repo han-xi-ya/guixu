@@ -1,11 +1,10 @@
 package fileshare
 
-// 传输站生命周期与路由骨架：Start/Stop 干净占放端口，handler 组装完整处理链
-// （tokenGate → mux），Status 快照供启停卡搬运。处理面拆在 paths.go / api.go。
+// 传输站生命周期与路由骨架：Start/Stop 干净占放端口，handler 组装路由，
+// Status 快照供启停卡搬运。处理面拆在 paths.go / api.go。
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -31,11 +30,12 @@ const shutdownGrace = 3 * time.Second
 // errNotRunning Stop 未启动的服务器时返回（如实报错，不假装成功）。
 var errNotRunning = errors.New("传输站未在运行")
 
-// Server 局域网 HTTP 文件与文本传输站。可重复 Start/Stop，每次启动换发新 token。
+// Server 局域网 HTTP 文件与文本传输站。可重复 Start/Stop。
+// 2026-12-14 机主裁定去令牌：安全边界=网络本身，同网段拿到地址即可读写。
 type Server struct {
-	mu      sync.Mutex
-	cfg     Config
-	token   string
+	mu  sync.Mutex
+	cfg Config
+
 	ln      net.Listener
 	http    *http.Server
 	started time.Time
@@ -128,10 +128,6 @@ func (s *Server) Start() error {
 	if err := ensureDirs(cfg.ShareDir, cfg.InboxDir); err != nil {
 		return err
 	}
-	token, err := newToken()
-	if err != nil {
-		return err
-	}
 	// 只绑 IPv4：tcp4 + 0.0.0.0，端口冲突立刻从 Listen 报错回来。
 	ln, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", cfg.Port))
 	if err != nil {
@@ -141,7 +137,6 @@ func (s *Server) Start() error {
 
 	s.mu.Lock()
 	s.ln = ln
-	s.token = token
 	s.started = s.now()
 	s.http = &http.Server{
 		Handler:           s.handler(),
@@ -165,7 +160,7 @@ func (s *Server) Start() error {
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	httpSrv, ln := s.http, s.ln
-	s.ln, s.http, s.token = nil, nil, ""
+	s.ln, s.http = nil, nil
 	s.started = time.Time{}
 	port := s.cfg.Port
 	s.mu.Unlock()
@@ -204,12 +199,11 @@ func (s *Server) Status() Status {
 	st.BytesDownText = humanBytes(st.BytesDown)
 	if s.ln == nil {
 		st.Running = false
-		st.Port, st.Token, st.URLs, st.StartedAt = 0, "", nil, time.Time{}
+		st.Port, st.URLs, st.StartedAt = 0, nil, time.Time{}
 		return st
 	}
 	st.Running = true
 	st.Port = s.ln.Addr().(*net.TCPAddr).Port
-	st.Token = s.token
 	st.StartedAt = s.started
 	hosts := slices.Clone(s.cfg.HostHints)
 	slices.Sort(hosts)
@@ -219,7 +213,7 @@ func (s *Server) Status() Status {
 	}
 	st.URLs = make([]string, 0, len(hosts))
 	for _, h := range hosts {
-		st.URLs = append(st.URLs, fmt.Sprintf("http://%s:%d/?token=%s", h, st.Port, st.Token))
+		st.URLs = append(st.URLs, fmt.Sprintf("http://%s:%d/", h, st.Port))
 	}
 	return st
 }
@@ -242,7 +236,9 @@ func (s *Server) RecentEvents() []Event {
 	return out
 }
 
-// handler 组装完整处理链（tokenGate → mux）。Start 与测试共用，避免路由表两处维护。
+// handler 组装处理链。Start 与测试共用，避免路由表两处维护。
+// 2026-12-14 机主裁定：局域网分享不带访问令牌——同网段拿到地址即可读写，
+// 安全边界就是网络本身（页面话术如实提醒"用完请停止"）。
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleIndex)
@@ -252,58 +248,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/upload", s.handleUpload)
 	mux.HandleFunc("POST /api/note", s.handleNote)
 	mux.HandleFunc("GET /api/notes", s.handleNotes)
-	return s.tokenGate(mux)
-}
-
-// authenticated 恒时比较三通道：会话 Cookie（页面首访签发）、?token=、Bearer。
-func (s *Server) authenticated(r *http.Request) bool {
-	s.mu.Lock()
-	want := s.token
-	s.mu.Unlock()
-	if want == "" {
-		return false // 未启动：不存在可用登录态
-	}
-	if c, err := r.Cookie(sessionCookieName); err == nil &&
-		subtle.ConstantTimeCompare([]byte(c.Value), []byte(want)) == 1 {
-		return true
-	}
-	if t := r.URL.Query().Get("token"); t != "" &&
-		subtle.ConstantTimeCompare([]byte(t), []byte(want)) == 1 {
-		return true
-	}
-	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok &&
-		subtle.ConstantTimeCompare([]byte(t), []byte(want)) == 1 {
-		return true
-	}
-	return false
-}
-
-// tokenGate 门禁：无 token 一律 401 并记审计事件；页面首访带 token 时签发
-// HttpOnly 会话 Cookie，让访客浏览器后续 fetch 免重复拼参。
-func (s *Server) tokenGate(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.authenticated(r) {
-			if r.URL.Path == "/" && r.URL.Query().Get("token") != "" {
-				http.SetCookie(w, &http.Cookie{
-					Name:     sessionCookieName,
-					Value:    s.currentToken(),
-					Path:     "/",
-					HttpOnly: true,
-					SameSite: http.SameSiteLaxMode,
-				})
-			}
-			next.ServeHTTP(w, r)
-			return
-		}
-		s.emit(Event{Kind: "deny", Text: "拒绝未授权访问 " + r.URL.Path + " · " + clientIP(r.RemoteAddr)})
-		http.Error(w, "需要访问令牌", http.StatusUnauthorized)
-	})
-}
-
-func (s *Server) currentToken() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.token
+	return mux
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -317,10 +262,10 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 // snapshot 持锁取配置副本，避免运行期热更新与 handler 无锁读打架。
-func (s *Server) snapshot() (Config, string) {
+func (s *Server) snapshot() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.cfg, s.token
+	return s.cfg
 }
 
 // record 累计传输账本（bytes 可为 0）。dir 取 "up"/"down"。

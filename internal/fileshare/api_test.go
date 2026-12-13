@@ -32,14 +32,6 @@ func doReq(t *testing.T, h http.Handler, method, target string, header map[strin
 	return rec
 }
 
-func (s *Server) withToken(target string) string {
-	sep := "?"
-	if strings.Contains(target, "?") {
-		sep = "&"
-	}
-	return target + sep + "token=" + s.currentToken()
-}
-
 func TestListAndDownload(t *testing.T) {
 	s := newTestServer(t)
 	share := s.Config().ShareDir
@@ -62,7 +54,7 @@ func TestListAndDownload(t *testing.T) {
 	}
 
 	// 根目录列表：目录在前，点开头隐藏项不暴露。
-	rec := doReq(t, s.handler(), "GET", s.withToken("/api/list?dir="), nil, nil, "")
+	rec := doReq(t, s.handler(), "GET", "/api/list?dir=", nil, nil, "")
 	if rec.Code != 200 {
 		t.Fatalf("list 状态码 = %d（%q）", rec.Code, rec.Body.String())
 	}
@@ -84,7 +76,7 @@ func TestListAndDownload(t *testing.T) {
 	}
 
 	// 子目录列表的 path 是根内相对口径。
-	rec = doReq(t, s.handler(), "GET", s.withToken("/api/list?dir=docs"), nil, nil, "")
+	rec = doReq(t, s.handler(), "GET", "/api/list?dir=docs", nil, nil, "")
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
@@ -94,14 +86,14 @@ func TestListAndDownload(t *testing.T) {
 	}
 
 	// 下载：整取与 Range 断点。
-	rec = doReq(t, s.handler(), "GET", s.withToken("/api/download?path=docs/a.txt"), nil, nil, "")
+	rec = doReq(t, s.handler(), "GET", "/api/download?path=docs/a.txt", nil, nil, "")
 	if rec.Code != 200 || !bytes.Equal(rec.Body.Bytes(), body) {
 		t.Fatalf("下载 = %d/%q", rec.Code, rec.Body.String())
 	}
 	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, "a.txt") {
 		t.Fatalf("Content-Disposition = %q", cd)
 	}
-	rec = doReq(t, s.handler(), "GET", s.withToken("/api/download?path=docs%2Fa.txt"),
+	rec = doReq(t, s.handler(), "GET", "/api/download?path=docs%2Fa.txt",
 		map[string]string{"Range": "bytes=6-10"}, nil, "")
 	if rec.Code != 206 || rec.Body.String() != "guixu" {
 		t.Fatalf("Range 下载 = %d/%q", rec.Code, rec.Body.String())
@@ -119,12 +111,12 @@ func TestListAndDownload(t *testing.T) {
 	}
 
 	// 穿越下载：如实 400。
-	rec = doReq(t, s.handler(), "GET", s.withToken("/api/download?path=../outside.bin"), nil, nil, "")
+	rec = doReq(t, s.handler(), "GET", "/api/download?path=../outside.bin", nil, nil, "")
 	if rec.Code != 400 {
 		t.Fatalf("穿越下载 = %d, want 400", rec.Code)
 	}
 	// 目录不可当文件下载。
-	rec = doReq(t, s.handler(), "GET", s.withToken("/api/download?path=docs"), nil, nil, "")
+	rec = doReq(t, s.handler(), "GET", "/api/download?path=docs", nil, nil, "")
 	if rec.Code != 404 {
 		t.Fatalf("下载目录 = %d, want 404", rec.Code)
 	}
@@ -159,7 +151,7 @@ func TestUploadLandsAndLimits(t *testing.T) {
 
 	// 多文件正常落收件夹；恶意文件名被收成安全基名。
 	bd, ct := uploadBody(t, [][2]string{{"notes.txt", "note-one"}, {`C:\evil\..\payload.bin`, "payload"}})
-	rec := doReq(t, s.handler(), "POST", s.withToken("/api/upload"), map[string]string{"Content-Type": ct}, bd.Bytes(), "")
+	rec := doReq(t, s.handler(), "POST", "/api/upload", map[string]string{"Content-Type": ct}, bd.Bytes(), "")
 	if rec.Code != 200 {
 		t.Fatalf("上传 = %d/%q", rec.Code, rec.Body.String())
 	}
@@ -188,7 +180,7 @@ func TestUploadLandsAndLimits(t *testing.T) {
 
 	// 超限：单文件超上限 → 413 且不留半成品。
 	bd, ct = uploadBody(t, [][2]string{{"big.bin", strings.Repeat("A", max+1)}})
-	req := httptest.NewRequest("POST", s.withToken("/api/upload"), bd)
+	req := httptest.NewRequest("POST", "/api/upload", bd)
 	req.Header.Set("Content-Type", ct)
 	rec = httptest.NewRecorder()
 	s.handler().ServeHTTP(rec, req)
@@ -218,7 +210,7 @@ func TestUploadLandsAndLimits(t *testing.T) {
 
 	// 同名不覆盖：第二次同名上传自动改名。
 	bd, ct = uploadBody(t, [][2]string{{"notes.txt", "note-two"}})
-	rec = doReq(t, s.handler(), "POST", s.withToken("/api/upload"), map[string]string{"Content-Type": ct}, bd.Bytes(), "")
+	rec = doReq(t, s.handler(), "POST", "/api/upload", map[string]string{"Content-Type": ct}, bd.Bytes(), "")
 	if rec.Code != 200 {
 		t.Fatalf("同名上传 = %d", rec.Code)
 	}
@@ -243,7 +235,7 @@ func TestUploadDisabled(t *testing.T) {
 	cfg.AllowUpload = &off
 	s.applyConfig(cfg)
 	bd, ct := uploadBody(t, [][2]string{{"a.txt", "x"}})
-	rec := doReq(t, s.handler(), "POST", s.withToken("/api/upload"), map[string]string{"Content-Type": ct}, bd.Bytes(), "")
+	rec := doReq(t, s.handler(), "POST", "/api/upload", map[string]string{"Content-Type": ct}, bd.Bytes(), "")
 	if rec.Code != 403 {
 		t.Fatalf("关闭上传后 = %d, want 403", rec.Code)
 	}
@@ -255,14 +247,14 @@ func TestNoteRoundTrip(t *testing.T) {
 
 	// 发一条（含换行与中文）。
 	text := "第一行\n第二行 · 链接 https://example.invalid/x?a=1"
-	rec := doReq(t, h, "POST", s.withToken("/api/note"),
+	rec := doReq(t, h, "POST", "/api/note",
 		map[string]string{"Content-Type": "application/json"}, []byte(jsonBody(t, text)), "")
 	if rec.Code != 200 {
 		t.Fatalf("发便签 = %d/%q", rec.Code, rec.Body.String())
 	}
 
 	// 即时可见：列表带后端格式化时间（假钟）与来源。
-	rec = doReq(t, h, "GET", s.withToken("/api/notes"), nil, nil, "")
+	rec = doReq(t, h, "GET", "/api/notes", nil, nil, "")
 	var list struct {
 		Notes []Note `json:"notes"`
 	}
@@ -278,23 +270,23 @@ func TestNoteRoundTrip(t *testing.T) {
 	}
 
 	// 空文本 400；过大 413；上限边缘 64 KiB 收得下。
-	rec = doReq(t, h, "POST", s.withToken("/api/note"), map[string]string{"Content-Type": "application/json"},
+	rec = doReq(t, h, "POST", "/api/note", map[string]string{"Content-Type": "application/json"},
 		[]byte(`{"text":"   "}`), "")
 	if rec.Code != 400 {
 		t.Fatalf("空文本 = %d, want 400", rec.Code)
 	}
-	rec = doReq(t, h, "POST", s.withToken("/api/note"), map[string]string{"Content-Type": "application/json"},
+	rec = doReq(t, h, "POST", "/api/note", map[string]string{"Content-Type": "application/json"},
 		[]byte(jsonBody(t, strings.Repeat("长", (maxNoteBytes/3)+8))), "")
 	if rec.Code != 413 {
 		t.Fatalf("超长文本 = %d, want 413", rec.Code)
 	}
-	rec = doReq(t, h, "POST", s.withToken("/api/note"), map[string]string{"Content-Type": "application/json"},
+	rec = doReq(t, h, "POST", "/api/note", map[string]string{"Content-Type": "application/json"},
 		[]byte(jsonBody(t, strings.Repeat("x", maxNoteBytes))), "")
 	if rec.Code != 200 {
 		t.Fatalf("恰达上限的文本 = %d/%q, want 200", rec.Code, rec.Body.String())
 	}
 	// 环形账只留最近 maxNotesKept 条（新→旧）。
-	rec = doReq(t, h, "GET", s.withToken("/api/notes"), nil, nil, "")
+	rec = doReq(t, h, "GET", "/api/notes", nil, nil, "")
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +297,7 @@ func TestNoteRoundTrip(t *testing.T) {
 
 func TestInfoAdvertisesLimits(t *testing.T) {
 	s := newTestServer(t)
-	rec := doReq(t, s.handler(), "GET", s.withToken("/api/info"), nil, nil, "")
+	rec := doReq(t, s.handler(), "GET", "/api/info", nil, nil, "")
 	if rec.Code != 200 {
 		t.Fatal(rec.Code)
 	}
@@ -330,9 +322,10 @@ func jsonBody(t *testing.T, text string) string {
 	return string(b)
 }
 
-// TestHandlerTableMatchesRoutes 防漂移：路由表少一根都会被 httptest 404 抓到，
-// 这里显式点名每条路由的裸 401 语义（未带 token 一律门禁挡下）。
-func TestAllAPIRoutesGated(t *testing.T) {
+// TestHandlerTableMatchesRoutes 防漂移：路由表少一根都会被 httptest 抓到。
+// 2026-12-14 去令牌后口径：每条路由裸访问必须"有业务响应"（非 404=路由在册、
+// 非 401=门禁已退役），参数缺失的 400/404 属正常业务话术。
+func TestAllAPIRoutesRouted(t *testing.T) {
 	s := newTestServer(t)
 	for _, r := range []struct{ method, target string }{
 		{"GET", "/api/info"}, {"GET", "/api/list"}, {"GET", "/api/download"},
@@ -341,8 +334,11 @@ func TestAllAPIRoutesGated(t *testing.T) {
 		req := httptest.NewRequest(r.method, r.target, strings.NewReader(""))
 		rec := httptest.NewRecorder()
 		s.handler().ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Errorf("%s %s = %d, want 401（门禁漏风）", r.method, r.target, rec.Code)
+		if rec.Code == http.StatusUnauthorized {
+			t.Errorf("%s %s = 401，门禁应已退役", r.method, r.target)
+		}
+		if rec.Code == http.StatusNotFound && r.target != "/api/download" {
+			t.Errorf("%s %s = 404，路由漏装", r.method, r.target)
 		}
 	}
 }

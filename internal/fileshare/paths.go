@@ -11,9 +11,6 @@ import (
 	"strings"
 )
 
-// sessionCookieName 会话 Cookie 名：值即 token 本身（HttpOnly，局域网内也防脚本读）。
-const sessionCookieName = "gxfs_session"
-
 // errBadPath 路径未通过安全闸（对外统一 400，不回显内部路径）。
 var errBadPath = errors.New("非法路径")
 

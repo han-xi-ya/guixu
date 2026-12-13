@@ -186,7 +186,6 @@ func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
 	}
 	// Shell icon handlers require a COM apartment on the calling thread.
 	comReady := false
-	popUser.NewProc("SetLayeredWindowAttributes").Call(h, 0x010203, 255, 1)
 	for _, item := range p.items {
 		hasPath := item.Path != ""
 		for _, child := range item.Children {
@@ -363,7 +362,10 @@ func popProc(h, msg, w, l uintptr) uintptr {
 		case 0x000f: // WM_PAINT
 			var ps popPaint
 			dc, _, _ := popUser.NewProc("BeginPaint").Call(h, uintptr(unsafe.Pointer(&ps)))
-			p.draw(dc)
+			// Per-pixel alpha surface: the frame goes up through
+			// UpdateLayeredWindow; the paint DC only validates the region.
+			_ = dc
+			paintWheel(h, p)
 			popUser.NewProc("EndPaint").Call(h, uintptr(unsafe.Pointer(&ps)))
 			return 0
 		case 0x0200, wheelStrokeMove:
@@ -428,6 +430,3 @@ func popProc(h, msg, w, l uintptr) uintptr {
 	return r
 }
 
-func (p *popup) draw(dc uintptr) {
-	paintWheel(dc, p)
-}

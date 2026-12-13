@@ -56,7 +56,7 @@ func reject(w http.ResponseWriter, code int, msg string) {
 
 // handleInfo 访客页开场自检：能力开关与上限（后端算好文案，前端不换算）。
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	cfg, _ := s.snapshot()
+	cfg := s.snapshot()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"shareName":     filepath.Base(cfg.ShareDir),
 		"upload":        cfg.AllowUpload != nil && *cfg.AllowUpload,
@@ -68,7 +68,7 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 
 // handleList 列目录：根内相对路径 → 条目表（目录在前、名字升序）。
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
-	cfg, _ := s.snapshot()
+	cfg := s.snapshot()
 	dir, err := resolveIn(cfg.ShareDir, r.URL.Query().Get("dir"))
 	if err != nil {
 		reject(w, http.StatusBadRequest, "非法路径")
@@ -125,7 +125,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 
 // handleDownload 下载：经 http.ServeContent，天然支持 Range（断点续传）。
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
-	cfg, _ := s.snapshot()
+	cfg := s.snapshot()
 	p, err := resolveIn(cfg.ShareDir, r.URL.Query().Get("path"))
 	if err != nil {
 		reject(w, http.StatusBadRequest, "非法路径")
@@ -201,7 +201,7 @@ func encodeRFC5987(s string) string {
 // handleUpload 多文件上传：流式 multipart（不把整包吃进内存），
 // 逐部件限长——超单文件上限 413 并清掉半成品；文件名做安全收口后落到收件夹。
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
-	cfg, _ := s.snapshot()
+	cfg := s.snapshot()
 	if cfg.AllowUpload == nil || !*cfg.AllowUpload {
 		reject(w, http.StatusForbidden, "本机已关闭上传")
 		return
@@ -303,7 +303,7 @@ func uniquePath(dir, name string) (string, error) {
 
 // handleNote 文本便签：POST 小 JSON（有界读取），入内存环形账并广播事件。
 func (s *Server) handleNote(w http.ResponseWriter, r *http.Request) {
-	cfg, _ := s.snapshot()
+	cfg := s.snapshot()
 	if cfg.AllowNote == nil || !*cfg.AllowNote {
 		reject(w, http.StatusForbidden, "本机已关闭文本便签")
 		return

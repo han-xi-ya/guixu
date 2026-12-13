@@ -486,44 +486,41 @@ func runFileshareStates(t *testing.T, w, h int) {
 	f.seek("放入「drop-gone.bin」失败：读取源文件失败")
 	f.shot("drop-fail")
 
-	// ⑥ 日志滚动：真 HTTP 造 下载/便签/拒绝(超限)/上传/未授权 事件，徽章逐类上屏。
+	// ⑥ 日志滚动：真 HTTP 造 下载/便签/拒绝(超限)/上传 事件，徽章逐类上屏。
 	u, err := url.Parse(srv.Status().URLs[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	base := u.Scheme + "://" + u.Host
-	tok := u.Query().Get("token")
 	filesharePut(t, filepath.Join(share, "sharefix.zip"), strings.Repeat("d", 5000))
-	if code := fileshareHTTP(t, "GET", base+"/api/download?path=sharefix.zip&token="+tok, nil, ""); code != 200 {
+	if code := fileshareHTTP(t, "GET", base+"/api/download?path=sharefix.zip", nil, ""); code != 200 {
 		t.Fatalf("下载应 200，实得 %d", code)
 	}
 	noteBody, _ := json.Marshal(map[string]string{"text": "夹具便签一条"})
-	if code := fileshareHTTP(t, "POST", base+"/api/note?token="+tok, noteBody, "application/json"); code != 200 {
+	if code := fileshareHTTP(t, "POST", base+"/api/note", noteBody, "application/json"); code != 200 {
 		t.Fatalf("便签应 200，实得 %d", code)
 	}
 	// 上限 16 字节先撞拒绝，再热调大上限走成功上传。
 	big, bigCT := fileshareUploadBody(t, "over-quota.bin", bytes.Repeat([]byte("x"), 100))
-	if code := fileshareHTTP(t, "POST", base+"/api/upload?token="+tok, big, bigCT); code != http.StatusRequestEntityTooLarge {
+	if code := fileshareHTTP(t, "POST", base+"/api/upload", big, bigCT); code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("超限上传应 413，实得 %d", code)
 	}
 	cfg := srv.Config()
 	cfg.MaxUploadBytes = 1 << 20
 	srv.SetConfig(cfg)
 	small, smallCT := fileshareUploadBody(t, "tiny.bin", []byte("up!"))
-	if code := fileshareHTTP(t, "POST", base+"/api/upload?token="+tok, small, smallCT); code != 200 {
+	if code := fileshareHTTP(t, "POST", base+"/api/upload", small, smallCT); code != 200 {
 		t.Fatalf("上传应 200，实得 %d", code)
 	}
-	if code := fileshareHTTP(t, "GET", base+"/api/info", nil, ""); code != http.StatusUnauthorized {
-		t.Fatalf("无令牌访问应 401，实得 %d", code)
+	if code := fileshareHTTP(t, "GET", base+"/api/info", nil, ""); code != http.StatusOK {
+		t.Fatalf("去令牌后裸访问应 200，实得 %d", code)
 	}
 	f.seek("下载 sharefix.zip")
 	f.seek("收到文本")
 	f.seek("拒绝上传 over-quota.bin")
 	f.seek("收到上传 tiny.bin")
-	f.seek("拒绝未授权访问")
 	f.seekTop()
 	f.seek("传进1 传出1")
-	f.seek("拒绝未授权访问")
 	f.shot("log-rolling")
 
 	// ⑦ 运行中禁用态：高级设置端口/目录钉死 + 「先停止再改」口径。

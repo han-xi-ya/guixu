@@ -113,10 +113,8 @@ input[type=file]{display:none}
 <div class="lightbox" id="lightbox"><img id="lightboxImg" alt=""></div>
 <script>
 "use strict";
-var token = new URLSearchParams(location.search).get("token") || "";
 function api(path, params){
   var u = new URL(path, location.origin);
-  u.searchParams.set("token", token);
   if (params) for (var k in params) u.searchParams.set(k, params[k]);
   return u;
 }
@@ -145,7 +143,7 @@ function loadList(dir){
 }
 function fail(e){
   document.getElementById("list").innerHTML =
-    '<div class="empty">读取失败：' + esc(String(e.message || e)) + '。令牌可能已失效，请重新扫码。</div>';
+    <div class="empty">读取失败：' + esc(String(e.message || e)) + '。传输站可能已停止，请确认对方开着页面。</div>';
 }
 function crumb(dir){
   var el = document.getElementById("crumb");
@@ -315,7 +313,6 @@ document.getElementById("noteSend").onclick = function(){
 var noteOn = false;
 setInterval(function(){ if (!document.hidden && noteOn) loadNotes(); }, 5000);
 fetch(api("api/info")).then(function(r){
-  if (r.status === 401) throw new Error("需要访问令牌");
   return r.json();
 }).then(function(d){
   document.getElementById("share").textContent = "分享 · " + d.shareName;

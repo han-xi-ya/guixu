@@ -447,7 +447,7 @@ func newFileshareView(inv *vivaapp.Invalidator) func(vivaui.C) {
 			gx.Logo(c, spec.FeatureFileshare, 30)
 			vivaui.Text(c, "网络工具").Muted().FontSize(c.Theme().Metrics.ScaledText(11))
 			vivaui.Text(c, "局域网快传").Bold().FontSize(c.Theme().Metrics.ScaledText(22))
-			vivaui.Text(c, "本机起一个传输站，同网段手机/电脑扫码即可互传文件与文本；令牌即钥匙，用完请停止。").
+			vivaui.Text(c, "本机起一个传输站，同网段手机/电脑扫码即可互传文件与文本；无需口令，用完请停止。").
 				Muted().FontSize(c.Theme().Metrics.ScaledText(12)).Basis(0).Grow(1).Ellipsis()
 		})
 	}

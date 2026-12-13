@@ -86,7 +86,7 @@ var (
 		discIn: rgb(0x1c1214), discOut: rgb(0x120c0e), groove: rgb(0x0d0809),
 		bed: rgb(0x160e10), edge: rgb(0x5c3a40), gap: rgb(0x2a1418),
 		petalIn: rgb(0x291a1d), petalOut: rgb(0x1d1214),
-		actIn: rgb(0x5f1d24), actMid: rgb(0xb14b55), actOut: rgb(0xff8b93),
+		actIn: rgb(0x8a2b36), actMid: rgb(0xb14b55), actOut: rgb(0xff8b93),
 		ink: rgb(0xe6d2d4), actInk: rgb(0x2b0d10),
 		glyph: rgb(0xc99ba0), actGlyph: rgb(0xffe9ea),
 		accent: rgb(0xff8b93), tick: rgb(0x6e4a4f),
@@ -136,8 +136,6 @@ const (
 	padMain  = 0.024 // petal seam half-angle, main ring
 	padChild = 0.016 // petal seam half-angle, child ring
 )
-
-type wheelPoint struct{ x, y int32 }
 
 var (
 	wheelSelect  = popGDI.NewProc("SelectObject")
@@ -192,11 +190,11 @@ type sec struct {
 	mux, muy               float64 // centre ray, for the group mark
 	ri, ro                 float64
 	halo                   float64 // >0 when active: outer glow band width
+	dh                     float64 // padded half angular span, radians
 	act, full, kids, child bool
 	label                  []uint16
 	icon                   uintptr
 	logo                   *Bitmap
-	glyphRune              uint16
 	it                     Item
 }
 
@@ -227,6 +225,7 @@ func renderWheel(p *popup, size int) []uint32 {
 	if open {
 		sil = childR * s
 	}
+	sil2 := sil * sil
 	shMax := sil + shadowW*s
 	shMax2 := shMax * shMax
 	aa := 0.9 * s // edge anti-alias half-width
@@ -235,7 +234,7 @@ func renderWheel(p *popup, size int) []uint32 {
 	secs := make([]sec, 0, 8)
 	for i, item := range p.items {
 		on := i+1 == active
-		secs = append(secs, p.makeSec(i, (float64(i)+0.5)*step, step, on, s, ctr, item, p.labels[i]))
+		secs = append(secs, p.makeSec(i, (float64(i)+0.5)*step, step, on, s, ctr, item, p.labels[i], p.icons[i]))
 	}
 	var csecs []sec
 	if open {
@@ -244,7 +243,7 @@ func renderWheel(p *popup, size int) []uint32 {
 		for j, child := range p.items[i].Children {
 			a0, a1 := capAngles(i, n, j, len(p.items))
 			on := j+1 == p.childHover
-			csecs = append(csecs, p.makeCapSec(a0, a1, on, s, ctr, child, p.childLabels[i][j]))
+			csecs = append(csecs, p.makeCapSec(a0, a1, on, s, ctr, child, p.childLabels[i][j], p.childIcons[i][j]))
 		}
 	}
 	var petalR2, childR2 [2]float64
@@ -271,7 +270,7 @@ func renderWheel(p *popup, size int) []uint32 {
 				continue
 			}
 			i := row + x
-			if r2 > sil*sil {
+			if r2 > sil2 {
 				// Outer soft shadow over the transparent margin.
 				t := (math.Sqrt(r2) - sil) / (shadowW * s)
 				a := float64(c.shadowA) * (1 - t) * (1 - t) * (1 - t)
@@ -289,11 +288,7 @@ func renderWheel(p *popup, size int) []uint32 {
 
 			// Base plate: cool paper gradient, then the recessed petal bed
 			// and the rim stroke; open rings add a cool gap plus the child bed.
-			u := r / sil
-			if !open {
-				u = r / (discR * s)
-			}
-			tg := sstep(0, 1, u)
+			tg := sstep(0, 1, r/(discR*s))
 			rr, gg, bb := discGrad[0]+discSpan[0]*tg, discGrad[1]+discSpan[1]*tg, discGrad[2]+discSpan[2]*tg
 			rr, gg, bb = overC(rr, gg, bb, band(r, plateIn*s, plateOut*s, 1.1*s), c.groove)
 			rr, gg, bb = overC(rr, gg, bb, band(r, rimIn*s, rimOut*s, 0.9*s), c.edge)
@@ -351,7 +346,7 @@ func renderWheel(p *popup, size int) []uint32 {
 						if e < 0 {
 							e = -e
 						}
-						mm := sstep(-aa, aa, 2.4*s-aa+aa-e+ (0))
+						mm := sstep(-aa, aa, 2.2*s-e)
 						rr, gg, bb = overC(rr, gg, bb, mm*band(r, sp.ro-4.6*s, sp.ro-1.4*s, 0.8*s), c.accent)
 					}
 				}
@@ -425,7 +420,7 @@ func renderWheel(p *popup, size int) []uint32 {
 		}
 	}
 
-	rich := &rasterizer{c: c, pix: pix, n: size, s: s, ctr: ctr}
+	rich := newRasterizer(c, pix, size, s, ctr)
 	defer rich.close()
 	for k := range secs {
 		rich.deco(&secs[k])
@@ -452,18 +447,19 @@ func lerp(a, b wrgb, t float64) wrgb {
 }
 
 // makeSec builds one main-ring petal with its pixel bounds and rays.
-func (p *popup) makeSec(i int, mid, step float64, on bool, s, ctr float64, item Item, label []uint16) sec {
+func (p *popup) makeSec(i int, mid, step float64, on bool, s, ctr float64, item Item, label []uint16, icon uintptr) sec {
 	ri, ro := petalRI, petalRO
 	if on {
 		ri, ro = petalRI-1, petalRA
 	}
-	sp := sec{ri: ri * s, ro: ro * s, act: on, kids: len(item.Children) > 0, label: label, it: item}
+	sp := sec{ri: ri * s, ro: ro * s, act: on, kids: len(item.Children) > 0, label: label, it: item, icon: icon, logo: item.Logo}
 	if on {
 		sp.halo = 4.5 * s
 	}
 	half := step / 2
 	if len(p.items) == 1 {
 		sp.full = true
+		sp.dh = math.Pi
 	} else {
 		if half > math.Pi/2 {
 			half = math.Pi / 2
@@ -473,6 +469,7 @@ func (p *popup) makeSec(i int, mid, step float64, on bool, s, ctr float64, item 
 		sp.ux0, sp.uy0 = sn, -cs
 		sn, cs = math.Sincos(a1)
 		sp.ux1, sp.uy1 = sn, -cs
+		sp.dh = max(0, (a1-a0)/2)
 	}
 	sn, cs := math.Sincos(mid)
 	sp.mux, sp.muy = sn, -cs
@@ -481,12 +478,12 @@ func (p *popup) makeSec(i int, mid, step float64, on bool, s, ctr float64, item 
 }
 
 // makeCapSec builds one child-ring petal from a capAngles slice.
-func (p *popup) makeCapSec(a0, a1 float64, on bool, s, ctr float64, item Item, label []uint16) sec {
+func (p *popup) makeCapSec(a0, a1 float64, on bool, s, ctr float64, item Item, label []uint16, icon uintptr) sec {
 	ri, ro := childRI, childRO
 	if on {
 		ri, ro = childRI-0.5, childRA
 	}
-	sp := sec{ri: ri * s, ro: ro * s, act: on, child: true, label: label, it: item}
+	sp := sec{ri: ri * s, ro: ro * s, act: on, child: true, label: label, it: item, icon: icon, logo: item.Logo}
 	if on {
 		sp.halo = 4.5 * s
 	}
@@ -498,6 +495,7 @@ func (p *popup) makeCapSec(a0, a1 float64, on bool, s, ctr float64, item Item, l
 	sp.ux0, sp.uy0 = sn, -cs
 	sn, cs = math.Sincos(s1)
 	sp.ux1, sp.uy1 = sn, -cs
+	sp.dh = max(0, (s1-s0)/2)
 	mid := (a0 + a1) / 2
 	sn, cs = math.Sincos(mid)
 	sp.mux, sp.muy = sn, -cs

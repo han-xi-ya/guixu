@@ -10,50 +10,24 @@ import (
 	"time"
 )
 
-// newTestServer 造一个已装好假钟与固定 token 的服务器（不经 Start，专测处理面）。
+// newTestServer 造一个已装好假钟的服务器（不经 Start，专测处理面）。
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	s := New(Config{Port: -1, ShareDir: t.TempDir(), InboxDir: t.TempDir()})
-	s.token = "t3stTok3n"
 	s.now = func() time.Time { return time.Date(2026, 12, 12, 9, 30, 5, 0, time.Local) }
 	return s
 }
 
-func TestAuthGate(t *testing.T) {
+// 2026-12-14 机主裁定去令牌：门禁整件退役，裸访问直接放行（历史 401 三通道
+// 测试随之删除）；路径穿越等引擎侧三道检查不受影响，仍由 api_test 钉着。
+func TestOpenAccess(t *testing.T) {
 	s := newTestServer(t)
 	h := s.handler()
-	tests := []struct {
-		name   string
-		target string
-		header map[string]string
-		cookie string
-		want   int
-	}{
-		{"裸访问被拒", "/api/list?dir=", nil, "", 401},
-		{"无 token 的首页也被拒", "/", nil, "", 401},
-		{"错误 token", "/api/list?token=wrong", nil, "", 401},
-		{"查询参数带 token", "/api/list?token=t3stTok3n", nil, "", 200},
-		{"Bearer 通道", "/api/list", map[string]string{"Authorization": "Bearer t3stTok3n"}, "", 200},
-		{"会话 Cookie 通道", "/api/list", nil, "gxfs_session=t3stTok3n", 200},
-		{"错误 Cookie", "/api/list", nil, "gxfs_session=nope", 401},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := doReq(t, h, "GET", tc.target, tc.header, nil, tc.cookie)
-			if rec.Code != tc.want {
-				t.Fatalf("状态码 = %d, want %d（体：%q）", rec.Code, tc.want, rec.Body.String())
-			}
-		})
-	}
-}
-
-func TestDenyIsAudited(t *testing.T) {
-	s := newTestServer(t)
-	doReq(t, s.handler(), "GET", "/api/list", nil, nil, "")
-	events := s.RecentEvents()
-	if len(events) == 0 || events[len(events)-1].Kind != "deny" ||
-		!strings.Contains(events[len(events)-1].Text, "/api/list") {
-		t.Fatalf("未授权访问应记审计事件，得 %v", events)
+	for _, target := range []string{"/", "/api/list?dir=", "/api/notes"} {
+		rec := doReq(t, h, "GET", target, nil, nil, "")
+		if rec.Code != 200 {
+			t.Fatalf("%s 应放行，得 %d（体：%q）", target, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -69,10 +43,6 @@ func TestIndexServesEmbeddedPage(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "局域网快传") {
 		t.Fatal("内嵌前端缺失")
 	}
-	if c := rec.Header().Get("Set-Cookie"); !strings.Contains(c, "gxfs_session=t3stTok3n") ||
-		!strings.Contains(c, "HttpOnly") {
-		t.Fatalf("首访未签发会话 Cookie：%q", c)
-	}
 }
 
 func TestStatusURLsAssembledByBackend(t *testing.T) {
@@ -85,7 +55,7 @@ func TestStatusURLsAssembledByBackend(t *testing.T) {
 	if len(st.URLs) != 2 {
 		t.Fatalf("HostHints 应去重：%v", st.URLs)
 	}
-	wantPrefix := "http://10.0.0.5:" + strconv.Itoa(st.Port) + "/?token=" + st.Token
+	wantPrefix := "http://10.0.0.5:" + strconv.Itoa(st.Port) + "/"
 	if st.URLs[0] != wantPrefix {
 		t.Fatalf("URL = %q, want %q", st.URLs[0], wantPrefix)
 	}
@@ -145,9 +115,9 @@ func TestLifecycle(t *testing.T) {
 	if err := again.Start(); err != nil {
 		t.Fatalf("释放后重启失败：%v", err)
 	}
-	// 重启换发新 token（一次性会话语义）。
-	if again.Status().Token == st.Token {
-		t.Fatal("重启后 token 未更新")
+	// 重启即换会话：新站照常可访问（无令牌，裸 URL 即达）。
+	if !again.Running() {
+		t.Fatal("重启后未运行")
 	}
 	if err := again.Stop(); err != nil {
 		t.Fatalf("再 Stop: %v", err)

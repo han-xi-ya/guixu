@@ -19,8 +19,6 @@
 package fileshare
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -79,8 +77,7 @@ type Note struct {
 type Status struct {
 	Running       bool
 	Port          int
-	Token         string
-	URLs          []string // 完整访问地址（含 token 查询参数），后端拼好
+	URLs          []string // 完整访问地址，后端拼好
 	ShareDir      string
 	InboxDir      string
 	StartedAt     time.Time
@@ -91,15 +88,6 @@ type Status struct {
 	BytesDown     int64
 	BytesUpText   string // 累计上行体积（后端格式化）
 	BytesDownText string // 累计下行体积（后端格式化）
-}
-
-// newToken 生成 12 位十六进制随机令牌（crypto/rand，失败即启动失败，不降级）。
-func newToken() (string, error) {
-	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("生成访问令牌失败：%w", err)
-	}
-	return hex.EncodeToString(b[:]), nil
 }
 
 // humanBytes 把字节数收成中文界面可直接上屏的体积文案。
