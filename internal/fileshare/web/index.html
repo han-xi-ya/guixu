@@ -35,6 +35,8 @@ h1 small{font-weight:400;color:var(--muted);font-size:12px;margin-left:8px}
 .row .nm{flex:1;min-width:0;overflow-wrap:anywhere}
 .row .dir{font-weight:600}
 .row .meta{color:var(--muted);font-size:12px;white-space:nowrap;text-align:right}
+.row .thumb{flex:none;height:44px;width:44px;object-fit:cover;border-radius:8px;
+  background:var(--soft);cursor:zoom-in}
 button{font:inherit;border:none;border-radius:9px;padding:9px 16px;background:var(--pri);
   color:var(--pri-ink);cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
@@ -51,10 +53,26 @@ textarea{width:100%;min-height:88px;font:inherit;border:1px solid var(--line);bo
 .msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)}
 .empty{color:var(--muted);font-size:13px;padding:14px 4px}
 input[type=file]{display:none}
-.filelabel{display:inline-block}
+.filelabel{display:inline-block;margin-top:10px}
+.donecard{margin-top:10px;border:1px solid var(--ok);border-radius:9px;padding:10px 12px;
+  background:var(--soft)}
+.donecard .okline{color:var(--ok);font-size:13px;overflow-wrap:anywhere}
+.donecard button{margin-top:8px}
+.toast{position:fixed;top:10px;left:50%;transform:translateX(-50%);max-width:92%;z-index:60;
+  background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 14px;
+  font-size:13px;animation:tin .35s ease}
+.toast b{color:var(--ok);font-weight:600;margin-right:6px}
+@keyframes tin{from{opacity:0;transform:translate(-50%,-10px)}to{opacity:1;transform:translate(-50%,0)}}
+.lightbox{position:fixed;top:0;left:0;right:0;bottom:0;z-index:50;display:none;padding:12px;
+  background:rgba(0,0,0,.88);align-items:center;justify-content:center;cursor:zoom-out}
+.lightbox.show{display:flex}
+.lightbox img{max-width:100%;max-height:100%;border-radius:8px}
 @media (max-width:520px){
-  main{padding:10px}
+  main{padding:10px;display:flex;flex-direction:column}
   .row .meta{max-width:42%}
+  #upCard{order:9}
+  #upCard .filelabel, #upCard .filelabel button{display:block;width:100%}
+  #again, #noteSend{display:block;width:100%}
 }
 </style>
 </head>
@@ -70,12 +88,17 @@ input[type=file]{display:none}
 
   <section class="card" id="upCard" hidden>
     <h2>发送到本机</h2>
-    <label class="filelabel"><button type="button" class="ghost" id="pick">选择文件</button></label>
     <input type="file" id="files" multiple>
-    <div style="margin-top:10px"><button id="send" disabled>上传</button></div>
-    <div class="bar" id="bar" hidden><i id="bari"></i></div>
+    <div id="upIdle">
+      <label class="filelabel"><button type="button" id="pick">选择文件</button></label>
+    </div>
     <div class="hint" id="upHint"></div>
+    <div class="bar" id="bar" hidden><i id="bari"></i></div>
     <div class="msg" id="upMsg"></div>
+    <div class="donecard" id="upDone" hidden>
+      <div class="okline" id="upDoneText"></div>
+      <button type="button" id="again">继续发送</button>
+    </div>
   </section>
 
   <section class="card" id="noteCard" hidden>
@@ -86,6 +109,8 @@ input[type=file]{display:none}
     <div id="notes"></div>
   </section>
 </main>
+<div class="toast" id="toast" hidden><b>✓</b>目录已更新</div>
+<div class="lightbox" id="lightbox"><img id="lightboxImg" alt=""></div>
 <script>
 "use strict";
 var token = new URLSearchParams(location.search).get("token") || "";
@@ -102,7 +127,15 @@ function fmt(n){
   while (n >= 1000 && i < u.length-1){ n /= 1000; i++; }
   return n.toFixed(1) + " " + u[i];
 }
+var IMG_EXT = /\.(jpe?g|png|gif|webp|bmp)$/i;
+function entriesSig(d){
+  return (d.entries || []).map(function(it){
+    return it.path + "@" + (it.dir ? "d" : it.size);
+  }).join(";");
+}
+
 var cur = "";
+var listReady = false, listSig = "";
 function loadList(dir){
   cur = dir || "";
   fetch(api("api/list", {dir: cur})).then(function(r){
@@ -133,11 +166,16 @@ function crumb(dir){
 function render(d){
   crumb(d.dir);
   var box = document.getElementById("list");
+  listReady = true;
+  listSig = entriesSig(d);
   if (!d.entries.length){ box.innerHTML = '<div class="empty">这个目录还是空的。</div>'; return; }
   var rows = d.entries.map(function(it){
     var href = it.dir ? "javascript:void 0" : api("api/download", {path: it.path}).href;
     var meta = it.dir ? "目录" : fmt(it.size) + "<br>" + it.timeText;
+    var thumb = (!it.dir && IMG_EXT.test(it.name))
+      ? '<img class="thumb" loading="lazy" alt="" src="' + href + '">' : "";
     return '<a class="row" href="' + href + '"' + (it.dir ? ' data-dir="' + esc(it.path) + '"' : "") + '>' +
+      thumb +
       '<span class="nm' + (it.dir ? " dir" : "") + '">' + (it.dir ? "📁 " : "") + esc(it.name) + "</span>" +
       '<span class="meta">' + meta + "</span></a>";
   });
@@ -145,47 +183,111 @@ function render(d){
   box.querySelectorAll("[data-dir]").forEach(function(a){
     a.onclick = function(){ loadList(a.getAttribute("data-dir")); };
   });
+  box.querySelectorAll(".thumb").forEach(function(img){
+    img.onclick = function(e){ e.preventDefault(); openBox(img.getAttribute("src")); };
+  });
 }
-document.getElementById("pick").onclick = function(){ document.getElementById("files").click(); };
-document.getElementById("files").onchange = function(){
-  var fs = this.files, btn = document.getElementById("send");
-  var hint = document.getElementById("upHint");
-  if (!fs.length){ btn.disabled = true; hint.textContent = ""; return; }
-  var total = 0;
-  for (var i = 0; i < fs.length; i++) total += fs[i].size;
-  btn.disabled = false;
-  hint.textContent = "已选 " + fs.length + " 个文件 · 共 " + fmt(total) + " · 单文件上限 " + maxText;
-};
-var maxText = "";
-document.getElementById("send").onclick = function(){
-  var fs = document.getElementById("files").files;
-  if (!fs.length) return;
+
+var toastTimer = null;
+function flashUpdated(){
+  var t = document.getElementById("toast");
+  t.hidden = false;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ t.hidden = true; toastTimer = null; }, 2600);
+}
+setInterval(function(){
+  if (document.hidden || !listReady) return;
+  fetch(api("api/list", {dir: cur})).then(function(r){
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(d){
+    if (entriesSig(d) !== listSig){ render(d); flashUpdated(); }
+  }).catch(function(){});
+}, 5000);
+
+function openBox(src){
+  document.getElementById("lightboxImg").src = src;
+  document.getElementById("lightbox").classList.add("show");
+}
+function closeBox(){
+  document.getElementById("lightbox").classList.remove("show");
+  document.getElementById("lightboxImg").removeAttribute("src");
+}
+document.getElementById("lightbox").onclick = closeBox;
+document.addEventListener("keydown", function(e){ if (e.key === "Escape") closeBox(); });
+
+var uploadOn = false, uploading = false;
+var maxText = "", idleHint = "";
+function setUpHint(t){ document.getElementById("upHint").textContent = t; }
+function resumeIdle(){
+  uploading = false;
+  document.getElementById("upIdle").hidden = false;
+  document.getElementById("pick").disabled = false;
+  if (idleHint) setUpHint(idleHint);
+}
+function startUpload(files){
+  if (uploading || !files.length) return;
+  uploading = true;
+  var i, total = 0;
+  for (i = 0; i < files.length; i++) total += files[i].size;
+  document.getElementById("upIdle").hidden = true;
+  document.getElementById("upDone").hidden = true;
+  var msg = document.getElementById("upMsg"); msg.className = "msg"; msg.textContent = "";
+  var bar = document.getElementById("bar"), bi = document.getElementById("bari");
+  bar.hidden = false; bi.style.width = "0%";
+  setUpHint("正在上传 " + files.length + " 个文件 · 共 " + fmt(total) + " · 单文件上限 " + maxText);
   var fd = new FormData();
-  for (var i = 0; i < fs.length; i++) fd.append("file", fs[i], fs[i].name);
-  var xhr = new XMLHttpRequest(), bar = document.getElementById("bar"), bi = document.getElementById("bari");
-  var msg = document.getElementById("upMsg");
-  this.disabled = true; bar.hidden = false; bi.style.width = "0%"; msg.textContent = "";
+  for (i = 0; i < files.length; i++) fd.append("file", files[i], files[i].name || ("粘贴文件" + (i + 1)));
+  var xhr = new XMLHttpRequest();
   xhr.open("POST", api("api/upload").href);
   xhr.upload.onprogress = function(e){ if (e.lengthComputable) bi.style.width = (e.loaded * 100 / e.total).toFixed(1) + "%"; };
   xhr.onload = function(){
+    bar.hidden = true;
     var body = {};
     try { body = JSON.parse(xhr.responseText); } catch (e) { body = {error: xhr.responseText}; }
     if (xhr.status === 200 && body.saved){
-      msg.className = "msg ok";
-      msg.textContent = "已收到 " + body.saved.length + " 个文件：" + body.saved.map(function(f){ return f.name; }).join("、");
       document.getElementById("files").value = "";
-      document.getElementById("send").disabled = true;
-      document.getElementById("upHint").textContent = "";
+      document.getElementById("upDoneText").textContent =
+        "已收到 " + body.saved.length + " 个文件：" + body.saved.map(function(f){ return f.name; }).join("、");
+      document.getElementById("upDone").hidden = false;
+      document.getElementById("pick").textContent = "再选一批";
+      resumeIdle();
+      loadList(cur);
     } else {
-      msg.className = "msg bad";
       var extra = body.saved && body.saved.length ? "（已先收到 " + body.saved.length + " 个）" : "";
+      msg.className = "msg bad";
       msg.textContent = "上传失败：" + (body.error || xhr.responseText || ("HTTP " + xhr.status)) + extra;
+      resumeIdle();
     }
-    bar.hidden = true;
   };
-  xhr.onerror = function(){ msg.className = "msg bad"; msg.textContent = "上传中断：网络错误"; bar.hidden = true; document.getElementById("send").disabled = false; };
+  xhr.onerror = function(){
+    bar.hidden = true;
+    msg.className = "msg bad";
+    msg.textContent = "上传中断：网络错误";
+    resumeIdle();
+  };
   xhr.send(fd);
+}
+document.getElementById("pick").onclick = function(){ document.getElementById("files").click(); };
+document.getElementById("again").onclick = function(){
+  document.getElementById("upDone").hidden = true;
+  document.getElementById("files").click();
 };
+document.getElementById("files").onchange = function(){
+  var fs = this.files, arr = [], i;
+  for (i = 0; i < fs.length; i++) arr.push(fs[i]);
+  startUpload(arr);
+};
+document.addEventListener("paste", function(e){
+  if (!uploadOn) return;
+  var fl = e.clipboardData && e.clipboardData.files;
+  if (!fl || !fl.length) return;
+  e.preventDefault();
+  if (uploading){ setUpHint("正在上传，请稍候再粘贴。"); return; }
+  var arr = [], i;
+  for (i = 0; i < fl.length; i++) arr.push(fl[i]);
+  startUpload(arr);
+});
 function loadNotes(){
   fetch(api("api/notes")).then(function(r){ return r.json(); }).then(function(d){
     var box = document.getElementById("notes");
@@ -218,7 +320,12 @@ fetch(api("api/info")).then(function(r){
 }).then(function(d){
   document.getElementById("share").textContent = "分享 · " + d.shareName;
   maxText = d.maxUploadText;
-  if (d.upload) document.getElementById("upCard").hidden = false;
+  if (d.upload){
+    document.getElementById("upCard").hidden = false;
+    uploadOn = true;
+    idleHint = "选完自动开始上传 · 也可以直接粘贴图片 / 截图 / 文件 · 单文件上限 " + maxText;
+    setUpHint(idleHint);
+  }
   if (d.note){ document.getElementById("noteCard").hidden = false; noteOn = true; loadNotes(); }
   loadList("");
 }).catch(function(e){ fail(e); });
