@@ -75,6 +75,8 @@ type popup struct {
 	pinned, entered           int
 	cancel                    bool
 	hover                     int    // sector index + 1; zero means no selection
+	hoverPrev                 int    // 上一个激活瓣（回落动画用）
+	hoverT0                   uint64 // GetTickCount64 at hover change
 	animT0                    uint64 // GetTickCount64 at child-ring expand
 	selected                  func()
 }
@@ -310,7 +312,24 @@ func (p *popup) hit(x, y int) (main, child int, cancel bool) {
 const (
 	releaseTimer = 9  // group timers use slots 1..8
 	animTimer    = 10 // child-ring expand animation tick
+	hoverTimer   = 11 // active-petal grow/shrink animation tick
 )
+
+// hoverEase 是激活瓣外扩的 0..1 缓动进度（90ms）。
+func (p *popup) hoverEase() float64 {
+	if p.hoverT0 == 0 {
+		return 1
+	}
+	tk, _, _ := popKernel.NewProc("GetTickCount64").Call()
+	t := float64(int64(tk)-int64(p.hoverT0)) / 90
+	switch {
+	case t >= 1:
+		return 1
+	case t <= 0:
+		return 0
+	}
+	return 1 - math.Pow(1-t, 3)
+}
 
 // expandAnim 启动子环展开过渡：16ms 心跳重绘直到 140ms 走完。
 func (p *popup) expandAnim(h uintptr) {
@@ -363,6 +382,12 @@ func (p *popup) move(h uintptr, x, y int) {
 	if main == p.hover && child == p.childHover && cancel == p.cancel {
 		return
 	}
+	if main != p.hover {
+		p.hoverPrev = p.hover
+		tk, _, _ := popKernel.NewProc("GetTickCount64").Call()
+		p.hoverT0 = uint64(tk)
+		popUser.NewProc("SetTimer").Call(h, hoverTimer, 16, 0)
+	}
 	p.hover, p.childHover, p.cancel = main, child, cancel
 	popUser.NewProc("InvalidateRect").Call(h, 0, 0)
 }
@@ -391,6 +416,14 @@ func popProc(h, msg, w, l uintptr) uintptr {
 					popUser.NewProc("InvalidateRect").Call(h, 0, 0)
 				} else {
 					popUser.NewProc("KillTimer").Call(h, animTimer)
+				}
+				return 0
+			}
+			if w == hoverTimer {
+				if p.hoverEase() < 1 {
+					popUser.NewProc("InvalidateRect").Call(h, 0, 0)
+				} else {
+					popUser.NewProc("KillTimer").Call(h, hoverTimer)
 				}
 				return 0
 			}

@@ -17,10 +17,11 @@ func bitmapInfo(n int) wheelBitmapInfo {
 }
 
 func paintWheel(dc uintptr, p *popup) {
-	// Bound the offscreen surface on very high DPI displays, where a native
-	// device pixel is already smaller than a design pixel.
 	size := p.size
-	if size > 1024 {
+	// GDI+ 已按解析边缘抗锯齿，2× 超采样只会把每帧成本翻四倍（640 盘
+	// 1280² 软渲染约 20ms），动画期间重绘排队即闪烁——直通 1× 绘制。
+	// 色键边界由 discPx 硬底承担，AA 边缘不会混入键色。
+	if gpUsable || size > 1024 {
 		drawWheel(dc, p, size)
 		return
 	}
