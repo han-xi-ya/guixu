@@ -21,6 +21,7 @@ type nativeTriggerFixture struct {
 	h      uintptr
 	ack    chan bool
 	events chan replayEvent
+	states chan bool
 }
 
 var nativeFixtures sync.Map
@@ -32,6 +33,13 @@ var fixtureProc = syscall.NewCallback(func(h, m, w, l uintptr) uintptr {
 			consumed := f.g.handle(replayEvent{msg: w, point: triggerPoint{int32(int16(l)), int32(int16(l >> 16))}}, time.Now())
 			f.g.updateTimer()
 			f.ack <- consumed
+		}
+		return 0
+	}
+	if m == fixtureMouseMessage+1 {
+		if state, ok := nativeFixtures.Load(h); ok {
+			f := state.(*nativeTriggerFixture)
+			f.states <- f.g.stopping
 		}
 		return 0
 	}
@@ -48,7 +56,7 @@ var registerFixture = sync.OnceValue(func() error {
 })
 
 func newNativeFixture() *nativeTriggerFixture {
-	return &nativeTriggerFixture{ack: make(chan bool, 8), events: make(chan replayEvent, 32)}
+	return &nativeTriggerFixture{ack: make(chan bool, 8), events: make(chan replayEvent, 32), states: make(chan bool, 8)}
 }
 
 func (f *nativeTriggerFixture) install(g *triggerGesture) (func(), error) {
@@ -68,7 +76,7 @@ func (f *nativeTriggerFixture) install(g *triggerGesture) (func(), error) {
 	}, nil
 }
 
-func (f *nativeTriggerFixture) inject(e replayEvent) { f.events <- e }
+func (f *nativeTriggerFixture) inject(e replayEvent) bool { f.events <- e; return true }
 
 func (f *nativeTriggerFixture) right(t *testing.T, down bool) {
 	t.Helper()
@@ -86,6 +94,20 @@ func (f *nativeTriggerFixture) right(t *testing.T, down bool) {
 		}
 	case <-time.After(time.Second):
 		t.Fatalf("native loop did not process input: %s", Diag())
+	}
+}
+
+func (f *nativeTriggerFixture) stopping(t *testing.T) bool {
+	t.Helper()
+	if ok, _, _ := popUser.NewProc("PostMessageW").Call(f.h, fixtureMouseMessage+1, 0, 0); ok == 0 {
+		t.Fatal("native fixture closed before replay drained")
+	}
+	select {
+	case stopped := <-f.states:
+		return stopped
+	case <-time.After(time.Second):
+		t.Fatal("native stop stopped pumping messages")
+		return false
 	}
 }
 

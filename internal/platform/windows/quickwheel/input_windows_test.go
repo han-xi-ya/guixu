@@ -13,7 +13,7 @@ func TestMouseReplayWin32Encoding(t *testing.T) {
 	}{
 		{"right down", triggerDown, 0, 8, 0},
 		{"right up", triggerUp, 0, 16, 0},
-		{"move", triggerMove, 0, 0, 0},
+		{"move", triggerMove, 0, 0xc001, 0},
 		{"left down in chord", 0x0201, 0, 2, 0},
 		{"left up in chord", 0x0202, 0, 4, 0},
 		{"middle down", 0x0207, 0, 0x20, 0},
@@ -25,7 +25,7 @@ func TestMouseReplayWin32Encoding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := encodeMouse(replayEvent{tc.msg, triggerPoint{-1920, -1080}, tc.data}, -1920, -1080, 3840, 2160)
-			if in.flags != 0xc001|tc.flags || in.data != tc.wantData || in.extra != injectTag || in.typ != 0 {
+			if in.flags != tc.flags || in.data != tc.wantData || in.extra != injectTag || in.typ != 0 {
 				t.Fatalf("invalid Win32 replay: %+v", in)
 			}
 			if in.x != 0 || in.y != 0 {
@@ -36,7 +36,7 @@ func TestMouseReplayWin32Encoding(t *testing.T) {
 			}
 		})
 	}
-	in := encodeMouse(replayEvent{point: triggerPoint{1919, 1079}}, -1920, -1080, 3840, 2160)
+	in := encodeMouse(replayEvent{msg: triggerMove, point: triggerPoint{1919, 1079}}, -1920, -1080, 3840, 2160)
 	if in.x != 65535 || in.y != 65535 {
 		t.Fatalf("virtual-desktop far edge shifted: %d,%d", in.x, in.y)
 	}

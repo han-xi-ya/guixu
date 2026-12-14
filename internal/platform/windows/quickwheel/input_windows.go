@@ -11,10 +11,12 @@ type nativeMouseInput struct {
 }
 
 func encodeMouse(e replayEvent, vx, vy, width, height int32) nativeMouseInput {
-	in := nativeMouseInput{extra: injectTag, flags: 0x8000 | 0x4000 | 1} // ABSOLUTE | VIRTUALDESK | MOVE
-	in.x = int32(max(0, min(65535, (int64(e.point.x)-int64(vx))*65535/(int64(width)-1))))
-	in.y = int32(max(0, min(65535, (int64(e.point.y)-int64(vy))*65535/(int64(height)-1))))
+	in := nativeMouseInput{extra: injectTag}
 	switch e.msg {
+	case triggerMove:
+		in.flags = 0x8000 | 0x4000 | 1 // ABSOLUTE | VIRTUALDESK | MOVE
+		in.x = int32(max(0, min(65535, (int64(e.point.x)-int64(vx))*65535/(int64(width)-1))))
+		in.y = int32(max(0, min(65535, (int64(e.point.y)-int64(vy))*65535/(int64(height)-1))))
 	case 0x0201:
 		in.flags |= 2 // LEFTDOWN
 	case 0x0202:
@@ -44,20 +46,27 @@ func encodeMouse(e replayEvent, vx, vy, width, height int32) nativeMouseInput {
 }
 
 // Only the replay worker calls SendInput; never a low-level hook callback.
-func injectMouse(e replayEvent) {
-	vx, _, _ := triggerMetric.Call(76)
-	vy, _, _ := triggerMetric.Call(77)
-	vw, _, _ := triggerMetric.Call(78)
-	vh, _, _ := triggerMetric.Call(79)
-	if int32(vw) < 2 || int32(vh) < 2 {
-		injectFail.Add(1)
-		return
+func injectMouse(e replayEvent) bool {
+	var in nativeMouseInput
+	if e.msg == triggerMove {
+		vx, _, _ := triggerMetric.Call(76)
+		vy, _, _ := triggerMetric.Call(77)
+		vw, _, _ := triggerMetric.Call(78)
+		vh, _, _ := triggerMetric.Call(79)
+		if int32(vw) < 2 || int32(vh) < 2 {
+			injectFail.Add(1)
+			return false
+		}
+		in = encodeMouse(e, int32(vx), int32(vy), int32(vw), int32(vh))
+	} else {
+		// Button and wheel replay must not relocate the real pointer.
+		in = encodeMouse(e, 0, 0, 0, 0)
 	}
-	in := encodeMouse(e, int32(vx), int32(vy), int32(vw), int32(vh))
 	r, _, _ := triggerSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
 	if r != 1 {
 		injectFail.Add(1)
 	} else {
 		diagInjects.Add(1)
 	}
+	return r == 1
 }

@@ -3,6 +3,7 @@ package quickwheel
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,8 @@ var (
 	triggerNext      = triggerUser32.NewProc("CallNextHookEx")
 	triggerPeek      = triggerUser32.NewProc("PeekMessageW")
 	triggerGet       = triggerUser32.NewProc("GetMessageW")
+	triggerTranslate = triggerUser32.NewProc("TranslateMessage")
+	triggerDispatch  = triggerUser32.NewProc("DispatchMessageW")
 	triggerPost      = triggerUser32.NewProc("PostThreadMessageW")
 	triggerSetTimer  = triggerUser32.NewProc("SetTimer")
 	triggerKillTimer = triggerUser32.NewProc("KillTimer")
@@ -42,12 +45,16 @@ var injectFail atomic.Int64
 
 // 钩子实况计数（诊断面）：事件是否真的进了状态机、循环是否活着。
 var (
-	diagDowns    atomic.Int64
-	diagUps      atomic.Int64
-	diagFires    atomic.Int64
-	diagInjects  atomic.Int64
-	diagLoop     atomic.Int64 // 1 = 钩子线程消息循环在跑
-	diagLoopExit atomic.Int64 // 0=正常停止 1=WM_QUIT -1=GetMessage 失败 -2=SetTimer 失败
+	diagDowns         atomic.Int64
+	diagUps           atomic.Int64
+	diagFires         atomic.Int64
+	diagInjects       atomic.Int64
+	diagLoop          atomic.Int64 // 1 = 钩子线程消息循环在跑
+	diagLoopExit      atomic.Int64 // 0=正常停止 1=WM_QUIT -1=GetMessage 失败 -2=SetTimer 失败
+	diagReplayFailure atomic.Int32
+	diagReplayDropped atomic.Int64
+	diagReplayStuck   atomic.Int64
+	activeReplay      atomic.Pointer[replayQueue]
 )
 
 // Diag 返回钩子一行实况，轮盘页直接可见。
@@ -67,8 +74,23 @@ func Diag() string {
 			exit = fmt.Sprintf("·退出原因:消息循环=%d", r)
 		}
 	}
-	return fmt.Sprintf("钩子按下 %d · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 循环 %s%s",
-		diagDowns.Load(), diagUps.Load(), diagFires.Load(), diagInjects.Load(), injectFail.Load(), live, exit)
+	pending := int64(0)
+	if q := activeReplay.Load(); q != nil {
+		pending = q.count.Load()
+	}
+	replay := "正常"
+	switch diagReplayFailure.Load() {
+	case replayFull:
+		replay = "队列已满，轮盘暂停、鼠标放行；关闭再开启轮盘重试"
+	case replayExpired:
+		replay = "回放超时，轮盘暂停、鼠标放行；关闭再开启轮盘重试"
+	case replayStopTimeout:
+		replay = "关停超时，原生调用未结束"
+	case replayRejected:
+		replay = "系统拒绝注入，轮盘暂停、鼠标放行；关闭再开启轮盘重试"
+	}
+	return fmt.Sprintf("钩子按下 %d · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 循环 %s%s · 回放排队 %d · %s · 取消 %d · 关停超时 %d",
+		diagDowns.Load(), diagUps.Load(), diagFires.Load(), diagInjects.Load(), injectFail.Load(), live, exit, pending, replay, diagReplayDropped.Load(), diagReplayStuck.Load())
 }
 
 type triggerPoint struct{ x, y int32 }
@@ -85,6 +107,7 @@ type triggerGesture struct {
 	timer    uintptr // thread timer; native hook thread only
 	replay   func(replayEvent)
 	queue    *replayQueue
+	stopping bool
 }
 
 // All gesture state is owned by the thread that installed WH_MOUSE_LL.
@@ -173,14 +196,37 @@ func (g *triggerGesture) emit(msg uintptr, point triggerPoint) {
 // The replayed drag includes its MOVE events and any intervening buttons or
 // wheel events. None may overtake a queued DOWN or the previous gesture's UP.
 func (g *triggerGesture) handle(e replayEvent, now time.Time) bool {
-	if !g.pending && g.queue != nil && g.queue.count.Load() != 0 {
-		g.replay(e)
-		return true
+	if g.stopping || (g.queue != nil && !g.queue.healthy(now)) {
+		if g.stopping && g.queue != nil && g.queue.healthy(now) && g.queue.count.Load() != 0 {
+			g.replay(e)
+			if g.queue.failure.Load() == 0 {
+				return true
+			}
+		}
+		g.queue.notePassedRelease(e)
+		g.releaseState()
+		return false
 	}
-	consume := g.input(e.msg, e.point, now)
-	if !consume && g.pending && g.replayed {
+	consume := false
+	if !g.pending && e.msg != triggerDown && g.queue != nil && g.queue.count.Load() != 0 {
 		g.replay(e)
-		return true
+		consume = true
+	} else {
+		consume = g.input(e.msg, e.point, now)
+		if !consume && ((g.pending && g.replayed) || (g.queue != nil && g.queue.count.Load() != 0)) {
+			g.replay(e)
+			consume = true
+		}
+	}
+	if g.queue != nil {
+		if g.queue.failure.Load() != 0 {
+			g.releaseState()
+			g.queue.notePassedRelease(e)
+			return false
+		}
+		if !consume {
+			g.queue.notePassedRelease(e)
+		}
 	}
 	return consume
 }
@@ -195,6 +241,10 @@ func (g *triggerGesture) replayDown() {
 
 func (g *triggerGesture) fire(now time.Time) bool {
 	if g.deadline.IsZero() || now.Before(g.deadline) {
+		return false
+	}
+	if g.queue != nil && !g.queue.healthy(now) {
+		g.releaseState()
 		return false
 	}
 	g.deadline, g.fired = time.Time{}, true
@@ -368,7 +418,7 @@ func installTriggerHook(*triggerGesture) (func(), error) {
 
 // The native binding is replaceable by a message-only test window; gesture
 // handling, timers, popup handoff and shutdown still use this one message loop.
-func startTrigger(show func(int, int), install func(*triggerGesture) (func(), error), inject func(replayEvent)) (func(), error) {
+func startTrigger(show func(int, int), install func(*triggerGesture) (func(), error), inject func(replayEvent) bool) (func(), error) {
 	if show == nil {
 		return nil, errors.New("quickwheel: missing show callback")
 	}
@@ -391,9 +441,25 @@ func startTrigger(show func(int, int), install func(*triggerGesture) (func(), er
 			return
 		}
 		defer triggerActive.Store(nil)
+		if previous := activeReplay.Load(); previous != nil {
+			select {
+			case <-previous.done:
+			default:
+				ready <- errors.New("quickwheel: 前一回放线程仍未结束，暂不能重新启用")
+				return
+			}
+		}
 		replay := newReplayQueue(inject)
+		activeReplay.Store(replay)
 		g.replay, g.queue = replay.enqueue, replay
-		defer replay.close() // registered before Unhook: native callbacks stop first
+		defer func() { // Unhook is registered later and runs before this join.
+			if replay.close() {
+				activeReplay.CompareAndSwap(replay, nil)
+			} else {
+				diagReplayStuck.Add(1)
+				fmt.Fprintln(os.Stderr, "guixu: 轮盘输入回放关停超过 500ms；原生调用仍未结束")
+			}
+		}()
 		remove, err := install(g)
 		if err != nil {
 			ready <- err
@@ -410,8 +476,15 @@ func startTrigger(show func(int, int), install func(*triggerGesture) (func(), er
 			}
 		}()
 		diagLoopExit.Store(0)
+		diagReplayFailure.Store(0)
 		diagLoop.Store(1)
 		defer diagLoop.Store(0)
+		var stopTimer uintptr
+		defer func() {
+			if stopTimer != 0 {
+				triggerKillTimer.Call(0, stopTimer)
+			}
+		}()
 		ready <- nil
 		for {
 			r, _, _ := triggerGet.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
@@ -423,8 +496,38 @@ func startTrigger(show func(int, int), install func(*triggerGesture) (func(), er
 				}
 				return
 			}
-			if msg.message == 0x0113 && msg.wParam == g.timer && g.fire(time.Now()) { // WM_TIMER
+			if msg.message == 0x8000+72 {
+				g.stopping = true
+				replay.stopBy = time.Now().Add(replayStopWait)
+				if g.pending && !g.fired {
+					g.replayDown()
+				}
+				g.releaseState()
 				g.updateTimer()
+				if replay.count.Load() == 0 || !replay.healthy(time.Now()) {
+					return
+				}
+				stopTimer, _, _ = triggerSetTimer.Call(0, 0, 10, 0)
+				if stopTimer == 0 {
+					replay.mu.Lock()
+					replay.failLocked(replayStopTimeout)
+					replay.mu.Unlock()
+					return
+				}
+				continue
+			}
+			if msg.message == 0x0113 && stopTimer != 0 && msg.wParam == stopTimer {
+				if replay.count.Load() == 0 || !replay.healthy(time.Now()) {
+					return
+				}
+				continue
+			}
+			if msg.message == 0x0113 && msg.wParam == g.timer { // WM_TIMER
+				fired := g.fire(time.Now())
+				g.updateTimer()
+				if !fired {
+					continue
+				}
 				s := &wheelStroke{last: g.origin, msg: wheelStrokeMove}
 				if currentStroke.CompareAndSwap(nil, s) {
 					g.stroke = s
@@ -438,8 +541,8 @@ func startTrigger(show func(int, int), install func(*triggerGesture) (func(), er
 					g.replayDown()
 				}
 			}
-			triggerUser32.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&msg)))
-			triggerUser32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&msg)))
+			triggerTranslate.Call(uintptr(unsafe.Pointer(&msg)))
+			triggerDispatch.Call(uintptr(unsafe.Pointer(&msg)))
 		}
 	}()
 	if err := <-ready; err != nil {
@@ -452,7 +555,7 @@ func startTrigger(show func(int, int), install func(*triggerGesture) (func(), er
 			return
 		default:
 		}
-		triggerPost.Call(uintptr(thread), 0x12, 0, 0) // WM_QUIT wakes GetMessage
+		triggerPost.Call(uintptr(thread), 0x8000+72, 0, 0) // drain while the native loop keeps pumping
 		<-done
 	}), nil
 }
