@@ -156,7 +156,7 @@ func TestPopupNativeWindow(t *testing.T) {
 }
 
 // 悬空命中回归（机主实测"移动到分组先弹出瞬间收回"）：展开态下
-// 父瓣、冷隙、子环必须一路有归属，只有越过 244 才判取消。
+// 父瓣、冷隙、子环必须一路有归属，只有越过 251 才判取消。
 func TestFloatingHitKeepsParentAcrossGap(t *testing.T) {
 	p := &popup{size: 512, open: 3}
 	p.items = make([]Item, 6)
@@ -179,9 +179,9 @@ func TestFloatingHitKeepsParentAcrossGap(t *testing.T) {
 			t.Errorf("%s: hit(%d,%d)=(%d,%d,%v), want (%d,%d,false)", tc.name, x, y, m, c, cancel, tc.main, tc.child)
 		}
 	}
-	x, y := at(250)
+	x, y := at(252)
 	if _, _, cancel := p.hit(x, y); !cancel {
-		t.Error("越过 244 应判取消")
+		t.Error("越过 251 应判取消")
 	}
 }
 
@@ -195,8 +195,8 @@ func TestWideCapHitAcrossNorth(t *testing.T) {
 	}{
 		{140, 90, 1, 2, false},  // child overhangs the neighboring main wedge
 		{256, 256, 0, 0, false}, // hub
-		{256, 12, 0, 0, false},  // cancel buffer
-		{256, 11, 0, 0, true},
+		{256, 6, 0, 0, false},   // 子环外缘与取消线之间的缓冲
+		{256, 4, 0, 0, true},
 		{256, 460, 0, 0, false}, // same radius as a child, outside its arc
 	} {
 		main, child, cancel := p.hit(tc.x, tc.y)

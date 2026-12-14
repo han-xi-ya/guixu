@@ -154,10 +154,10 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		h, _, _ := popGDI.NewProc("CreateFontW").Call(uintptr(-px(float64(height))), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(face)))
 		return h
 	}
-	font := makeFont(13, 500, wheelFace)
-	symbol := makeFont(21, 400, symbolFace)
-	title := makeFont(16, 600, wheelFace)
-	caption := makeFont(13, 500, wheelFace)
+	font := makeFont(15, 500, wheelFace)
+	symbol := makeFont(24, 400, symbolFace)
+	title := makeFont(18, 600, wheelFace)
+	caption := makeFont(14, 500, wheelFace)
 	defer func() {
 		popGDI.NewProc("RestoreDC").Call(dc, save)
 		for _, h := range [...]uintptr{font, symbol, title, caption} {
@@ -208,7 +208,7 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		n := len(p.items[i].Children)
 		start, _ := capAngles(i, n, 0, len(p.items))
 		_, end := capAngles(i, n, n-1, len(p.items))
-		bandPx(start, end, 171, 171+70*e, ref(c.rim))
+		bandPx(start, end, 169, 169+80*e, ref(c.rim))
 	}
 
 	// ── 扇区清单（形状与文字两轮共用）
@@ -227,7 +227,7 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		n := len(p.items[i].Children)
 		for j := range n {
 			a, b := capAngles(i, n, j, len(p.items))
-			tiles = append(tiles, tileSpec{a, b, 173, 173 + 65*e, .019,
+			tiles = append(tiles, tileSpec{a, b, 171, 171 + 75*e, .017,
 				j+1 == p.childHover, e > 0.55, false,
 				p.childLabels[i][j], p.childIcons[i][j], p.items[i].Children[j]})
 		}
@@ -386,8 +386,31 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		if len(label) == 0 {
 			return
 		}
-		box := popRect{pt.x - px(half), pt.y - px(11), pt.x + px(half), pt.y + px(11)}
+		box := popRect{pt.x - px(half), pt.y - px(12), pt.x + px(half), pt.y + px(12)}
 		wheelText.Call(dc, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)), uintptr(unsafe.Pointer(&box)), 0x8825)
+	}
+	// textWith：先量宽——超出扇区预算就按比值缩字号（下限 10 设计像素），
+	// 仍放不下由 DT_END_ELLIPSIS 截断，杜绝顶穿边缘。
+	textWith := func(pt wheelPoint, half float64, label []uint16, base int32, back uintptr) {
+		if len(label) == 0 {
+			return
+		}
+		var sz struct{ x, y int32 }
+		popGDI.NewProc("GetTextExtentPoint32W").Call(dc, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)), uintptr(unsafe.Pointer(&sz)))
+		var tmp uintptr
+		if budget := int32(px(half * 2)); sz.x > budget && sz.x > 0 {
+			h := int32(float64(base) * float64(budget) / float64(sz.x))
+			if h < 11 {
+				h = 11
+			}
+			tmp = makeFont(h, 500, wheelFace)
+			wheelSelect.Call(dc, tmp)
+		}
+		text(pt, half, label)
+		if tmp != 0 {
+			wheelSelect.Call(dc, back)
+			popGDI.NewProc("DeleteObject").Call(tmp)
+		}
 	}
 	for _, t := range tiles {
 		if !t.ink {
@@ -395,9 +418,10 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		}
 		pt := point((t.a+t.b)/2, (t.ri+t.ro)/2)
 		child := t.ri > 170
+		labelBase := int32(15)
 		iconY, labelY, iconSize := -10.0, 12.0, 24.0
 		if child {
-			iconY, labelY, iconSize = -11, 13, 21
+			iconY, labelY, iconSize = -12, 14, 23
 		}
 		if t.icon != 0 {
 			side := px(iconSize)
@@ -413,19 +437,17 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		pt.y += px(labelY)
 		half := min((t.ro-t.ri)/2+4, (t.ri+t.ro)/2*math.Sin(min((t.b-t.a)/2-t.pad, math.Pi/2))-3)
 		if child {
-			s, co := math.Sincos((t.a + t.b) / 2)
-			x, y := (t.ri+t.ro)/2*s, -(t.ri+t.ro)/2*co+labelY
-			s0, c0 := math.Sincos(t.a + t.pad)
-			s1, c1 := math.Sincos(t.b - t.pad)
+			// 沿弦向（切向）扫描可用半宽：横向扫描在斜向扇区会算出零宽，
+			// 长标签直接消失。极坐标下偏移 w 对应角增量 atan2(w, rt)。
+			m := (t.a + t.b) / 2
+			rt := (t.ri+t.ro)/2 + labelY
 			room := func(dir float64) float64 {
-				for w := 45.0; w > 0; w-- {
-					u := x + dir*w
-					near := max(0.0, math.Abs(y)-7)
-					far := math.Abs(y) + 7
-					if u*u+near*near >= (t.ri+4)*(t.ri+4) && u*u+far*far <= (t.ro-5)*(t.ro-5) &&
-						u*c1-y*s1-7*math.Abs(s1) >= 4 && -u*c0+y*s0-7*math.Abs(s0) >= 4 {
-						return w
+				for w := 60.0; w > 0; w-- {
+					ang := m + dir*math.Atan2(w, rt)
+					if math.Hypot(rt, w) > t.ro-6 || ang < t.a+t.pad+.05 || ang > t.b-t.pad-.05 {
+						continue
 					}
+					return w
 				}
 				return 0
 			}
@@ -433,9 +455,9 @@ func drawWheel(dc uintptr, p *popup, size int) {
 			pt.x += px((right - left) / 2)
 			half = (left + right) / 2
 		}
-		text(pt, half, t.label)
+		textWith(pt, half, t.label, labelBase, font)
 	}
-	label := []uint16{'快', '捷', '轮', '盘'}
+	label := []uint16{0x5FEB, 0x6377, 0x8F6E, 0x76D8} // 快捷轮盘
 	hint := []uint16{'移', '向', '条', '目', '选', '择'}
 	actionHint := func(item Item) []uint16 {
 		if item.Run == nil {
@@ -457,12 +479,12 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		}
 	}
 	wheelSelect.Call(dc, title)
-	text(point(0, 11), 54, label)
+	textWith(point(0, 11), 54, label, 18, title)
 	wheelSelect.Call(dc, caption)
 	ink := c.accent
 	if p.cancel {
 		ink = c.warn
 	}
 	popGDI.NewProc("SetTextColor").Call(dc, ref(ink))
-	text(point(math.Pi, 15), 50, hint)
+	textWith(point(math.Pi, 15), 50, hint, 14, caption)
 }

@@ -275,7 +275,7 @@ func appIcon(path string) uintptr {
 // capAngles returns unwrapped clockwise radians from twelve o'clock.
 func capAngles(parent, count, slot, total int) (float64, float64) {
 	step := 2 * math.Pi / float64(total)
-	span := min(math.Pi, max(step, float64(count)*24*math.Pi/180))
+	span := min(math.Pi, max(step, float64(count)*27*math.Pi/180))
 	start := (float64(parent)+0.5)*step - span/2
 	return start + float64(slot)*span/float64(count), start + float64(slot+1)*span/float64(count)
 }
@@ -288,7 +288,7 @@ func (p *popup) hit(x, y int) (main, child int, cancel bool) {
 	if a < 0 {
 		a += 2 * math.Pi
 	}
-	if p.open != 0 && d >= 170 && d <= 240 {
+	if p.open != 0 && d >= 169 && d <= 249 {
 		n := len(p.items[p.open-1].Children)
 		start, _ := capAngles(p.open-1, n, 0, len(p.items))
 		_, end := capAngles(p.open-1, n, n-1, len(p.items))
@@ -304,7 +304,7 @@ func (p *popup) hit(x, y int) (main, child int, cancel bool) {
 	if d >= 70 && d <= outer {
 		return 1 + int(a/(2*math.Pi)*float64(len(p.items)))%len(p.items), 0, false
 	}
-	return 0, 0, d > 244
+	return 0, 0, d > 251
 }
 
 const (
