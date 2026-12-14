@@ -21,8 +21,10 @@ func TestReleaseBeforeWheelCreation(t *testing.T) {
 	if s.msg != wheelStrokeMove || s.last != release {
 		t.Fatal("flick did not update hover")
 	}
-	if g.input(triggerUp, release, now.Add(triggerHold)) {
-		t.Fatal("native owner lost button-up")
+	// 已唤出轮盘的手势：up 必须被吞（宿主收不到完整右键 → 桌面不弹
+	// 上下文菜单盖轮盘）；轮盘侧的位置交接走合成 wheelStrokeUp，不受影响。
+	if !g.input(triggerUp, release, now.Add(triggerHold)) {
+		t.Fatal("fired gesture must consume the release")
 	}
 	g.input(triggerMove, origin, now.Add(time.Second))
 	g.input(triggerUp, origin, now.Add(time.Second))
@@ -79,8 +81,13 @@ func TestTriggerGestures(t *testing.T) {
 			if g.fire(start.Add(triggerHold-time.Millisecond)) || g.fire(start.Add(triggerHold)) != tc.wantFire || g.fire(start.Add(time.Second)) {
 				t.Fatal("incorrect hold timing or repeated activation")
 			}
-			if g.input(triggerUp, p, start) || g.input(triggerUp, p, start) {
-				t.Fatal("native release swallowed after forwarding down")
+			// 手势已消费的右键必须吞掉 up（否则桌面弹上下文菜单盖轮盘）；
+			// 没唤出轮盘时 up 必须放行（普通右键不受影响）。
+			if got := g.input(triggerUp, p, start); got != tc.wantFire {
+				t.Fatalf("release consumed=%v, want %v", got, tc.wantFire)
+			}
+			if g.input(triggerUp, p, start) {
+				t.Fatal("second release must pass through")
 			}
 		})
 	}

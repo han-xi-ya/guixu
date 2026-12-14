@@ -70,13 +70,16 @@ func (g *triggerGesture) input(msg uintptr, p triggerPoint, now time.Time) bool 
 			}
 		}
 	case triggerUp:
-		if g.fired {
+		fired := g.fired
+		if fired {
 			g.stroke.input(wheelStrokeUp, p)
 			g.stroke = nil
 		}
 		g.deadline, g.fired = time.Time{}, false
-		// The foreground application received down; it must receive up to end tracking.
-		return false
+		// 未唤出轮盘：up 照常放行（这就是一次普通右键）。
+		// 已唤出：这次右键整个归轮盘消费——吞掉 up，宿主（桌面/资源
+		// 管理器）收不到完整按下+松开，就不会在轮盘位置弹出上下文菜单。
+		return fired
 	default:
 		// A chord or wheel gesture is not a stationary right press.
 		if !g.deadline.IsZero() {
