@@ -56,15 +56,13 @@ var (
 	pModuleHandle = kern32.NewProc("GetModuleHandleW")
 )
 
-// Item 是一条菜单项。Sep 行忽略其余字段；Icon 为直通 RGBA（可空）；
-// Head 行是分组小标题（弱化色、不可点、无悬停）。
+// Item 是一条菜单项。Sep 行忽略其余字段；Icon 为直通 RGBA（可空）。
 type Item struct {
 	Label        string
 	Icon         []byte
 	IconW, IconH int
 	IconStride   int
 	Sep          bool
-	Head         bool
 	Run          func()
 }
 
@@ -179,15 +177,7 @@ func run(items []Item, style Style) {
 	if st.width < 140 {
 		st.width = int(140 * st.scale)
 	}
-	rows := 0
-	for _, it := range items {
-		if it.Head {
-			rows++
-		} else {
-			rows++
-		}
-	}
-	st.height = int(float64(rows*rowH+2) * st.scale)
+	st.height = int(float64(len(items)*rowH+2) * st.scale)
 	st.dibs = make([]uintptr, len(items))
 	for i := range items {
 		st.dibs[i] = iconDIB(items[i], int(iconSz*st.scale))
@@ -389,7 +379,7 @@ func (st *menuState) rowAt(x, y int) int {
 	if i >= len(st.items) {
 		return -1
 	}
-	if st.items[i].Sep || st.items[i].Head {
+	if st.items[i].Sep {
 		return -1
 	}
 	return i
@@ -416,7 +406,6 @@ func paint(dc uintptr, st *menuState) {
 	gdi32.NewProc("SetBkMode").Call(dc, 1)
 	isz := int(iconSz * st.scale)
 	off := int(st.scale)
-	face, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
 	for i, it := range st.items {
 		top := off + i*rh
 		switch {
@@ -425,16 +414,6 @@ func paint(dc uintptr, st *menuState) {
 			r := rectS{int32(float64(padX * st.scale)), int32(top + rh/2), int32(float64(st.width) - float64(padX*st.scale)), int32(top + rh/2 + 1)}
 			pFillRect.Call(dc, uintptr(unsafe.Pointer(&r)), sb)
 			pDeleteObject.Call(sb)
-			continue
-		case it.Head:
-			u := utf16.Encode([]rune(it.Label))
-			gdi32.NewProc("SetTextColor").Call(dc, uintptr(pal.Muted))
-			hf, _, _ := pCreateFont.Call(uintptr(-int32(12*st.scale)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(face)))
-			hp, _, _ := pSelectObject.Call(dc, hf)
-			rc := rectS{int32(float64(padX * st.scale)), int32(top), int32(float64(st.width) - float64(padX*st.scale)), int32(top + rh)}
-			pDrawText.Call(dc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)), uintptr(unsafe.Pointer(&rc)), 0x0224)
-			pSelectObject.Call(dc, hp)
-			pDeleteObject.Call(hf)
 			continue
 		}
 		if i == st.hover {

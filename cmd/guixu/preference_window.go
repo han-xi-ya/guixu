@@ -125,6 +125,13 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			restore()
 			post(func() { shell.Select(id, ui.PageHosted) })
 		})
+		toggle := func() {
+			if w.Hidden() {
+				restore()
+				return
+			}
+			w.Hide()
+		}
 		tray := newTrayMenuHost(panel, post, restore, a.Quit, func() uiTheme { return shell.Palette() })
 		_, err = a.AddStatusItem(app.StatusItemConfig{
 			Tooltip: "归墟", Icon: app.StatusIcon{Size: config.Icon.Size, RGBA: config.Icon.RGBA},
@@ -134,7 +141,7 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 					tray.popup()
 					return
 				}
-				restore()
+				toggle()
 			},
 		})
 		p.TrayAvailable = err == nil

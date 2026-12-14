@@ -120,7 +120,6 @@ func showGuixuTrayMenu(p *gx.SettingsPanel, post func(func()), restore, quit fun
 	items := []traymenu.Item{
 		{Label: "恢复窗口", Run: restore},
 		{Sep: true},
-		{Head: true, Label: "归墟应用"},
 	}
 	for _, e := range entries {
 		e := e
