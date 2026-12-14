@@ -81,31 +81,11 @@ type blendFunction struct{ op, flags, alpha, srcAlpha byte }
 func paintWheel(h uintptr, p *popup) {
 	size := p.size
 	pix := renderWheel(p, size)
-	screen, _, _ := wheelScreenDC.Call(0)
-	if screen == 0 {
-		return
-	}
-	defer wheelRelDC.Call(0, screen)
-	mem, _, _ := wheelMemDC.Call(screen)
-	if mem == 0 {
-		return
-	}
-	defer wheelKillDC.Call(mem)
-	info := bitmapInfo(size)
-	var bits *uint32
-	bmp, _, errDIB := wheelDIB.Call(mem, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
-	if bmp == 0 || bits == nil {
-		reportULWFailure(errDIB)
-		return
-	}
-	defer wheelDelete.Call(bmp)
-	// 单一通路（机主 2026-12-14 黑环三轮实测收敛后的定案）：
-	// 渲染缓冲是预乘 alpha；这里二值化成"不透明色键帧"——
-	// 覆盖率 <50% 的像素涂键色（ULW_COLORKEY 抠成真透明），
-	// 其余还原直通色。不依赖 DWM、不混 SLWA、不赌驱动：
-	// ULW+crKey+ULW_COLORKEY 是 2000 年起的最老分层契约，全平台成立。
-	// 代价：盘外无软影/半透（色键无中间态），边缘 1px 硬——正确取舍。
-	buf := unsafe.Slice(bits, size*size)
+	// 上屏走老轮盘验证通路（机主日常数月无事故）：GDI BitBlt 进窗口 DC +
+	// 色键抠透——不碰 ULW（本机 ULW 通路实测 ERROR_NOT_SUPPORTED/alpha 被吞，
+	// 三轮黑环全因赌它）。帧二值化：覆盖率 <50% 涂键色（抠成真透明），
+	// 其余还原直通不透明色。色键无中间态，边缘 1px 硬，正确性优先。
+	buf := make([]uint32, size*size)
 	for i, v := range pix {
 		a := v >> 24
 		if a < 128 {
@@ -126,18 +106,37 @@ func paintWheel(h uintptr, p *popup) {
 		}
 		buf[i] = 0xff000000 | r<<16 | g<<8 | b
 	}
-	popGDI.NewProc("GdiFlush").Call()
-	prev, _, _ := wheelSelect.Call(mem, bmp)
-	defer wheelSelect.Call(mem, prev)
-	var bounds popRect
-	if ok, _, _ := wheelRect.Call(h, uintptr(unsafe.Pointer(&bounds))); ok == 0 {
+	screen, _, _ := wheelScreenDC.Call(0)
+	if screen == 0 {
 		return
 	}
-	dst := wheelPoint{bounds.left, bounds.top}
-	src := wheelPoint{}
-	sz := wheelPoint{int32(size), int32(size)}
-	if ret, _, e := wheelULW.Call(h, 0, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&sz)),
-		mem, uintptr(unsafe.Pointer(&src)), 0x010203, 0, 1); ret == 0 { // ULW_COLORKEY
-		reportULWFailure(e)
+	defer wheelRelDC.Call(0, screen)
+	mem, _, _ := wheelMemDC.Call(screen)
+	if mem == 0 {
+		return
+	}
+	defer wheelKillDC.Call(mem)
+	info := bitmapInfo(size)
+	var bits *uint32
+	bmp, _, errDIB := wheelDIB.Call(mem, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		reportULWFailure(errDIB)
+		return
+	}
+	defer wheelDelete.Call(bmp)
+	copy(unsafe.Slice(bits, size*size), buf)
+	prev, _, _ := wheelSelect.Call(mem, bmp)
+	defer wheelSelect.Call(mem, prev)
+	popGDI.NewProc("GdiFlush").Call()
+	dc, _, _ := popUser.NewProc("GetDC").Call(h)
+	if dc == 0 {
+		return
+	}
+	popGDI.NewProc("BitBlt").Call(dc, 0, 0, uintptr(size), uintptr(size), mem, 0, 0, 0x00CC0020)
+	popUser.NewProc("ReleaseDC").Call(h, dc)
+	// 色键在每次上帧后重申（幂等）：窗口若被系统重置回 ULW 模式也能拉回来。
+	lwa := popUser.NewProc("SetLayeredWindowAttributes")
+	if lwa.Find() != nil {
+		lwa.Call(h, 0x010203, 255, 1) // LWA_COLORKEY
 	}
 }

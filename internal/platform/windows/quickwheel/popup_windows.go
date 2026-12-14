@@ -375,12 +375,9 @@ func popProc(h, msg, w, l uintptr) uintptr {
 				popSetCursor.Call(popArrow)
 				return 1
 			}
-		case 0x000f: // WM_PAINT
+		case 0x000f: // WM_PAINT：validate + 老通路出帧（GDI BitBlt + 色键）
 			var ps popPaint
-			dc, _, _ := popUser.NewProc("BeginPaint").Call(h, uintptr(unsafe.Pointer(&ps)))
-			// Per-pixel alpha surface: the frame goes up through
-			// UpdateLayeredWindow; the paint DC only validates the region.
-			_ = dc
+			popUser.NewProc("BeginPaint").Call(h, uintptr(unsafe.Pointer(&ps)))
 			paintWheel(h, p)
 			popUser.NewProc("EndPaint").Call(h, uintptr(unsafe.Pointer(&ps)))
 			return 0
