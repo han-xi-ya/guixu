@@ -6,6 +6,8 @@ package main
 import (
 	"fmt"
 
+	"guixu/internal/spec"
+
 	"github.com/vivaui/viva/app"
 
 	"guixu/internal/ui"
@@ -13,6 +15,21 @@ import (
 
 // buildTrayMenu 拼托盘右键菜单：固定首尾，自定义条目夹中间。
 // 启动走后台——UWP 目录项可能查包数秒，不许卡事件循环；失败经 note 回设置页话术。
+// trayGlyph 给自研功能条目在原生菜单里带上象形图标（viva MenuItem 无图标位，
+// Win10/11 菜单直接渲染 emoji）。本机 EXE 条目留给系统观感，不加。
+var trayGlyph = map[string]string{
+	spec.FeaturePublicIP:  "🌐 ",
+	spec.FeatureWiFi:      "📶 ",
+	spec.FeatureSpeedtest: "⚡ ",
+	spec.FeatureWechat:    "💬 ",
+	spec.FeatureFileshare: "📤 ",
+	spec.FeatureSysInfo:   "💻 ",
+}
+
+func trayTitle(e ui.TrayEntry) string {
+	return trayGlyph[e.Feature] + e.Label
+}
+
 func buildTrayMenu(entries []ui.TrayEntry, restore, quit func(), launch func(ui.TrayEntry) error, note func(string)) []app.MenuItem {
 	items := []app.MenuItem{
 		{ID: "restore", Title: "恢复窗口", OnSelect: restore},
@@ -20,7 +37,7 @@ func buildTrayMenu(entries []ui.TrayEntry, restore, quit func(), launch func(ui.
 	}
 	for i, e := range entries {
 		e := e
-		items = append(items, app.MenuItem{ID: fmt.Sprintf("tray-%d", i), Title: e.Label, OnSelect: func() {
+		items = append(items, app.MenuItem{ID: fmt.Sprintf("tray-%d", i), Title: trayTitle(e), OnSelect: func() {
 			go func() {
 				if err := launch(e); err != nil {
 					note(e.Label + "：启动失败——" + err.Error())

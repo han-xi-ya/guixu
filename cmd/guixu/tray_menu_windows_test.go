@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"guixu/internal/spec"
 	"guixu/internal/ui"
 )
 
@@ -69,5 +70,30 @@ func TestBuildTrayMenu(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("失败没回话术")
+	}
+}
+
+func TestTrayTitlesCarryGlyphs(t *testing.T) {
+	entries := ui.DefaultTrayEntries()
+	items := buildTrayMenu(entries, func() {}, func() {}, func(ui.TrayEntry) error { return nil }, func(string) {})
+	if len(items) != len(entries)+4 {
+		t.Fatalf("菜单条数：%d", len(items))
+	}
+	want := map[string]string{
+		spec.FeaturePublicIP:  "🌐 IP 查看",
+		spec.FeatureWiFi:      "📶 Wi-Fi 密码",
+		spec.FeatureSpeedtest: "⚡ 测网速",
+		spec.FeatureWechat:    "💬 微信 ClawBot",
+		spec.FeatureFileshare: "📤 局域网快传",
+		spec.FeatureSysInfo:   "💻 电脑系统信息",
+	}
+	got := map[string]bool{}
+	for _, it := range items {
+		got[it.Title] = true
+	}
+	for _, title := range want {
+		if !got[title] {
+			t.Fatalf("缺带图标标题 %q", title)
+		}
 	}
 }

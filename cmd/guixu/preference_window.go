@@ -117,6 +117,9 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 		if pp, ok := page.Invalidator.(interface{ Post(func()) }); ok {
 			post = pp.Post
 		}
+		if err := ui.SeedTrayDefaults(p.Root()); err != nil {
+			p.LogError = "托盘默认条目播种失败：" + err.Error()
+		}
 		// 轮盘/托盘点自研功能：恢复窗口 → 切到该页（Post 自带重绘）。
 		setWheelNavigator(func(id string) {
 			restore()

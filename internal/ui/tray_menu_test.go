@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"guixu/internal/spec"
 )
 
 func TestTrayConfigRoundTrip(t *testing.T) {
@@ -24,17 +26,51 @@ func TestTrayConfigRoundTrip(t *testing.T) {
 	if len(got) != 2 || got[0].Feature != "airsnip" || got[1].Path != entries[1].Path {
 		t.Fatalf("回读失真：%+v", got)
 	}
-	// 空清单落盘 = 删文件（没有条目就没有文件）。
+	// 空清单显式落 []（机主主动清空≠从未配置，首启播种不再复活它）。
 	if err := SaveTrayEntries(root, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "state", trayConfigName)); !os.IsNotExist(err) {
-		t.Fatal("空保存应删文件")
+	if _, err := os.Stat(filepath.Join(root, "state", trayConfigName)); err != nil {
+		t.Fatalf("清空后应保留 [] 档：%v", err)
 	}
-	// 文件不存在 = 空清单，不算错。
-	got, err = LoadTrayEntries(root)
-	if err != nil || len(got) != 0 {
-		t.Fatalf("缺文件应给空清单：%v %+v", err, got)
+	if got, err := LoadTrayEntries(root); err != nil || len(got) != 0 {
+		t.Fatalf("[] 回读应为空清单：%+v %v", got, err)
+	}
+	if err := SeedTrayDefaults(root); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadTrayEntries(root); err != nil || len(got) != 0 {
+		t.Fatalf("已清空者不该被播种复活：%+v %v", got, err)
+	}
+}
+
+func TestSeedTrayDefaults(t *testing.T) {
+	root := t.TempDir()
+	if err := SeedTrayDefaults(root); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadTrayEntries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{spec.FeaturePublicIP, spec.FeatureWiFi, spec.FeatureSpeedtest, spec.FeatureWechat, spec.FeatureFileshare, spec.FeatureSysInfo}
+	if len(got) != len(want) {
+		t.Fatalf("默认应 %d 项，得 %d：%+v", len(want), len(got), got)
+	}
+	for i, f := range want {
+		if got[i].Feature != f {
+			t.Fatalf("第 %d 项应为 %s，得 %+v", i+1, f, got[i])
+		}
+	}
+	// 幂等：再播一次不动用户档。
+	if err := SaveTrayEntries(root, got[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if err := SeedTrayDefaults(root); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := LoadTrayEntries(root); len(again) != 2 {
+		t.Fatalf("播种不该覆盖已有档：%+v", again)
 	}
 }
 

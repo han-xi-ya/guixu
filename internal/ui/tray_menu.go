@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/vivaui/viva/ui"
+
+	"guixu/internal/spec"
 )
 
 const (
@@ -70,6 +72,30 @@ func validateTrayEntries(entries []TrayEntry) error {
 	return nil
 }
 
+// DefaultTrayEntries 是首次运行的预置：六张常用自研功能页（机主 2026-12-14 钦定）。
+func DefaultTrayEntries() []TrayEntry {
+	return []TrayEntry{
+		{Label: "IP 查看", Feature: spec.FeaturePublicIP},
+		{Label: "Wi-Fi 密码", Feature: spec.FeatureWiFi},
+		{Label: "测网速", Feature: spec.FeatureSpeedtest},
+		{Label: "微信 ClawBot", Feature: spec.FeatureWechat},
+		{Label: "局域网快传", Feature: spec.FeatureFileshare},
+		{Label: "电脑系统信息", Feature: spec.FeatureSysInfo},
+	}
+}
+
+// SeedTrayDefaults 仅当配置文件不存在时落一份默认清单（首次运行播种）。
+// 用户清空清单会显式落 "[]"，不会被再次播种复活。
+func SeedTrayDefaults(root string) error {
+	path := filepath.Join(root, "state", trayConfigName)
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return SaveTrayEntries(root, DefaultTrayEntries())
+}
+
 // LoadTrayEntries 读托盘菜单配置；文件不存在 = 空清单，坏了如实报错（红线 A2）。
 func LoadTrayEntries(root string) ([]TrayEntry, error) {
 	data, err := os.ReadFile(filepath.Join(root, "state", trayConfigName))
@@ -89,18 +115,13 @@ func LoadTrayEntries(root string) ([]TrayEntry, error) {
 	return entries, nil
 }
 
-// SaveTrayEntries 写托盘菜单配置（先校验，空清单落盘即删文件——没有条目就没有文件）。
+// SaveTrayEntries 写托盘菜单配置（先校验；空清单显式落 []——
+// 文件缺失=从未配置（首启播种默认），[]=机主主动清空，不再复活）。
 func SaveTrayEntries(root string, entries []TrayEntry) error {
 	if err := validateTrayEntries(entries); err != nil {
 		return err
 	}
 	path := filepath.Join(root, "state", trayConfigName)
-	if len(entries) == 0 {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
