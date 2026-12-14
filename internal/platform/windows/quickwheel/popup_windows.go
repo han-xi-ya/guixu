@@ -66,11 +66,11 @@ type popup struct {
 	ready                     bool // ignore transient focus changes while showing and activating
 	items                     []Item
 	dark                      bool
-	icons                     [16]uintptr
-	labels                    [16][]uint16
+	icons                     [8]uintptr
+	labels                    [8][]uint16
 	size                      int
-	childIcons                [16][8]uintptr
-	childLabels               [16][8][]uint16
+	childIcons                [8][16]uintptr
+	childLabels               [8][16][]uint16
 	open, childHover, pending int // indices + 1
 	pinned, entered           int
 	cancel                    bool
@@ -107,16 +107,16 @@ func ShowStyled(x, y int, items []Item, dark bool) error {
 	if session != nil {
 		defer session.finish()
 	}
-	if len(items) < 1 || len(items) > 16 {
-		return errors.New("wheel requires 1 to 16 items")
+	if len(items) < 1 || len(items) > 8 {
+		return errors.New("wheel requires 1 to 8 items")
 	}
 	if err := popRegister(); err != nil {
 		return err
 	}
 	p := &popup{items: append([]Item(nil), items...), dark: dark}
 	for i, item := range items {
-		if len(item.Children) > 8 {
-			return errors.New("wheel group exceeds 8 children")
+		if len(item.Children) > 16 {
+			return errors.New("wheel group exceeds 16 children")
 		}
 		for _, child := range item.Children {
 			if len(child.Children) != 0 {
@@ -277,7 +277,7 @@ func appIcon(path string) uintptr {
 // capAngles returns unwrapped clockwise radians from twelve o'clock.
 func capAngles(parent, count, slot, total int) (float64, float64) {
 	step := 2 * math.Pi / float64(total)
-	span := min(math.Pi, max(step, float64(count)*27*math.Pi/180))
+	span := min(330*math.Pi/180, max(step, float64(count)*27*math.Pi/180))
 	start := (float64(parent)+0.5)*step - span/2
 	return start + float64(slot)*span/float64(count), start + float64(slot+1)*span/float64(count)
 }
@@ -310,7 +310,7 @@ func (p *popup) hit(x, y int) (main, child int, cancel bool) {
 }
 
 const (
-	releaseTimer = 90 // group timers use slots 1..16
+	releaseTimer = 90 // group timers use slots 1..8
 	animTimer    = 91 // child-ring expand animation tick
 	hoverTimer   = 92 // active-petal grow/shrink animation tick
 )
