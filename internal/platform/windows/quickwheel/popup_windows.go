@@ -277,7 +277,9 @@ func appIcon(path string) uintptr {
 // capAngles returns unwrapped clockwise radians from twelve o'clock.
 func capAngles(parent, count, slot, total int) (float64, float64) {
 	step := 2 * math.Pi / float64(total)
-	span := min(330*math.Pi/180, max(step, float64(count)*27*math.Pi/180))
+	// 每员 27°，13 员内留对侧缺口；≥14 员钳到整圆（16 员=22.5°/瓣，
+	// 标签弦宽仍有 79 设计单位，三字名全显）。
+	span := min(2*math.Pi, max(step, float64(count)*27*math.Pi/180))
 	start := (float64(parent)+0.5)*step - span/2
 	return start + float64(slot)*span/float64(count), start + float64(slot+1)*span/float64(count)
 }
