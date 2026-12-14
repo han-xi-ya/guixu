@@ -18,10 +18,34 @@ func bitmapInfo(n int) wheelBitmapInfo {
 
 func paintWheel(dc uintptr, p *popup) {
 	size := p.size
-	// GDI+ 已按解析边缘抗锯齿，2× 超采样只会把每帧成本翻四倍（640 盘
-	// 1280² 软渲染约 20ms），动画期间重绘排队即闪烁——直通 1× 绘制。
-	// 色键边界由 discPx 硬底承担，AA 边缘不会混入键色。
-	if gpUsable || size > 1024 {
+	// 必须离屏整帧 + 一次上屏：drawWheel 开头会把整窗 FillRect 成键色，
+	// 直接在窗口 DC 上画会让 DWM 有机会呈现"整窗透明"的中间帧——
+	// 用户看到的正是切扇区时全盘闪烁。gpUsable 时 1× 离屏（GDI+ 自带
+	// AA，免 2× 超采样与盒滤波），否则走老 2× 路径。
+	if gpUsable {
+		mem, _, _ := popGDI.NewProc("CreateCompatibleDC").Call(dc)
+		if mem == 0 {
+			drawWheel(dc, p, size)
+			return
+		}
+		defer popGDI.NewProc("DeleteDC").Call(mem)
+		info := bitmapInfo(size)
+		var data *uint32
+		bmp, _, _ := popGDI.NewProc("CreateDIBSection").Call(mem, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&data)), 0, 0)
+		if bmp == 0 {
+			drawWheel(dc, p, size)
+			return
+		}
+		defer popGDI.NewProc("DeleteObject").Call(bmp)
+		prev, _, _ := wheelSelect.Call(mem, bmp)
+		drawWheel(mem, p, size)
+		popGDI.NewProc("GdiFlush").Call()
+		s := uintptr(size)
+		popGDI.NewProc("BitBlt").Call(dc, 0, 0, s, s, mem, 0, 0, 0x00CC0020)
+		wheelSelect.Call(mem, prev)
+		return
+	}
+	if size > 1024 {
 		drawWheel(dc, p, size)
 		return
 	}
