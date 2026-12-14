@@ -4,7 +4,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/vivaui/viva/app"
@@ -18,21 +17,17 @@ import (
 // 每轮只抓**一份**进程快照、只读**一遍**账本（engine.PresencePass）：
 // 早先逐家调 Presence，一家一份全机进程表 + 一次账本解析，
 // 50+ 家 × 每 5 秒一轮 = 界面进程九成的分配量都花在这上面。
-// 窗口睡着（最小化/藏托盘）时在场扫描降频：5s→30s。
-// 不停摆是故意的——托盘菜单与再显示时数据要基本新鲜；但没必要为
-// 没人看的界面每 5 秒把系统交还的内存页重新拽回来（工作集回升的主源）。
-var (
-	winMinimized atomic.Bool
-	winHidden    atomic.Bool
-)
+// 在场扫描纯事件驱动（机主 2026-12-14 裁定：不许定时扫）：
+// 触发点 = 启动首扫、窗口露面（OnActivate/取消最小化/从托盘恢复）、
+// 启停类动作落定（SetPresenceRecheck 加急口）。窗口开着时外部进程
+// 变化要等下一次激活才刷新——用陈旧几秒换常驻零心跳，值。
+var presenceKick chan struct{}
 
-func windowAsleep() bool { return winMinimized.Load() || winHidden.Load() }
-
-func presencePace() time.Duration {
-	if windowAsleep() {
-		return 30 * time.Second
+func kickPresence() {
+	select {
+	case presenceKick <- struct{}{}:
+	default:
 	}
-	return 5 * time.Second
 }
 
 func watchPresence(m *ui.Model, inv *app.Invalidator) func() {
@@ -40,6 +35,7 @@ func watchPresence(m *ui.Model, inv *app.Invalidator) func() {
 	// 加急口：状态类动作落定后由 UI 侧喊一声，立刻重扫一轮（缓冲 1，多次请求合并），
 	// 顶部在场彽标不必等 5 秒节拍。动作后仍按实测报，不拿"动作已投递"折成"已生效"。
 	recheck := make(chan struct{}, 1)
+	presenceKick = recheck
 	m.SetPresenceRecheck(func(string) {
 		select {
 		case recheck <- struct{}{}:
@@ -82,8 +78,7 @@ func watchPresence(m *ui.Model, inv *app.Invalidator) func() {
 			case <-stop:
 				return
 			case <-recheck:
-				// 动作落定后的加急重扫：不等 5 秒节拍，立刻按实测回写彽标。
-			case <-time.After(presencePace()):
+				// 露面/动作落定后的重扫：按实测回写彽标。
 			}
 		}
 	}()

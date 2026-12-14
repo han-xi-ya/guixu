@@ -86,7 +86,6 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 		config.OnCloseRequest = func(allow func()) {
 			if p.TrayAvailable && p.Prefs.CloseToTray {
 				w.Hide()
-				winHidden.Store(true)
 				record(windowHidden)
 				go workset.Trim() // 收进托盘即交还工作集：驻留数字不该挂着图形高点
 			} else {
@@ -94,11 +93,13 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			}
 		}
 		config.OnMinimize = func(minimized bool) {
-			winMinimized.Store(minimized)
 			if minimized {
-				go workset.Trim() // 最小化同理：看不见就不占着
+				go workset.Trim() // 最小化即交还工作集：看不见就不占着
+			} else {
+				kickPresence() // 从最小化回来：补一轮在场
 			}
 		}
+		config.OnActivate = func() { kickPresence() } // 切回归墟窗口 = 刷新在场，零轮询
 		config.OnClosed = func() { record(windowClosed) }
 		if !app.HighContrast() {
 			configureCaption(&config, &page)
@@ -111,10 +112,10 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 		restore := func() {
 			hidden := w.Hidden()
 			w.Show()
-			winHidden.Store(false)
 			if hidden {
 				record(windowRestored)
 			}
+			kickPresence()
 		}
 		post := func(fn func()) { fn() }
 		if pp, ok := page.Invalidator.(interface{ Post(func()) }); ok {
@@ -134,7 +135,6 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 				return
 			}
 			w.Hide()
-			winHidden.Store(true)
 			go workset.Trim()
 		}
 		tray := newTrayMenuHost(panel, post, a.Quit, func() uiTheme { return shell.Palette() })
