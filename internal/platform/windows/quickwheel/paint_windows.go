@@ -8,877 +8,182 @@ import (
 	"unsafe"
 )
 
-// Software rasterizer for the wheel. Everything is computed analytically from
-// distance functions (smoothstep edges), so the frame is anti-aliased at the
-// native pixel size without supersampling; the output is premultiplied BGRA,
-// which UpdateLayeredWindow consumes directly for per-pixel alpha.
-//
-// Geometry lives in a 512-unit design space centred at (256, 256); every
-// radius/offset below is in those units and scaled by size/512 at render time.
+type wheelPoint struct{ x, y int32 }
 
-// wrgb is a straight (non-premultiplied) 8-bit RGB colour.
-type wrgb struct{ r, g, b uint8 }
-
-func rgb(h uint32) wrgb { return wrgb{uint8(h >> 16), uint8(h >> 8), uint8(h)} }
-
-// wheelPaint carries the whole wheel palette. The hex values mirror the
-// 归墟 accent tokens in internal/ui/appearance.go (the platform layer must not
-// import ui); the token name is cited next to each family.
-type wheelPaint struct {
-	petalIn, petalOut              wrgb
-	actIn, actMid, actOut          wrgb // active petal radial gradient
-	ink, actInk                    wrgb // label ink on petal / on active petal
-	glyph, actGlyph                wrgb // pictogram tint
-	accent                         wrgb // hint text, halo, ticks of the active sector
-	tick                           wrgb
-	hubIn, hubOut, hubRing, hubInk wrgb
-	shadow                         wrgb
-	shadowA, hubShadowA            uint8
-}
+// Colors are GDI COLORREFs (BGR).
+type wheelPaint struct{ edge, disc, rim, petal, border, active, accent, hub, ink, tick uintptr }
 
 var (
-	// Day: teal accent, light ramp (tokens: teal.light.primary/page/panel/
-	// selected/border/text/mutedText).
-	dayWheel = wheelPaint{
-		petalIn: rgb(0xfdfefe), petalOut: rgb(0xeef4f6),
-		actIn: rgb(0x0a6a70), actMid: rgb(0x0d8284), actOut: rgb(0x35ada6),
-		ink: rgb(0x14252c), actInk: rgb(0xf2fbfa),
-		glyph: rgb(0x0d8284), actGlyph: rgb(0xf4fdfc),
-		accent: rgb(0x0d8284), tick: rgb(0xa9bcc3),
-		hubIn: rgb(0xffffff), hubOut: rgb(0xf1f7f8), hubRing: rgb(0xc7d6d9), hubInk: rgb(0x14252c),
-		shadow: rgb(0x3d5157), shadowA: 88, hubShadowA: 62,
-	}
-	// Night: deep slate, warm gold active petal (tokens: teal.dark.page/panel/
-	// soft/selected/border/text/mutedText; amber.dark.primary for the gold ramp).
-	nightWheel = wheelPaint{
-		petalIn: rgb(0x23363e), petalOut: rgb(0x1b2c35),
-		actIn: rgb(0x7d5518), actMid: rgb(0xc98a3a), actOut: rgb(0xf0b35c),
-		ink: rgb(0xc6d6da), actInk: rgb(0x21160a),
-		glyph: rgb(0x8ba1aa), actGlyph: rgb(0x2b1c05),
-		accent: rgb(0xf0b35c), tick: rgb(0x3d5c68),
-		hubIn: rgb(0x1b262c), hubOut: rgb(0x131c22), hubRing: rgb(0xc89a55), hubInk: rgb(0xe8f2f3),
-		shadow: rgb(0x000000), shadowA: 160, hubShadowA: 128,
-	}
-	// Cancel keeps the wheel geometry but turns every petal red-toned
-	// (tokens: cinnabar.light/night primary family).
-	cancelDayWheel = wheelPaint{
-		petalIn: rgb(0xfdf9f9), petalOut: rgb(0xf6ebeb),
-		actIn: rgb(0x8c1e30), actMid: rgb(0xa62a3c), actOut: rgb(0xcf5b66),
-		ink: rgb(0x3c2226), actInk: rgb(0xfff5f5),
-		glyph: rgb(0xa62a3c), actGlyph: rgb(0xfff0f0),
-		accent: rgb(0xa62a3c), tick: rgb(0xbfa2a5),
-		hubIn: rgb(0xfffdfd), hubOut: rgb(0xf9efef), hubRing: rgb(0xe4c8cb), hubInk: rgb(0x3c2226),
-		shadow: rgb(0x54333a), shadowA: 90, hubShadowA: 74,
-	}
-	cancelNightWheel = wheelPaint{
-		petalIn: rgb(0x2c1e22), petalOut: rgb(0x24171a),
-		actIn: rgb(0x8a2b36), actMid: rgb(0xb14b55), actOut: rgb(0xff8b93),
-		ink: rgb(0xe6d2d4), actInk: rgb(0x2b0d10),
-		glyph: rgb(0xc99ba0), actGlyph: rgb(0xffe9ea),
-		accent: rgb(0xff8b93), tick: rgb(0x6e4a4f),
-		hubIn: rgb(0x22181a), hubOut: rgb(0x181012), hubRing: rgb(0xd66974), hubInk: rgb(0xf6ecea),
-		shadow: rgb(0x000000), shadowA: 165, hubShadowA: 130,
-	}
-)
-
-// Geometry, design units (512 space). The hit test in popup_windows.go uses
-// the same language: petal band 78..159/165, child band 177..235/240, cancel
-// beyond 244.
-const (
-	hubR     = 64.0 // hub disc
-	hubRingW = 2.3  // hub ring stroke thickness
-	hubShIn  = 63.0 // hub drop shadow falloff
-	hubShOut = 78.0
-	petalRI  = 78.0
-	petalRO  = 159.0
-	petalRA  = 165.0 // active petal outer edge (微外扩 +6)
-	childRI  = 177.0
-	childRO  = 235.0
-	childRA  = 240.0
-	padMain  = 0.024 // petal seam half-angle, main ring
-	padChild = 0.016 // petal seam half-angle, child ring
-)
-
-// paletteFor picks the live palette for the popup's mode.
-func paletteFor(p *popup) *wheelPaint {
-	switch {
-	case p.cancel && p.dark:
-		return &cancelNightWheel
-	case p.cancel:
-		return &cancelDayWheel
-	case p.dark:
-		return &nightWheel
-	default:
-		return &dayWheel
-	}
-}
-
-var (
+	dayWheel      = wheelPaint{0xb8aa98, 0xf1ece4, 0xe3d9cd, 0xfefcf8, 0xd5cbbf, 0xf4dfac, 0x70551a, 0xfffdfa, 0x342c22, 0xb9aea0}
+	nightWheel    = wheelPaint{0x645749, 0x302922, 0x40372e, 0x463b30, 0x54483c, 0x796044, 0xf8d9a6, 0x40362d, 0xf5f0e8, 0x817363}
+	wheelPolygon  = popGDI.NewProc("Polygon")
 	wheelSelect   = popGDI.NewProc("SelectObject")
-	wheelCreate   = popGDI.NewProc("CreateFontW")
-	wheelDelete   = popGDI.NewProc("DeleteObject")
+	wheelColor    = popGDI.NewProc("SetDCBrushColor")
+	wheelEllipse  = popGDI.NewProc("Ellipse")
 	wheelText     = popUser.NewProc("DrawTextW")
 	wheelIcon     = popUser.NewProc("DrawIconEx")
 	wheelFace, _  = syscall.UTF16PtrFromString("Microsoft YaHei UI")
 	symbolFace, _ = syscall.UTF16PtrFromString("Segoe MDL2 Assets")
 )
 
-// smoothstep of x across [a, b], clamped to 0..1.
-func sstep(a, b, x float64) float64 {
-	t := (x - a) / (b - a)
-	if t <= 0 {
-		return 0
+func drawWheel(dc uintptr, p *popup, size int) {
+	c := dayWheel
+	if p.dark {
+		c = nightWheel
 	}
-	if t >= 1 {
-		return 1
+	save, _, _ := popGDI.NewProc("SaveDC").Call(dc)
+	scale := float64(size) / 512
+	px := func(v float64) int32 { return int32(math.Round(v * scale)) }
+	makeFont := func(height int32, weight uintptr, face *uint16) uintptr {
+		h, _, _ := popGDI.NewProc("CreateFontW").Call(uintptr(-px(float64(height))), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(face)))
+		return h
 	}
-	return t * t * (3 - 2*t)
-}
-
-// band is 1 inside [a, b] with anti-aliased shoulders of width w.
-func band(x, a, b, w float64) float64 {
-	return sstep(a-w, a+w, x) * (1 - sstep(b-w, b+w, x))
-}
-
-func mixC(a, b wrgb, t float64) (float64, float64, float64) {
-	return float64(a.r) + (float64(b.r)-float64(a.r))*t,
-		float64(a.g) + (float64(b.g)-float64(a.g))*t,
-		float64(a.b) + (float64(b.b)-float64(a.b))*t
-}
-
-// overC composites a straight colour with coverage cov over an opaque base.
-func overC(rr, gg, bb, cov float64, col wrgb) (float64, float64, float64) {
-	if cov <= 0 {
-		return rr, gg, bb
+	font := makeFont(13, 500, wheelFace)
+	symbol := makeFont(21, 400, symbolFace)
+	title := makeFont(16, 600, wheelFace)
+	caption := makeFont(13, 500, wheelFace)
+	defer func() {
+		popGDI.NewProc("RestoreDC").Call(dc, save)
+		for _, h := range [...]uintptr{font, symbol, title, caption} {
+			if h != 0 {
+				popGDI.NewProc("DeleteObject").Call(h)
+			}
+		}
+	}()
+	wheelSelect.Call(dc, font)
+	stock := popGDI.NewProc("GetStockObject")
+	brush, _, _ := stock.Call(18)
+	pen, _, _ := stock.Call(8) // NULL_PEN
+	wheelSelect.Call(dc, brush)
+	wheelSelect.Call(dc, pen)
+	wheelColor.Call(dc, 0x010203)
+	rc := popRect{0, 0, int32(size), int32(size)}
+	popUser.NewProc("FillRect").Call(dc, uintptr(unsafe.Pointer(&rc)), brush)
+	popGDI.NewProc("SetTextColor").Call(dc, c.ink)
+	popGDI.NewProc("SetBkMode").Call(dc, 1)
+	point := func(a, r float64) wheelPoint {
+		s, co := math.Sincos(a)
+		return wheelPoint{px(256 + r*s), px(256 - r*co)}
 	}
-	if cov > 1 {
-		cov = 1
+	disc := func(r float64, color uintptr) {
+		wheelColor.Call(dc, color)
+		lo, hi := uintptr(px(256-r)), uintptr(px(256+r))
+		wheelEllipse.Call(dc, lo, lo, hi, hi)
 	}
-	return rr + (float64(col.r)-rr)*cov, gg + (float64(col.g)-gg)*cov, bb + (float64(col.b)-bb)*cov
-}
-
-// sec is one rasterised petal: padded boundary rays as unit vectors, scaled
-// radii, a pixel bounding box, and the fill recipe.
-type sec struct {
-	x0, y0, x1, y1         int32
-	ux0, uy0, ux1, uy1     float64 // boundary rays; zero vectors when full
-	mux, muy               float64 // centre ray, for the group mark
-	ri, ro                 float64
-	halo                   float64 // >0 when active: outer glow band width
-	dh                     float64 // padded half angular span, radians
-	act, full, kids, child bool
-	label                  []uint16
-	icon                   uintptr
-	logo                   *Bitmap
-	it                     Item
-}
-
-// wrapPI folds an angle difference into [-pi, pi).
-func wrapPI(x float64) float64 {
-	for x >= math.Pi {
-		x -= 2 * math.Pi
+	// Tessellate the two concentric arcs into one closed annular sector.
+	var vertices [260]wheelPoint
+	band := func(a, b, inner, outer float64, color uintptr) {
+		n := max(1, int(math.Ceil((b-a)*20)))
+		for j := range n + 1 {
+			t := a + (b-a)*float64(j)/float64(n)
+			vertices[j] = point(t, outer)
+			vertices[2*n+1-j] = point(t, inner)
+		}
+		wheelColor.Call(dc, color)
+		wheelPolygon.Call(dc, uintptr(unsafe.Pointer(&vertices[0])), uintptr(2*n+2))
 	}
-	for x < -math.Pi {
-		x += 2 * math.Pi
+	text := func(pt wheelPoint, half float64, label []uint16) {
+		if len(label) == 0 {
+			return
+		}
+		box := popRect{pt.x - px(half), pt.y - px(11), pt.x + px(half), pt.y + px(11)}
+		wheelText.Call(dc, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)), uintptr(unsafe.Pointer(&box)), 0x8825)
 	}
-	return x
-}
-
-// renderWheel paints one frame into a premultiplied BGRA buffer of size².
-func renderWheel(p *popup, size int) []uint32 {
-	c := paletteFor(p)
-	s := float64(size) / 512
-	ctr := float64(size) / 2
-	pix := make([]uint32, size*size)
-	// 全幅预铺旧色键（不透明）：任何合成通路下键色区都被抠透（配合
-	// LWA_COLORKEY）或显为近黑底；渲染器随后覆盖实体像素。
-	for i := range pix {
-		pix[i] = 0xff010203
+	tile := func(a, b, ri, ro, pad float64, on bool, label []uint16, icon uintptr, item Item) {
+		border, fill := c.border, c.petal
+		if on {
+			border, fill = c.accent, c.active
+		}
+		band(a+pad, b-pad, ri-1.4, ro+1.4, border)
+		band(a+pad+.006, b-pad-.006, ri, ro, fill)
+		// A narrow outer lip separates the tile face from the recessed track.
+		lip := 1.4
+		if on {
+			lip = 3
+		}
+		band(a+pad+.012, b-pad-.012, ro-lip, ro, border)
+		pt := point((a+b)/2, (ri+ro)/2)
+		child := ri > 170
+		iconY, labelY, iconSize := -10.0, 12.0, 24.0
+		if child {
+			iconY, labelY, iconSize = -11, 13, 21
+		}
+		if icon != 0 {
+			side := px(iconSize)
+			wheelIcon.Call(dc, uintptr(pt.x-side/2), uintptr(pt.y+px(iconY)-side/2), icon, uintptr(side), uintptr(side), 0, 0, 3)
+		} else {
+			glyph := wheelGlyph(item)
+			wheelSelect.Call(dc, symbol)
+			popGDI.NewProc("SetTextColor").Call(dc, c.accent)
+			text(wheelPoint{pt.x, pt.y + px(iconY)}, 17, []uint16{glyph})
+			wheelSelect.Call(dc, font)
+			popGDI.NewProc("SetTextColor").Call(dc, c.ink)
+		}
+		pt.y += px(labelY)
+		half := min((ro-ri)/2+4, (ri+ro)/2*math.Sin(min((b-a)/2-pad, math.Pi/2))-3)
+		if child {
+			// Fit the horizontal text line inside the curved face, not its
+			// radial thickness. Check both edges of the text's ink band.
+			s, co := math.Sincos((a + b) / 2)
+			x, y := (ri+ro)/2*s, -(ri+ro)/2*co+labelY
+			s0, c0 := math.Sincos(a + pad)
+			s1, c1 := math.Sincos(b - pad)
+			room := func(dir float64) float64 {
+				for w := 45.0; w > 0; w-- {
+					u := x + dir*w
+					near := max(0.0, math.Abs(y)-7)
+					far := math.Abs(y) + 7
+					if u*u+near*near >= (ri+4)*(ri+4) && u*u+far*far <= (ro-5)*(ro-5) &&
+						u*c0+y*s0-7*math.Abs(s0) >= 4 && -u*c1-y*s1-7*math.Abs(s1) >= 4 {
+						return w
+					}
+				}
+				return 0
+			}
+			left, right := room(-1), room(1)
+			pt.x += px((right - left) / 2)
+			half = (left + right) / 2
+		}
+		text(pt, half, label)
+		if len(item.Children) > 0 {
+			band((a+b)/2-.03, (a+b)/2+.03, ro-6, ro-3, c.accent)
+		}
 	}
-	// 未触碰像素显式铺"键色族"底色（alpha=0）：本会话无 dwmapi（DWM 缺席，
-	// 分层窗按色键/不透明合成），全 0 会被画成不透明黑环（机主 2026-12-14
-	// 实测）；键色配合 paintWheel 的 LWA_COLORKEY 兜底通路即透明。
-
-	open := p.open > 0 && p.open <= len(p.items) && len(p.items[p.open-1].Children) > 0
+	disc(170, c.edge)
+	disc(168, c.rim)
+	disc(162, c.disc)
 	active := p.hover
 	if active == 0 {
 		active = p.open
 	}
-	// 2026-12-14 机主裁定：背景整盘去掉，只留花瓣悬空——柔影改为逐瓣，
-	// 画布其余部分保持透明（ULW 每像素 alpha 天然支持）。
-	aa := 0.9 * s // edge anti-alias half-width
-	shPad := 2.0 * s
-	sil := petalRA*s + shPad
-	if open {
-		sil = childRA*s + shPad
-	}
-	shMax2 := sil * sil
-
 	step := 2 * math.Pi / float64(len(p.items))
-	secs := make([]sec, 0, 8)
 	for i, item := range p.items {
-		on := i+1 == active
-		secs = append(secs, p.makeSec(i, (float64(i)+0.5)*step, step, on, s, ctr, item, p.labels[i], p.icons[i]))
+		a := (float64(i) + 0.5) * step
+		tile(a-step/2, a+step/2, 80, 158, .028, i+1 == active, p.labels[i], p.icons[i], item)
+		if i+1 == active {
+			band(a-step/2+.07, a+step/2-.07, 164, 168, c.accent)
+		}
 	}
-	var csecs []sec
-	if open {
+	if p.open > 0 {
 		i := p.open - 1
 		n := len(p.items[i].Children)
-		for j, child := range p.items[i].Children {
-			a0, a1 := capAngles(i, n, j, len(p.items))
-			on := j+1 == p.childHover
-			csecs = append(csecs, p.makeCapSec(a0, a1, on, s, ctr, child, p.childLabels[i][j], p.childIcons[i][j]))
+		start, _ := capAngles(i, n, 0, len(p.items))
+		_, end := capAngles(i, n, n-1, len(p.items))
+		band(start, end, 171, 240, c.rim)
+		for j := range n {
+			a, b := capAngles(i, n, j, len(p.items))
+			tile(a, b, 173, 238, .019, j+1 == p.childHover, p.childLabels[i][j], p.childIcons[i][j], p.items[i].Children[j])
 		}
 	}
-	var petalR2, childR2 [2]float64
-	petalR2 = [2]float64{(petalRI*s - aa - shPad) * (petalRI*s - aa - shPad), (petalRA*s + aa + shPad) * (petalRA*s + aa + shPad)}
-	childR2 = [2]float64{(childRI*s - aa - shPad) * (childRI*s - aa - shPad), (childRA*s + aa + shPad) * (childRA*s + aa + shPad)}
-	childLo, childHi := childR2[0], childR2[1]
-	if !open {
-		childHi = -1
-	}
-	hubShOut2 := hubShOut * s * hubShOut * s
-	hubR2 := hubR * s * hubR * s
-	tickR2 := [2]float64{(hubR - 8.5) * s * (hubR - 8.5) * s, (hubR - 3.5) * s * (hubR - 3.5) * s}
-
-	for y := range size {
-		dy := float64(y) + 0.5 - ctr
-		row := y * size
-		for x := range size {
-			dx := float64(x) + 0.5 - ctr
-			i := row + x
-			r2 := dx*dx + dy*dy
-			if r2 > shMax2 {
-				continue // 纯 0：合法预乘全透明
-			}
-			r := math.Sqrt(r2)
-
-			// 悬空画法：从全透明起底合成。实体层（花瓣/中心盘）走覆盖直通，
-			// 影层走"空处直落、有处压暗"——避免半透影把白瓣染成灰脏。
-			rr, gg, bb, cov := 0.0, 0.0, 0.0, 0.0
-			over := func(k float64, col wrgb) {
-				if k <= 0 {
-					return
-				}
-				if k > 1 {
-					k = 1
-				}
-				rr = float64(col.r)*k + rr*(1-k)
-				gg = float64(col.g)*k + gg*(1-k)
-				bb = float64(col.b)*k + bb*(1-k)
-				cov = k + cov*(1-k)
-			}
-			// 逐瓣柔影：沿瓣形外扩一圈的衰减带，压在花瓣下。
-			// 悬空画法没有底衬，影必须落在透明像素上：用 alpha 通道直写，
-			// 而不是往预乘色里加黑色（那只会得到透明黑=看不见）。
-			shK := float64(c.shadowA) / 255 * 0.4
-
-			// Main petals: half-plane distances to the padded boundary rays
-			// (the wedge span never exceeds pi, so the sign of the cross
-			// product is an exact inside test and its magnitude, near the
-			// seam, is the perpendicular distance).
-			if r2 >= petalR2[0] && r2 <= petalR2[1] {
-				for k := range secs {
-					sp := &secs[k]
-					if x < int(sp.x0) || x > int(sp.x1) || y < int(sp.y0) || y > int(sp.y1) {
-						continue
-					}
-					ang := 1.0
-					if !sp.full {
-						e0 := dy*sp.ux0 - dx*sp.uy0
-						e1 := dx*sp.uy1 - dy*sp.ux1
-						if e0 < -aa || e1 < -aa {
-							continue
-						}
-						ang = sstep(-aa, aa, e0) * sstep(-aa, aa, e1)
-					}
-					// 瓣形外扩贴影：只落在透明像素上（内缘被花瓣覆盖后自动隐去）。
-					over(ang*band(r, sp.ri, sp.ro+2.5*s, 2.2*s)*shK, c.shadow)
-					pcv := ang * band(r, sp.ri, sp.ro, aa)
-					if pcv <= 0 {
-						continue
-					}
-					tf := (r - sp.ri) / (sp.ro - sp.ri)
-					if tf < 0 {
-						tf = 0
-					} else if tf > 1 {
-						tf = 1
-					}
-					var col wrgb
-					if sp.act {
-						if tf < 0.5 {
-							col = lerp(c.actIn, c.actMid, tf*2)
-						} else {
-							col = lerp(c.actMid, c.actOut, tf*2-1)
-						}
-					} else {
-						col = lerp(c.petalIn, c.petalOut, tf)
-					}
-					over(pcv, col)
-					if sp.halo > 0 {
-						over(pcv*0.42*band(r, sp.ro, sp.ro+sp.halo, 1.1*s), c.accent)
-					}
-					if sp.kids {
-						e := dx*sp.muy - dy*sp.mux
-						if e < 0 {
-							e = -e
-						}
-						mm := sstep(-aa, aa, 2.2*s-e)
-						over(mm*band(r, sp.ro-4.6*s, sp.ro-1.4*s, 0.8*s), c.accent)
-					}
-				}
-			}
-			// Child petals ride the same recipe, floating too.
-			if open && r2 >= childLo && r2 <= childHi {
-				for k := range csecs {
-					sp := &csecs[k]
-					if x < int(sp.x0) || x > int(sp.x1) || y < int(sp.y0) || y > int(sp.y1) {
-						continue
-					}
-					e0 := dy*sp.ux0 - dx*sp.uy0
-					e1 := dx*sp.uy1 - dy*sp.ux1
-					if e0 < -aa || e1 < -aa {
-						continue
-					}
-					ang := sstep(-aa, aa, e0) * sstep(-aa, aa, e1)
-					over(ang*band(r, sp.ri, sp.ro+2.5*s, 2.2*s)*shK, c.shadow)
-					pcv := ang * band(r, sp.ri, sp.ro, aa)
-					if pcv <= 0 {
-						continue
-					}
-					tf := (r - sp.ri) / (sp.ro - sp.ri)
-					if tf < 0 {
-						tf = 0
-					} else if tf > 1 {
-						tf = 1
-					}
-					var col wrgb
-					if sp.act {
-						if tf < 0.5 {
-							col = lerp(c.actIn, c.actMid, tf*2)
-						} else {
-							col = lerp(c.actMid, c.actOut, tf*2-1)
-						}
-					} else {
-						col = lerp(c.petalIn, c.petalOut, tf)
-					}
-					over(pcv, col)
-					if sp.halo > 0 {
-						over(pcv*0.42*band(r, sp.ro, sp.ro+sp.halo, 1.1*s), c.accent)
-					}
-				}
-			}
-
-			// Hub: drop shadow (transparent ring), disc, ring; then ticks.
-			if r2 < hubShOut2 {
-				sh := float64(c.hubShadowA) / 255 * (1 - sstep(hubR*s+1.5*s, hubShOut*s, r)) * sstep(hubShIn*s-2*s, hubShIn*s+1.5*s, r)
-				over(sh, c.shadow)
-			}
-			if r2 <= hubR2 {
-				th := sstep(0, 1, r/(hubR*s))
-				over(1, lerp(c.hubIn, c.hubOut, th))
-				over(band(r, (hubR-hubRingW)*s, hubR*s, 0.8*s), c.hubRing)
-				if r2 >= tickR2[0] && r2 <= tickR2[1] {
-					for k := range secs {
-						sp := &secs[k]
-						e := dx*sp.muy - dy*sp.mux
-						if e < 0 {
-							e = -e
-						}
-						if e < 1.1*s+aa {
-							tint := c.tick
-							if sp.act {
-								tint = c.accent
-							}
-							over(sstep(-aa, aa, 1.1*s+aa-e)*band(r, (hubR-7.5)*s, (hubR-4.5)*s, 0.6*s), tint)
-						}
-					}
-				}
-			}
-			if cov <= 0 {
-				continue // 纯 0 = 合法的全透明像素，见上
-			}
-			ai := uint32(cov*255 + 0.5)
-			if ai > 255 {
-				ai = 255
-			}
-			// 存的是直通色，ULW 要预乘：写回前按 alpha 乘一次。
-			pr, pg, pb := uint32(rr*cov+0.5), uint32(gg*cov+0.5), uint32(bb*cov+0.5)
-			if pr > ai {
-				pr = ai
-			}
-			if pg > ai {
-				pg = ai
-			}
-			if pb > ai {
-				pb = ai
-			}
-			pix[i] = ai<<24 | pr<<16 | pg<<8 | pb
+	disc(65, c.border)
+	disc(64, c.hub)
+	for i := range p.items {
+		tint := c.tick
+		if i+1 == active {
+			tint = c.accent
 		}
-	}
-
-	rich := newRasterizer(c, pix, size, s, ctr)
-	defer rich.close()
-	for k := range secs {
-		rich.deco(&secs[k])
-	}
-	for k := range csecs {
-		rich.deco(&csecs[k])
-	}
-	rich.hubText(p)
-	return pix
-}
-
-func lerp(a, b wrgb, t float64) wrgb {
-	if t <= 0 {
-		return a
-	}
-	if t >= 1 {
-		return b
-	}
-	return wrgb{
-		uint8(float64(a.r) + (float64(b.r)-float64(a.r))*t + 0.5),
-		uint8(float64(a.g) + (float64(b.g)-float64(a.g))*t + 0.5),
-		uint8(float64(a.b) + (float64(b.b)-float64(a.b))*t + 0.5),
-	}
-}
-
-// makeSec builds one main-ring petal with its pixel bounds and rays.
-func (p *popup) makeSec(i int, mid, step float64, on bool, s, ctr float64, item Item, label []uint16, icon uintptr) sec {
-	ri, ro := petalRI, petalRO
-	if on {
-		ri, ro = petalRI-1, petalRA
-	}
-	sp := sec{ri: ri * s, ro: ro * s, act: on, kids: len(item.Children) > 0, label: label, it: item, icon: icon, logo: item.Logo}
-	if on {
-		sp.halo = 4.5 * s
-	}
-	half := step / 2
-	if len(p.items) == 1 {
-		sp.full = true
-		sp.dh = math.Pi
-	} else {
-		if half > math.Pi/2 {
-			half = math.Pi / 2
-		}
-		a0, a1 := mid-half+padMain, mid+half-padMain
-		sn, cs := math.Sincos(a0)
-		sp.ux0, sp.uy0 = sn, -cs
-		sn, cs = math.Sincos(a1)
-		sp.ux1, sp.uy1 = sn, -cs
-		sp.dh = max(0, (a1-a0)/2)
-	}
-	sn, cs := math.Sincos(mid)
-	sp.mux, sp.muy = sn, -cs
-	sp.bbox(ctr, s)
-	return sp
-}
-
-// makeCapSec builds one child-ring petal from a capAngles slice.
-func (p *popup) makeCapSec(a0, a1 float64, on bool, s, ctr float64, item Item, label []uint16, icon uintptr) sec {
-	ri, ro := childRI, childRO
-	if on {
-		ri, ro = childRI-0.5, childRA
-	}
-	sp := sec{ri: ri * s, ro: ro * s, act: on, child: true, label: label, it: item, icon: icon, logo: item.Logo}
-	if on {
-		sp.halo = 4.5 * s
-	}
-	s0, s1 := a0+padChild, a1-padChild
-	if s1 <= s0 {
-		s0, s1 = a0, a1
-	}
-	sn, cs := math.Sincos(s0)
-	sp.ux0, sp.uy0 = sn, -cs
-	sn, cs = math.Sincos(s1)
-	sp.ux1, sp.uy1 = sn, -cs
-	sp.dh = max(0, (s1-s0)/2)
-	mid := (a0 + a1) / 2
-	sn, cs = math.Sincos(mid)
-	sp.mux, sp.muy = sn, -cs
-	sp.bbox(ctr, s)
-	return sp
-}
-
-// bbox limits the per-petal scan to the wedge rectangle (outer arc sampled at
-// three angles so wide wedges stay inside).
-func (sp *sec) bbox(ctr, s float64) {
-	// 影带比花瓣本体宽：框必须罩住 ri-8 .. ro+8 的柔影衰减区。
-	m := 10 * s
-	var x0, y0, x1, y1 float64 = 1e9, 1e9, -1e9, -1e9
-	var a0, a1 float64
-	if sp.full {
-		x0, y0 = -sp.ro, -sp.ro
-		x1, y1 = sp.ro, sp.ro
-	} else {
-		a0 = math.Atan2(sp.ux0, -sp.uy0)
-		a1 = math.Atan2(sp.ux1, -sp.uy1)
-		if a1 < a0 {
-			a1 += 2 * math.Pi
-		}
-	}
-	if !sp.full {
-		for _, pt := range [...]struct{ a, r float64 }{
-			{a0, sp.ri}, {a1, sp.ri}, {a0, sp.ro}, {a1, sp.ro}, {(a0 + a1) / 2, sp.ro},
-		} {
-			sn, cs := math.Sincos(pt.a)
-			px, py := pt.r*sn, -pt.r*cs
-			x0 = min(x0, px)
-			x1 = max(x1, px)
-			y0 = min(y0, py)
-			y1 = max(y1, py)
-		}
-	}
-	sp.x0 = int32(max(0, math.Floor(ctr+x0-m)))
-	sp.y0 = int32(max(0, math.Floor(ctr+y0-m)))
-	sp.x1 = int32(min(2*ctr-1, math.Ceil(ctr+x1+m)))
-	sp.y1 = int32(min(2*ctr-1, math.Ceil(ctr+y1+m)))
-}
-
-// rasterizer composites the content layers (labels, glyphs, icons, logo
-// artwork, hub captions) onto the geometry buffer. Text goes through a GDI
-// white-on-black luminance mask so the stock font rasteriser supplies the
-// anti-aliasing; icons are read back with a black/white two-pass draw that
-// recovers a premultiplied tile; embedded logo bitmaps are already
-// premultiplied BGRA and mix directly.
-type rasterizer struct {
-	c     *wheelPaint
-	pix   []uint32
-	n     int
-	s     float64
-	ctr   float64
-	mem   uintptr
-	fonts [6]uintptr
-	procD []uintptr
-	ok    bool
-}
-
-func newRasterizer(c *wheelPaint, pix []uint32, n int, s, ctr float64) *rasterizer {
-	r := &rasterizer{c: c, pix: pix, n: n, s: s, ctr: ctr}
-	screen, _, _ := popUser.NewProc("GetDC").Call(0)
-	r.mem, _, _ = popGDI.NewProc("CreateCompatibleDC").Call(screen)
-	popUser.NewProc("ReleaseDC").Call(0, screen)
-	if r.mem == 0 {
-		return r
-	}
-	mk := func(height float64, weight uintptr, face *uint16) uintptr {
-		h, _, _ := wheelCreate.Call(uintptr(-int32(math.Round(height*s))), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(face)))
-		return h
-	}
-	r.fonts = [6]uintptr{
-		mk(13, 500, wheelFace),   // petal label
-		mk(21, 400, symbolFace),  // petal pictogram
-		mk(17, 600, wheelFace),   // hub title
-		mk(11.5, 500, wheelFace), // hub hint
-		mk(12, 500, wheelFace),   // child label
-		mk(19, 400, symbolFace),  // child pictogram
-	}
-	for _, f := range r.fonts {
-		if f == 0 {
-			return r
-		}
-	}
-	r.ok = true
-	return r
-}
-
-func (r *rasterizer) close() {
-	for _, f := range r.fonts {
-		if f != 0 {
-			wheelDelete.Call(f)
-		}
-	}
-	if r.mem != 0 {
-		popGDI.NewProc("DeleteDC").Call(r.mem)
-	}
-}
-
-type textExtent struct{ x, y int32 }
-
-// textMask rasterises a white label on a black DIB and returns the per-pixel
-// coverage. maxW clamps the box so DrawText can ellipsify long labels.
-func (r *rasterizer) textMask(font uintptr, label []uint16, maxW int) ([]uint8, int, int) {
-	if !r.ok || len(label) == 0 {
-		return nil, 0, 0
-	}
-	prev, _, _ := wheelSelect.Call(r.mem, font)
-	var ext textExtent
-	popGDI.NewProc("GetTextExtentPoint32W").Call(r.mem, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)), uintptr(unsafe.Pointer(&ext)))
-	w := min(int(ext.x)+6, maxW)
-	h := int(ext.y) + 4
-	if w < 4 || h < 4 {
-		wheelSelect.Call(r.mem, prev)
-		return nil, 0, 0
-	}
-	info := bitmapInfo(w)
-	info.height = -int32(h)
-	var bits *uint32
-	bmp, _, _ := popGDI.NewProc("CreateDIBSection").Call(r.mem, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
-	if bmp == 0 {
-		wheelSelect.Call(r.mem, prev)
-		return nil, 0, 0
-	}
-	old, _, _ := wheelSelect.Call(r.mem, bmp)
-	popGDI.NewProc("SetTextColor").Call(r.mem, 0x00ffffff)
-	popGDI.NewProc("SetBkMode").Call(r.mem, 1)
-	rc := popRect{0, 0, int32(w), int32(h)}
-	// DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS|DT_NOCLIP
-	wheelText.Call(r.mem, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)), uintptr(unsafe.Pointer(&rc)), 0x8925)
-	popGDI.NewProc("GdiFlush").Call()
-	src := unsafe.Slice(bits, w*h)
-	cov := make([]uint8, w*h)
-	for i, v := range src {
-		a := byte(v)
-		if g := byte(v >> 8); g > a {
-			a = g
-		}
-		if b := byte(v >> 16); b > a {
-			a = b
-		}
-		cov[i] = a
-	}
-	wheelSelect.Call(r.mem, old)
-	wheelDelete.Call(bmp)
-	wheelSelect.Call(r.mem, prev)
-	return cov, w, h
-}
-
-// blitMask centres a coverage mask at (cx, cy) using col as the ink.
-func (r *rasterizer) blitMask(cx, cy int, cov []uint8, w, h int, col wrgb) {
-	x0, y0 := cx-w/2, cy-h/2
-	for j := 0; j < h; j++ {
-		y := y0 + j
-		if y < 0 || y >= r.n {
-			continue
-		}
-		for x := 0; x < w; x++ {
-			px := x0 + x
-			if px < 0 || px >= r.n {
-				continue
-			}
-			a := uint32(cov[j*w+x])
-			if a == 0 {
-				continue
-			}
-			i := y*r.n + px
-			cur := r.pix[i]
-			ca := cur >> 24
-			inv := 255 - a
-			na := a + ((ca*inv)+127)/255
-			if na > 255 {
-				na = 255
-			}
-			// 直通色 over 直通色，再按 ULW 要求预乘回写。
-			sb := (uint32(col.b)*a + (cur&0xff)*inv + 127) / 255
-			sg := (uint32(col.g)*a + ((cur>>8)&0xff)*inv + 127) / 255
-			sr := (uint32(col.r)*a + ((cur>>16)&0xff)*inv + 127) / 255
-			if na == 0 {
-				r.pix[i] = 0
-				continue
-			}
-			r.pix[i] = na<<24 | (sr*na/255)<<16 | (sg*na/255)<<8 | sb*na/255
-		}
-	}
-}
-
-// blitPremult centres a premultiplied BGRA tile; the canvas interior is
-// opaque, so one over-composite per channel suffices.
-func (r *rasterizer) blitPremult(cx, cy int, tile []uint32, side int) {
-	x0, y0 := cx-side/2, cy-side/2
-	for j := 0; j < side; j++ {
-		y := y0 + j
-		if y < 0 || y >= r.n {
-			continue
-		}
-		for x := 0; x < side; x++ {
-			px := x0 + x
-			if px < 0 || px >= r.n {
-				continue
-			}
-			v := tile[j*side+x]
-			a := v >> 24
-			if a == 0 {
-				continue
-			}
-			i := y*r.n + px
-			cur := r.pix[i]
-			ca := cur >> 24
-			inv := 255 - a
-			na := a + ((ca*inv)+127)/255
-			if na > 255 {
-				na = 255
-			}
-			// 双方都是预乘色：直接 src + dst*(1-srcA)。
-			nb := min(255, (v&0xff)+((cur&0xff)*inv)>>8)
-			ng := min(255, ((v>>8)&0xff)+(((cur>>8)&0xff)*inv)>>8)
-			nr := min(255, ((v>>16)&0xff)+(((cur>>16)&0xff)*inv)>>8)
-			r.pix[i] = na<<24 | nr<<16 | ng<<8 | nb
-		}
-	}
-}
-
-// iconTile reads a 32-bit icon back into a premultiplied BGRA tile. Drawing
-// the icon over black yields the premultiplied colour; drawing over white
-// additionally exposes the coverage via (white - black) per channel.
-func (r *rasterizer) iconTile(icon uintptr, side int) ([]uint32, bool) {
-	if !r.ok || icon == 0 || side < 2 {
-		return nil, false
-	}
-	var pass [2][]uint32
-	for k := range pass {
-		info := bitmapInfo(side)
-		var bits *uint32
-		bmp, _, _ := popGDI.NewProc("CreateDIBSection").Call(r.mem, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
-		if bmp == 0 {
-			return nil, false
-		}
-		prev, _, _ := wheelSelect.Call(r.mem, bmp)
-		if k == 1 {
-			popGDI.NewProc("PatBlt").Call(r.mem, 0, 0, uintptr(side), uintptr(side), 0x00ffffff) // WHITENESS
-		}
-		wheelIcon.Call(r.mem, 0, 0, icon, uintptr(side), uintptr(side), 0, 0, 3) // DI_NORMAL
-		popGDI.NewProc("GdiFlush").Call()
-		pass[k] = unsafe.Slice(bits, side*side)
-		out := make([]uint32, side*side)
-		copy(out, pass[k])
-		pass[k] = out
-		wheelSelect.Call(r.mem, prev)
-		wheelDelete.Call(bmp)
-	}
-	tile := make([]uint32, side*side)
-	for i := range tile {
-		b, w := pass[0][i], pass[1][i]
-		// (white - black) per channel measures the transparent remainder;
-		// its inverse is the coverage, and the black render is already the
-		// premultiplied colour.
-		da := max(max(uint32(w>>16)-uint32(b>>16), uint32((w>>8)&0xff)-uint32((b>>8)&0xff)), uint32(w&0xff)-uint32(b&0xff))
-		a := uint32(255) - da
-		if a > 255 {
-			a = 255
-		}
-		if a == 0 {
-			continue
-		}
-		nb := min(b&0xff, a)
-		ng := min((b>>8)&0xff, a)
-		nr := min((b>>16)&0xff, a)
-		tile[i] = a<<24 | nr<<16 | ng<<8 | nb
-	}
-	return tile, true
-}
-
-// blitLogo box-averages embedded premultiplied BGRA artwork down to side and
-// composites it directly (no icon round trip).
-func (r *rasterizer) blitLogo(b *Bitmap, cx, cy, side int) {
-	if b == nil || side < 2 || b.Side < 2 || b.Stride < b.Side*4 || len(b.Pix) < b.Stride*(b.Side-1)+b.Side*4 {
-		return
-	}
-	tile := make([]uint32, side*side)
-	for ty := range side {
-		y0 := ty * b.Side / side
-		y1 := max(y0+1, (ty+1)*b.Side/side)
-		for tx := range side {
-			x0 := tx * b.Side / side
-			x1 := max(x0+1, (tx+1)*b.Side/side)
-			var sumB, sumG, sumR, sumA, cnt uint32
-			for sy := y0; sy < y1; sy++ {
-				row := b.Pix[sy*b.Stride:]
-				for sx := x0; sx < x1; sx++ {
-					o := sx * 4
-					a := uint32(row[o+3])
-					sumB += uint32(row[o])
-					sumG += uint32(row[o+1])
-					sumR += uint32(row[o+2])
-					sumA += a
-					cnt++
-				}
-			}
-			a := sumA / cnt
-			tile[ty*side+tx] = a<<24 | (sumR/cnt&0xff)<<16 | (sumG/cnt&0xff)<<8 | sumB/cnt&0xff
-		}
-	}
-	r.blitPremult(cx, cy, tile, side)
-}
-
-// deco paints the pictogram/icon/logo and the label of one petal.
-func (r *rasterizer) deco(sp *sec) {
-	if sp.ri <= 0 {
-		return
-	}
-	midR := (sp.ri + sp.ro) / 2
-	cx := int(math.Round(r.ctr + midR*sp.mux))
-	cy := int(math.Round(r.ctr + midR*sp.muy))
-	iconY, labelY, iconSide, labelFont, symbolFont := -10.0, 12.0, 25, r.fonts[0], r.fonts[1]
-	if sp.child {
-		iconY, labelY, iconSide, labelFont, symbolFont = -11.0, 13.0, 22, r.fonts[4], r.fonts[5]
-	}
-	icx, icy := cx, cy+int(math.Round(iconY*r.s))
-	ink, tint := r.c.ink, r.c.glyph
-	if sp.act {
-		ink, tint = r.c.actInk, r.c.actGlyph
-	}
-	switch {
-	case sp.icon != 0:
-		if tile, ok := r.iconTile(sp.icon, iconSide); ok {
-			r.blitPremult(icx, icy, tile, iconSide)
-		}
-	case sp.logo != nil:
-		r.blitLogo(sp.logo, icx, icy, iconSide)
-	default:
-		cov, w, h := r.textMask(symbolFont, []uint16{wheelGlyph(sp.it)}, iconSide*3)
-		if cov != nil {
-			r.blitMask(icx, icy, cov, w, h, tint)
-		}
-	}
-	if len(sp.label) == 0 {
-		return
-	}
-	half := min((sp.ro-sp.ri)/2+4*r.s, midR*math.Sin(min(sp.dh, math.Pi/2))-3*r.s)
-	if sp.child {
-		half = r.childFit(sp, 14*r.s)
-	}
-	cov, w, h := r.textMask(labelFont, sp.label, max(8, 2*int(half)))
-	if cov != nil {
-		r.blitMask(cx, cy+int(math.Round(labelY*r.s)), cov, w, h, ink)
-	}
-}
-
-// childFit searches the widest horizontal text box that stays inside the
-// curved child face, mirroring the old tessellated renderer's room() probe.
-func (r *rasterizer) childFit(sp *sec, labelH float64) float64 {
-	midR := (sp.ri + sp.ro) / 2
-	x, y := midR*sp.mux, midR*sp.muy+13*r.s
-	a0 := math.Atan2(sp.ux0, -sp.uy0)
-	a1 := math.Atan2(sp.ux1, -sp.uy1)
-	if a1 < a0 {
-		a1 += 2 * math.Pi
-	}
-	c0s, c0c := math.Sincos(a0)
-	c1s, c1c := math.Sincos(a1)
-	near, far := max(0.0, math.Abs(y)-labelH/2), math.Abs(y)+labelH/2
-	inner, outer := sp.ri+3*r.s, sp.ro-4.5*r.s
-	room := func(dir float64) float64 {
-		for wd := 45.0 * r.s; wd > 0; wd-- {
-			u := x + dir*wd
-			// Signed distance from the ink point to each seam line through
-			// the wheel centre: seam normals are (cos a, sin a), the main
-			// ring lies right of its start line and left of its end line.
-			g0 := u*c0c + y*c0s
-			g1 := u*c1c + y*c1s
-			if u*u+near*near >= inner*inner && u*u+far*far <= outer*outer &&
-				g0-labelH/2*math.Abs(c0s) >= 3*r.s && -g1-labelH/2*math.Abs(c1s) >= 3*r.s {
-				return wd
-			}
-		}
-		return 0
-	}
-	left, right := room(-1), room(1)
-	return max(10, (left+right)/2)
-}
-
-func (r *rasterizer) hubText(p *popup) {
-	if !r.ok {
-		return
+		a := (float64(i) + 0.5) * step
+		band(a-.025, a+.025, 58, 61, tint)
 	}
 	label := []uint16{'快', '捷', '轮', '盘'}
 	hint := []uint16{'移', '向', '条', '目', '选', '择'}
@@ -888,29 +193,22 @@ func (r *rasterizer) hubText(p *popup) {
 		}
 		return []uint16{'点', '击', '启', '动'}
 	}
-	active := p.hover
-	if active == 0 {
-		active = p.open
-	}
-	open := p.open > 0 && p.open <= len(p.items) && len(p.items[p.open-1].Children) > 0
-	switch {
-	case p.cancel:
+	if p.cancel {
 		label = []uint16{'取', '消'}
 		hint = []uint16{'点', '击', '关', '闭'}
-	case open && p.childHover > 0:
+	} else if p.open > 0 && p.childHover > 0 {
 		label = p.childLabels[p.open-1][p.childHover-1]
 		hint = actionHint(p.items[p.open-1].Children[p.childHover-1])
-	case active > 0:
+	} else if active > 0 {
 		label = p.labels[active-1]
 		hint = actionHint(p.items[active-1])
 		if len(p.items[active-1].Children) != 0 {
 			hint = []uint16{'移', '向', '子', '项'}
 		}
 	}
-	if cov, w, h := r.textMask(r.fonts[2], label, int(120*r.s)); cov != nil {
-		r.blitMask(int(r.ctr), int(math.Round(r.ctr-13*r.s)), cov, w, h, r.c.hubInk)
-	}
-	if cov, w, h := r.textMask(r.fonts[3], hint, int(120*r.s)); cov != nil {
-		r.blitMask(int(r.ctr), int(math.Round(r.ctr+12*r.s)), cov, w, h, r.c.accent)
-	}
+	wheelSelect.Call(dc, title)
+	text(point(0, 11), 54, label)
+	wheelSelect.Call(dc, caption)
+	popGDI.NewProc("SetTextColor").Call(dc, c.accent)
+	text(point(math.Pi, 15), 50, hint)
 }
