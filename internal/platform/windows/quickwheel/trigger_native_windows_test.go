@@ -78,22 +78,35 @@ func (f *nativeTriggerFixture) install(g *triggerGesture) (func(), error) {
 
 func (f *nativeTriggerFixture) inject(e replayEvent) bool { f.events <- e; return true }
 
+func (f *nativeTriggerFixture) send(t *testing.T, msg uintptr, p triggerPoint) bool {
+	t.Helper()
+	if ok, _, _ := popUser.NewProc("PostMessageW").Call(f.h, fixtureMouseMessage, msg, uintptr(uint16(int16(p.x)))|uintptr(uint16(int16(p.y)))<<16); ok == 0 {
+		t.Fatal("could not post native fixture input")
+	}
+	select {
+	case consumed := <-f.ack:
+		return consumed
+	case <-time.After(time.Second):
+		t.Fatalf("native loop did not process input: %s", Diag())
+		return false
+	}
+}
+
 func (f *nativeTriggerFixture) right(t *testing.T, down bool) {
 	t.Helper()
 	msg := uintptr(triggerUp)
 	if down {
 		msg = triggerDown
 	}
-	if ok, _, _ := popUser.NewProc("PostMessageW").Call(f.h, fixtureMouseMessage, msg, 400|400<<16); ok == 0 {
-		t.Fatal("could not post native fixture input")
+	if !f.send(t, msg, triggerPoint{400, 400}) {
+		t.Fatal("right press/release was not taken over")
 	}
-	select {
-	case consumed := <-f.ack:
-		if !consumed {
-			t.Fatal("fixture input was not consumed")
-		}
-	case <-time.After(time.Second):
-		t.Fatalf("native loop did not process input: %s", Diag())
+}
+
+func (f *nativeTriggerFixture) move(t *testing.T, p triggerPoint) {
+	t.Helper()
+	if f.send(t, triggerMove, p) {
+		t.Fatal("a physical move was swallowed by the hook")
 	}
 }
 

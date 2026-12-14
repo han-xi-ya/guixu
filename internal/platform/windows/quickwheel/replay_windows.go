@@ -13,9 +13,9 @@ type replayEvent struct {
 }
 
 const (
-	replayCapacity = 64
-	replayMaxAge   = 200 * time.Millisecond
-	replayStopWait = 500 * time.Millisecond
+	replayCapacity = 64                     // button edges, after MOVE coalescing
+	replayMaxAge   = 200 * time.Millisecond // how long one injection may lag
+	replayStopWait = 500 * time.Millisecond // bounded join at shutdown
 )
 
 const (
@@ -31,7 +31,9 @@ type replayEntry struct {
 }
 
 // One worker owns injection. The hook never waits for SendInput, and a stuck
-// worker cannot grow the queue or keep taking over physical input indefinitely.
+// worker can neither grow the queue nor keep taking over physical input: the
+// backlog is bounded, a stale batch fails open, and the wheel re-arms once the
+// stuck call finally lands.
 type replayQueue struct {
 	mu         sync.Mutex
 	pending    [replayCapacity]replayEntry
@@ -53,12 +55,15 @@ func newReplayQueue(send func(replayEvent) bool) *replayQueue {
 		for range q.wake {
 			for {
 				q.mu.Lock()
-				q.checkAgeLocked(time.Now())
 				if q.size == 0 {
-					closing, failed := q.closing, q.failure.Load() != 0
+					failed, closing := q.failure.Load() != 0, q.closing
 					q.mu.Unlock()
 					if failed {
+						// Balance buttons an in-flight injection may have landed
+						// after the batch was abandoned, then re-arm the wheel: a
+						// transient block must not disable it until restart.
 						q.releaseButtons(send)
+						q.heal()
 					}
 					if closing {
 						return
@@ -97,6 +102,20 @@ func (q *replayQueue) failLocked(reason int32) {
 	q.head, q.size = 0, 0
 }
 
+func (q *replayQueue) heal() {
+	q.mu.Lock()
+	// A shutdown that timed out stays failed: its native call may still land,
+	// and a second worker would race it.
+	if q.failure.Load() != replayStopTimeout && !q.closing {
+		q.failure.Store(0)
+		diagReplayFailure.Store(0)
+	}
+	q.mu.Unlock()
+}
+
+// checkAgeLocked fails the batch once its oldest event has lagged past the
+// budget. Coalescing a MOVE must not refresh that age, or a steady stream of
+// movement would postpone the verdict forever.
 func (q *replayQueue) checkAgeLocked(now time.Time) {
 	oldest := q.inFlight
 	if oldest.IsZero() && q.size != 0 {
@@ -107,6 +126,9 @@ func (q *replayQueue) checkAgeLocked(now time.Time) {
 	}
 }
 
+// healthy reports whether the hook may keep taking gestures over. It never
+// injects: the worker alone balances and re-arms, so the hook callback stays
+// free of SendInput.
 func (q *replayQueue) healthy(now time.Time) bool {
 	if q.failure.Load() != 0 {
 		return false
@@ -181,14 +203,16 @@ func (q *replayQueue) noteInput(e replayEvent) {
 	}
 }
 
+// notePassedRelease records a release that reached the host directly, so a
+// queued or late-landing press for the same button is not balanced twice.
 func (q *replayQueue) notePassedRelease(e replayEvent) {
 	if mask, down := replayButton(e); mask != 0 && !down {
 		q.noteInput(e)
 	}
 }
 
-// An in-flight syscall cannot be cancelled. If it eventually returns after
-// failure, discard stale clicks and only balance buttons we successfully sent.
+// An in-flight syscall cannot be cancelled. If it lands after we gave up on the
+// batch, balance only the buttons we actually injected.
 func (q *replayQueue) releaseButtons(send func(replayEvent) bool) {
 	for i, e := range [...]replayEvent{
 		{msg: 0x0202}, {msg: triggerUp}, {msg: 0x0208},
@@ -212,12 +236,12 @@ func (q *replayQueue) signal() {
 func (q *replayQueue) close() bool {
 	q.mu.Lock()
 	q.closing = true
-	q.mu.Unlock()
-	q.signal()
 	deadline := q.stopBy
 	if deadline.IsZero() {
 		deadline = time.Now().Add(replayStopWait)
 	}
+	q.mu.Unlock()
+	q.signal()
 	timer := time.NewTimer(max(0, time.Until(deadline)))
 	defer timer.Stop()
 	select {

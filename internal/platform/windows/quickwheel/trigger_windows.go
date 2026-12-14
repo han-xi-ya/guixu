@@ -193,42 +193,67 @@ func (g *triggerGesture) emit(msg uintptr, point triggerPoint) {
 	g.replay(replayEvent{msg: msg, point: point})
 }
 
-// The replayed drag includes its MOVE events and any intervening buttons or
-// wheel events. None may overtake a queued DOWN or the previous gesture's UP.
+// handle runs on the hook thread and never waits for injection: see
+// mustFollowQueue for which events are queued behind a handed-back press and
+// which reach the host directly.
 func (g *triggerGesture) handle(e replayEvent, now time.Time) bool {
-	if g.stopping || (g.queue != nil && !g.queue.healthy(now)) {
-		if g.stopping && g.queue != nil && g.queue.healthy(now) && g.queue.count.Load() != 0 {
+	if g.queue == nil {
+		return g.input(e.msg, e.point, now)
+	}
+	if g.queue.count.Load() != 0 && !g.queue.healthy(now) {
+		// Fail-open: the injection chain is stuck, so nothing we queue can land
+		// either. Let the physical event through untouched — the hook must
+		// never be why the mouse stopped responding — and give up the press.
+		g.queue.notePassedRelease(e)
+		g.releaseState()
+		return false
+	}
+	if g.stopping {
+		// Draining: never arm a new hold, but keep the host's button order.
+		if g.queue.count.Load() != 0 && e.msg != triggerMove {
 			g.replay(e)
 			if g.queue.failure.Load() == 0 {
 				return true
 			}
 		}
 		g.queue.notePassedRelease(e)
-		g.releaseState()
 		return false
 	}
-	consume := false
-	if !g.pending && e.msg != triggerDown && g.queue != nil && g.queue.count.Load() != 0 {
+	consume := g.input(e.msg, e.point, now)
+	if !consume && g.mustFollowQueue(e) {
 		g.replay(e)
 		consume = true
-	} else {
-		consume = g.input(e.msg, e.point, now)
-		if !consume && ((g.pending && g.replayed) || (g.queue != nil && g.queue.count.Load() != 0)) {
-			g.replay(e)
-			consume = true
-		}
 	}
-	if g.queue != nil {
-		if g.queue.failure.Load() != 0 {
-			g.releaseState()
-			g.queue.notePassedRelease(e)
-			return false
-		}
-		if !consume {
-			g.queue.notePassedRelease(e)
-		}
+	if g.queue.failure.Load() != 0 {
+		g.releaseState()
+		g.queue.notePassedRelease(e)
+		return false
+	}
+	if !consume {
+		g.queue.notePassedRelease(e)
 	}
 	return consume
+}
+
+// mustFollowQueue reports whether e would overtake a queued button edge.
+//
+// While the gesture still owns the press, everything after a handed-back DOWN
+// follows it, so the drag keeps its origin and path (adjacent moves coalesce).
+// Once the press is finished its queued pair is self-contained: MOVES pass
+// straight through — swallowing them is what froze the cursor while the
+// injection chain was slow — and a fresh RIGHTDOWN reaches the state machine so
+// the next hold still arms during a backlog (a fired hold consumes both of its
+// own edges, so the host is left with no unmatched press). Only the remaining
+// button edges queue behind the pending pair, so the host can neither lose a
+// release nor see a stray one.
+func (g *triggerGesture) mustFollowQueue(e replayEvent) bool {
+	if g.queue.count.Load() == 0 {
+		return false
+	}
+	if g.pending {
+		return g.replayed
+	}
+	return e.msg != triggerMove && e.msg != triggerDown
 }
 
 // replayDown 把被接管的按下交还宿主（拖拽/连按场景）。
