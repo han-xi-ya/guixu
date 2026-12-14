@@ -66,11 +66,11 @@ type popup struct {
 	ready                     bool // ignore transient focus changes while showing and activating
 	items                     []Item
 	dark                      bool
-	icons                     [8]uintptr
-	labels                    [8][]uint16
+	icons                     [16]uintptr
+	labels                    [16][]uint16
 	size                      int
-	childIcons                [8][8]uintptr
-	childLabels               [8][8][]uint16
+	childIcons                [16][8]uintptr
+	childLabels               [16][8][]uint16
 	open, childHover, pending int // indices + 1
 	pinned, entered           int
 	cancel                    bool
@@ -107,8 +107,8 @@ func ShowStyled(x, y int, items []Item, dark bool) error {
 	if session != nil {
 		defer session.finish()
 	}
-	if len(items) < 1 || len(items) > 8 {
-		return errors.New("wheel requires 1 to 8 items")
+	if len(items) < 1 || len(items) > 16 {
+		return errors.New("wheel requires 1 to 16 items")
 	}
 	if err := popRegister(); err != nil {
 		return err
@@ -310,9 +310,9 @@ func (p *popup) hit(x, y int) (main, child int, cancel bool) {
 }
 
 const (
-	releaseTimer = 9  // group timers use slots 1..8
-	animTimer    = 10 // child-ring expand animation tick
-	hoverTimer   = 11 // active-petal grow/shrink animation tick
+	releaseTimer = 90 // group timers use slots 1..16
+	animTimer    = 91 // child-ring expand animation tick
+	hoverTimer   = 92 // active-petal grow/shrink animation tick
 )
 
 // hoverEase 是激活瓣外扩的 0..1 缓动进度（90ms）。

@@ -199,6 +199,10 @@ func drawWheel(dc uintptr, p *popup, size int) {
 	discPx(165, ref(c.rim)) // 盘坯：盘缘 AA 之下无键色
 	e := childEase(p)
 	step := 2 * math.Pi / float64(len(p.items))
+	padMain := .028
+	if len(p.items) > 8 {
+		padMain = .02 // 16 瓣时收窄冷隙，给标签留出弦宽
+	}
 	active := p.hover
 	if active == 0 {
 		active = p.open
@@ -226,7 +230,7 @@ func drawWheel(dc uintptr, p *popup, size int) {
 				ro = 161 - 3*ht
 			}
 		}
-		tiles = append(tiles, tileSpec{a - step/2, a + step/2, 80, ro, .028,
+		tiles = append(tiles, tileSpec{a - step/2, a + step/2, 80, ro, padMain,
 			i+1 == active, true, true, p.labels[i], p.icons[i], item})
 	}
 	if p.open > 0 && e > 0.02 && p.open <= len(p.items) {
@@ -435,7 +439,7 @@ func drawWheel(dc uintptr, p *popup, size int) {
 			popGDI.NewProc("SetTextColor").Call(dc, ref(c.ink))
 		}
 		pt.y += px(labelY)
-		half := min((t.ro-t.ri)/2+4, (t.ri+t.ro)/2*math.Sin(min((t.b-t.a)/2-t.pad, math.Pi/2))-3)
+		half := min((t.ro-t.ri)/2+4, ((t.ri+t.ro)/2+labelY)*math.Sin(min((t.b-t.a)/2-t.pad, math.Pi/2))-2)
 		if child {
 			// 沿弦向（切向）扫描可用半宽：横向扫描在斜向扇区会算出零宽，
 			// 长标签直接消失。极坐标下偏移 w 对应角增量 atan2(w, rt)。

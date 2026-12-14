@@ -40,8 +40,8 @@ type wheelConfig struct {
 }
 
 func (v wheelConfig) validate() error {
-	if len(v.Apps) > 8 || (v.Enabled && len(v.Apps) == 0) {
-		return errors.New("轮盘最多 8 项，空轮盘不能启用")
+	if len(v.Apps) > 16 || (v.Enabled && len(v.Apps) == 0) {
+		return errors.New("轮盘最多 16 项，空轮盘不能启用")
 	}
 	seen := make(map[string]bool)
 	var check func(wheelEntry, bool) error
@@ -134,7 +134,7 @@ type wheelPage struct {
 	picker    instancePathPicker
 	dark      func() bool
 	drag      ui.DragState
-	rowIDs    [8]gfx.ID
+	rowIDs    [16]gfx.ID
 	memberIDs [8]gfx.ID
 	apps      []wheelApp
 	appFilter string
@@ -438,10 +438,10 @@ func (w *wheelPage) targets() []string {
 	return out
 }
 
-// full 报告某个添加位置是否已经放满 8 项。
+// full 报告某个添加位置是否已经放满（顶层 16 项、分组 8 员）。
 func (w *wheelPage) full(dest string) bool {
 	if dest == "" {
-		return len(w.cfg.Apps) >= 8
+		return len(w.cfg.Apps) >= 16
 	}
 	i := w.group(dest)
 	return i < 0 || len(w.cfg.Apps[i].Children) >= 8
@@ -541,15 +541,15 @@ func (w *wheelPage) view(c ui.C) {
 	})
 }
 
-// previewSection 是设置页的主角：八个槽位一屏看全，启停、预览与状态徽标就摆在旁边——所见即所转。
+// previewSection 是设置页的主角：十六槽位一屏看全，启停、预览与状态徽标就摆在旁边——所见即所转。
 func (w *wheelPage) previewSection(c ui.C) {
 	enabled := w.stop != nil
 	managementSection(c, "轮盘预览", func() {
 		ui.Row(c).FillWidth().Gap(14).Items(ui.Start).Children(func() {
 			ui.Column(c).Basis(0).Grow(3).Gap(8).Children(func() {
-				ui.Wrap(c, "八个格子就是轮盘的八个槽位。点一格选中它，在下方就地编辑或添加；把一格拖到另一格即并成分组。").Muted()
+				ui.Wrap(c, "十六个格子就是轮盘的十六个槽位。点一格选中它，在下方就地编辑或添加；把一格拖到另一格即并成分组。").Muted()
 				ui.Grid(c.Key("wheel-grid"), 132).FillWidth().Gap(8).Children(func() {
-					for i := range 8 {
+					for i := range 16 {
 						w.slotCell(c.Key(fmt.Sprintf("slot%d", i+1)), i)
 					}
 				})
@@ -568,7 +568,7 @@ func (w *wheelPage) previewSection(c ui.C) {
 					}
 				})
 				ui.Row(c).FillWidth().Gap(6).Children(func() {
-					ui.Badge(c, fmt.Sprintf("%d / 8 项", len(w.cfg.Apps))).Secondary()
+					ui.Badge(c, fmt.Sprintf("%d / 16 项", len(w.cfg.Apps))).Secondary()
 					if groups := len(w.targets()) - 1; groups > 0 {
 						ui.Badge(c, fmt.Sprintf("%d 个分组", groups)).Secondary()
 					}
