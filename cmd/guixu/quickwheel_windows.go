@@ -580,6 +580,10 @@ func (w *wheelPage) previewSection(c ui.C) {
 						ui.Badge(c, fmt.Sprintf("%d 个分组", groups)).Secondary()
 					}
 				})
+				if enabled {
+					// 钩子实况：徽章只代表配置开着，这里才是线程真在收事件。
+					ui.Wrap(c, quickwheel.Diag()).Muted()
+				}
 				label := "启用轮盘"
 				if enabled {
 					label = "停用轮盘"

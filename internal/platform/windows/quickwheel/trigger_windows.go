@@ -37,6 +37,37 @@ var (
 // injectFail 累计 SendInput 丢单数（诊断面）。
 var injectFail atomic.Int64
 
+// 钩子实况计数（诊断面）：事件是否真的进了状态机、循环是否活着。
+var (
+	diagDowns    atomic.Int64
+	diagUps      atomic.Int64
+	diagFires    atomic.Int64
+	diagInjects  atomic.Int64
+	diagLoop     atomic.Int64 // 1 = 钩子线程消息循环在跑
+	diagLoopExit atomic.Int64 // 循环退出原因：0=正常停止 1=WM_QUIT 其他=MsgWait 返回码
+)
+
+// Diag 返回钩子一行实况，轮盘页直接可见。
+func Diag() string {
+	live := "死"
+	if diagLoop.Load() == 1 {
+		live = "活"
+	}
+	exit := ""
+	if diagLoop.Load() != 1 {
+		switch r := diagLoopExit.Load(); r {
+		case 0:
+			exit = "·退出原因:停止"
+		case 1:
+			exit = "·退出原因:WM_QUIT"
+		default:
+			exit = fmt.Sprintf("·退出原因:Wait=0x%X", r)
+		}
+	}
+	return fmt.Sprintf("钩子按下 %d · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 循环 %s%s",
+		diagDowns.Load(), diagUps.Load(), diagFires.Load(), diagInjects.Load(), injectFail.Load(), live, exit)
+}
+
 type triggerPoint struct{ x, y int32 }
 
 type triggerGesture struct {
@@ -66,6 +97,7 @@ type triggerGesture struct {
 func (g *triggerGesture) input(msg uintptr, p triggerPoint, now time.Time) bool {
 	switch msg {
 	case triggerDown:
+		diagDowns.Add(1)
 		g.origin, g.deadline, g.fired = p, now.Add(triggerHold), false
 		g.pending, g.replayed = true, false
 		if g.stroke != nil {
@@ -93,6 +125,7 @@ func (g *triggerGesture) input(msg uintptr, p triggerPoint, now time.Time) bool 
 		}
 		return false
 	case triggerUp:
+		diagUps.Add(1)
 		switch {
 		case g.fired:
 			g.stroke.input(wheelStrokeUp, p)
@@ -169,6 +202,8 @@ func injectRight(msg uintptr, pt triggerPoint) {
 	r, _, _ := triggerSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
 	if r != 1 {
 		injectFail.Add(1)
+	} else {
+		diagInjects.Add(1)
 	}
 }
 
@@ -185,6 +220,7 @@ func (g *triggerGesture) fire(now time.Time) bool {
 		return false
 	}
 	g.deadline, g.fired = time.Time{}, true
+	diagFires.Add(1)
 	return true
 }
 
@@ -353,6 +389,8 @@ func Start(show func(x, y int)) (func(), error) {
 			}
 		}()
 		ready <- nil
+		diagLoop.Store(1)
+		defer diagLoop.Store(0)
 		for {
 			timeout := uintptr(0xffffffff)
 			if !g.deadline.IsZero() {
@@ -365,6 +403,7 @@ func Start(show func(x, y int)) (func(), error) {
 				var msg triggerMessage
 				got, _, _ := triggerPeek.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1)
 				if got != 0 && msg.message == 0x12 {
+					diagLoopExit.Store(1)
 					return
 				}
 				if g.fire(time.Now()) {
@@ -378,6 +417,9 @@ func Start(show func(x, y int)) (func(), error) {
 					}
 				}
 			default: // stop event or wait failure
+				if r != 0 {
+					diagLoopExit.Store(int64(r))
+				}
 				return
 			}
 		}
