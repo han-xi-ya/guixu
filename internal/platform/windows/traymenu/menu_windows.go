@@ -416,8 +416,10 @@ func paint(dc uintptr, st *menuState) {
 		prev, _, _ := pSelectObject.Call(st.bufDC, st.buf)
 		drawMenu(st.bufDC, st)
 		pGdiFlush.Call()
-		pSelectObject.Call(st.bufDC, prev)
+		// 必须在还原 prev 之前拷贝——bufDC 换回 1×1 单色位图后 StretchBlt
+		// 拷的是空图（surface_windows 同款雷，这次自己埋回来了）。
 		pStretchBlt.Call(dc, 0, 0, uintptr(st.width), uintptr(st.height), st.bufDC, 0, 0, uintptr(st.width), uintptr(st.height), 0x00CC0020)
+		pSelectObject.Call(st.bufDC, prev)
 		return
 	}
 	drawMenu(dc, st)
