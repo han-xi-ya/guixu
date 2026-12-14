@@ -86,6 +86,7 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 		config.OnCloseRequest = func(allow func()) {
 			if p.TrayAvailable && p.Prefs.CloseToTray {
 				w.Hide()
+				winHidden.Store(true)
 				record(windowHidden)
 				go workset.Trim() // 收进托盘即交还工作集：驻留数字不该挂着图形高点
 			} else {
@@ -93,6 +94,7 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			}
 		}
 		config.OnMinimize = func(minimized bool) {
+			winMinimized.Store(minimized)
 			if minimized {
 				go workset.Trim() // 最小化同理：看不见就不占着
 			}
@@ -109,6 +111,7 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 		restore := func() {
 			hidden := w.Hidden()
 			w.Show()
+			winHidden.Store(false)
 			if hidden {
 				record(windowRestored)
 			}
@@ -131,6 +134,8 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 				return
 			}
 			w.Hide()
+			winHidden.Store(true)
+			go workset.Trim()
 		}
 		tray := newTrayMenuHost(panel, post, a.Quit, func() uiTheme { return shell.Palette() })
 		_, err = a.AddStatusItem(app.StatusItemConfig{

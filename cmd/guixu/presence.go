@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/vivaui/viva/app"
@@ -17,6 +18,23 @@ import (
 // 每轮只抓**一份**进程快照、只读**一遍**账本（engine.PresencePass）：
 // 早先逐家调 Presence，一家一份全机进程表 + 一次账本解析，
 // 50+ 家 × 每 5 秒一轮 = 界面进程九成的分配量都花在这上面。
+// 窗口睡着（最小化/藏托盘）时在场扫描降频：5s→30s。
+// 不停摆是故意的——托盘菜单与再显示时数据要基本新鲜；但没必要为
+// 没人看的界面每 5 秒把系统交还的内存页重新拽回来（工作集回升的主源）。
+var (
+	winMinimized atomic.Bool
+	winHidden    atomic.Bool
+)
+
+func windowAsleep() bool { return winMinimized.Load() || winHidden.Load() }
+
+func presencePace() time.Duration {
+	if windowAsleep() {
+		return 30 * time.Second
+	}
+	return 5 * time.Second
+}
+
 func watchPresence(m *ui.Model, inv *app.Invalidator) func() {
 	stop := make(chan struct{})
 	// 加急口：状态类动作落定后由 UI 侧喊一声，立刻重扫一轮（缓冲 1，多次请求合并），
@@ -65,7 +83,7 @@ func watchPresence(m *ui.Model, inv *app.Invalidator) func() {
 				return
 			case <-recheck:
 				// 动作落定后的加急重扫：不等 5 秒节拍，立刻按实测回写彽标。
-			case <-time.After(5 * time.Second):
+			case <-time.After(presencePace()):
 			}
 		}
 	}()
