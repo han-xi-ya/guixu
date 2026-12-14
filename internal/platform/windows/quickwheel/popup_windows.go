@@ -74,7 +74,8 @@ type popup struct {
 	open, childHover, pending int // indices + 1
 	pinned, entered           int
 	cancel                    bool
-	hover                     int // sector index + 1; zero means no selection
+	hover                     int    // sector index + 1; zero means no selection
+	animT0                    uint64 // GetTickCount64 at child-ring expand
 	selected                  func()
 }
 
@@ -306,7 +307,22 @@ func (p *popup) hit(x, y int) (main, child int, cancel bool) {
 	return 0, 0, d > 244
 }
 
-const releaseTimer = 9 // group timers use slots 1..8
+const (
+	releaseTimer = 9  // group timers use slots 1..8
+	animTimer    = 10 // child-ring expand animation tick
+)
+
+// expandAnim 启动子环展开过渡：16ms 心跳重绘直到 140ms 走完。
+func (p *popup) expandAnim(h uintptr) {
+	tk, _, _ := popKernel.NewProc("GetTickCount64").Call()
+	p.animT0 = uint64(tk)
+	popUser.NewProc("SetTimer").Call(h, animTimer, 16, 0)
+}
+
+func (p *popup) stopAnim(h uintptr) {
+	p.animT0 = 0
+	popUser.NewProc("KillTimer").Call(h, animTimer)
+}
 
 func (p *popup) stopTimer(h uintptr) {
 	if p.pending != 0 {
@@ -370,12 +386,25 @@ func popProc(h, msg, w, l uintptr) uintptr {
 			p.move(h, int(int16(l)), int(int16(l>>16)))
 			return 0
 		case 0x0113: // WM_TIMER: expand only the still-hovered group
+			if w == animTimer {
+				if childEase(p) < 1 {
+					popUser.NewProc("InvalidateRect").Call(h, 0, 0)
+				} else {
+					popUser.NewProc("KillTimer").Call(h, animTimer)
+				}
+				return 0
+			}
 			if p.pending != 0 && uintptr(p.pending) == w {
 				p.stopTimer(h)
 				if w == releaseTimer {
 					p.open = p.pinned
 				} else {
 					p.open = int(w)
+				}
+				if p.open != 0 {
+					p.expandAnim(h)
+				} else {
+					p.stopAnim(h)
 				}
 				popUser.NewProc("InvalidateRect").Call(h, 0, 0)
 			}
@@ -401,6 +430,9 @@ func popProc(h, msg, w, l uintptr) uintptr {
 						p.pinned = i
 					}
 					p.open, p.entered, p.hover, p.childHover, p.cancel = p.pinned, i, i, 0, false
+					if p.open != 0 {
+						p.expandAnim(h)
+					}
 					popUser.NewProc("InvalidateRect").Call(h, 0, 0)
 					return 0
 				}
@@ -411,6 +443,7 @@ func popProc(h, msg, w, l uintptr) uintptr {
 		case 0x0100, 0x0008, 0x0006: // Escape, WM_KILLFOCUS, WA_INACTIVE
 			if msg == 0x0100 && w == 27 && p.open != 0 {
 				p.stopTimer(h)
+				p.stopAnim(h)
 				p.open, p.pinned, p.childHover = 0, 0, 0
 				popUser.NewProc("InvalidateRect").Call(h, 0, 0)
 				return 0
