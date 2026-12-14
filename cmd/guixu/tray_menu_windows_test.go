@@ -82,10 +82,10 @@ func TestTrayTitlesCarryGlyphs(t *testing.T) {
 	want := map[string]string{
 		spec.FeaturePublicIP:  "🌐 IP 查看",
 		spec.FeatureWiFi:      "📶 Wi-Fi 密码",
-		spec.FeatureSpeedtest: "⚡ 测网速",
+		spec.FeatureSpeedtest: "⏱ 测网速",
 		spec.FeatureWechat:    "💬 微信 ClawBot",
-		spec.FeatureFileshare: "📤 局域网快传",
-		spec.FeatureSysInfo:   "💻 电脑系统信息",
+		spec.FeatureFileshare: "🔄 局域网快传",
+		spec.FeatureSysInfo:   "🖥 电脑系统信息",
 	}
 	got := map[string]bool{}
 	for _, it := range items {

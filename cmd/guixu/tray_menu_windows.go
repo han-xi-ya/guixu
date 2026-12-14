@@ -15,15 +15,17 @@ import (
 
 // buildTrayMenu 拼托盘右键菜单：固定首尾，自定义条目夹中间。
 // 启动走后台——UWP 目录项可能查包数秒，不许卡事件循环；失败经 note 回设置页话术。
-// trayGlyph 给自研功能条目在原生菜单里带上象形图标（viva MenuItem 无图标位，
-// Win10/11 菜单直接渲染 emoji）。本机 EXE 条目留给系统观感，不加。
+// trayGlyph 给自研功能条目在原生菜单里带上象形图标。viva 的 Windows 托盘菜单
+// 是纯文本 AppendMenuW，装不下位图——emoji 是唯一通道，选型逐一对齐
+// internal/ui/logos 里各家美术的形（地球/Wi-Fi/秒表/气泡/双向箭头/显示器）。
+// 本机 EXE 条目留给系统观感，不加。
 var trayGlyph = map[string]string{
 	spec.FeaturePublicIP:  "🌐 ",
 	spec.FeatureWiFi:      "📶 ",
-	spec.FeatureSpeedtest: "⚡ ",
+	spec.FeatureSpeedtest: "⏱ ",
 	spec.FeatureWechat:    "💬 ",
-	spec.FeatureFileshare: "📤 ",
-	spec.FeatureSysInfo:   "💻 ",
+	spec.FeatureFileshare: "🔄 ",
+	spec.FeatureSysInfo:   "🖥 ",
 }
 
 func trayTitle(e ui.TrayEntry) string {
