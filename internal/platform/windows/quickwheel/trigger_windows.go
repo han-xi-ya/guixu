@@ -156,6 +156,7 @@ func injectRight(msg uintptr, pt triggerPoint) {
 			extra     uintptr
 		}
 	}
+	in.mi.extra = injectTag
 	in.typ = 0 // INPUT_MOUSE
 	in.mi.dx = int32(nx)
 	in.mi.dy = int32(ny)
@@ -190,7 +191,14 @@ func (g *triggerGesture) fire(now time.Time) bool {
 type triggerMouseData struct {
 	point       triggerPoint
 	data, flags uint32
+	ts          uint32
+	extra       uintptr
 }
+
+// injectTag 写进自家注入事件的 dwExtraInfo。钩子只跳"自己人"——
+// 本机输入栈（驱动/改造软件）送的事件也可能带 LLMHF_INJECTED，
+// 一律跳过会把长按手势整个废掉（机主实测"又不灵了"即此故）。
+const injectTag = 0x475857484C
 
 // A transparent gesture window observes copies; native button events stay paired.
 type wheelTarget struct {
@@ -276,8 +284,8 @@ func triggerHook(code int32, msg, param uintptr) uintptr {
 			m := *(**triggerMouseData)(unsafe.Pointer(&param))
 			// Allow same-integrity pointer tools (including accessibility input),
 			// but never launch from lower-integrity injected gestures.
-			const injected = 0x01 // LLMHF_INJECTED：自己合成的配对不再当手势
-			if m.flags&injected == 0 {
+			own := m.extra == injectTag // 只认自家暗号，不认通用 injected 位
+			if !own {
 				if g := triggerActive.Load(); g != nil && g.input(msg, m.point, time.Now()) {
 					return 1
 				}
