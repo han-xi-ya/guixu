@@ -55,6 +55,11 @@ func (g *triggerGesture) input(msg uintptr, p triggerPoint, now time.Time) bool 
 			g.stroke = nil
 		}
 	case triggerMove:
+		// 空闲快路：没按键、无已唤出轮盘——移动事件与手势无关，
+		// 一次判断直接放行（机主 2026-12-14 要求：鼠标移动不喂状态机）。
+		if !g.fired && g.deadline.IsZero() {
+			return false
+		}
 		if g.fired {
 			g.stroke.input(wheelStrokeMove, p)
 		}
@@ -74,7 +79,9 @@ func (g *triggerGesture) input(msg uintptr, p triggerPoint, now time.Time) bool 
 		return false
 	default:
 		// A chord or wheel gesture is not a stationary right press.
-		g.deadline = time.Time{}
+		if !g.deadline.IsZero() {
+			g.deadline = time.Time{}
+		}
 	}
 	return false
 }
