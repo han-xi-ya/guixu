@@ -210,9 +210,8 @@ func run(items []Item, dark bool) {
 	inst, _, _ := pModuleHandle.Call(0)
 	cname, _ := syscall.UTF16PtrFromString(className)
 	wc := wndClass{proc: procCB, inst: inst, cursor: arrow(), cls: cname}
-	if r, _, _ := pRegisterClass.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
-		return // 类已注册（第二次起）→ CreateWindow 仍可用
-	}
+	// 第二次起注册必然失败（类已存在）——不能 return，直接复用旧类。
+	pRegisterClass.Call(uintptr(unsafe.Pointer(&wc)))
 	current.Store(st)
 	defer current.Store(nil)
 	// 与快捷轮盘同机制：WS_EX_LAYERED + 色键 + GDI 直绘——本机 DWM 对后台
@@ -333,18 +332,19 @@ func wndProc(h, m, w, l uintptr) uintptr {
 			user32.NewProc("InvalidateRect").Call(h, 0, 0)
 		}
 		return 0
-	case 0x0201: // WM_LBUTTONDOWN
-		pSetCapture.Call(h)
+	case 0x0201: // WM_LBUTTONDOWN：capture 已在，忽略
 		return 0
-	case 0x0202: // WM_LBUTTONUP
+	case 0x0202: // WM_LBUTTONUP：内外都收——内=执行该项，外=纯关闭
 		st := current.Load()
 		pRelCapture.Call()
-		if st == nil {
-			return 0
+		if st != nil {
+			if row := st.rowAt(int(int16(l)), int(int16(l>>16))); row >= 0 && st.items[row].Run != nil {
+				go st.items[row].Run()
+			}
 		}
-		if row := st.rowAt(int(int16(l)), int(int16(l>>16))); row >= 0 && st.items[row].Run != nil {
-			go st.items[row].Run()
-		}
+		pDestroyWindow.Call(h)
+		return 0
+	case 0x003E: // WM_CANCELMODE：capture 被系统收回 → 一并关闭
 		pDestroyWindow.Call(h)
 		return 0
 	case 0x0206: // WM_MOUSELEAVE
