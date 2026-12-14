@@ -161,28 +161,19 @@ func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
 	x = max(int(w.left), min(x-p.size/2, int(w.right)-p.size))
 	y = max(int(w.top), min(y-p.size/2, int(w.bottom)-p.size))
 	inst, _, _ := popKernel.NewProc("GetModuleHandleW").Call(0)
-	style := uintptr(0x80088) // WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+	// 定案（机主授权换设计）：不用 WS_EX_LAYERED——本机分层窗两条透明通路
+	// （ULW alpha、GDI+色键）实测全灭。普通窗口 + 任意区域裁剪：
+	// 窗形=花瓣∪子环∪中心盘，缝与盘外根本不存在像素，任何 Windows 都成立。
+	style := uintptr(0x88) // WS_EX_TOOLWINDOW | WS_EX_TOPMOST
 	if session != nil {
-		style |= 0x08080020 // NOACTIVATE | LAYERED | TRANSPARENT
+		style |= 0x080020 // NOACTIVATE | TRANSPARENT
 	}
 	h, _, err := popUser.NewProc("CreateWindowExW").Call(style, uintptr(unsafe.Pointer(popClass)), 0, 0x80000000, uintptr(x), uintptr(y), uintptr(p.size), uintptr(p.size), 0, 0, inst, 0)
 	if h == 0 {
 		ready <- fmt.Errorf("create wheel: %w", err)
 		return
 	}
-	// region 收到内容最大半径+影带（设计 248/512），不再兜整窗圆：
-	// 真 alpha 下 region 只会把盘外内容切出黑环，透明交给 ULW 逐像素。
-	regionR := uintptr(p.size * 248 / 512)
-	region, _, err := popGDI.NewProc("CreateEllipticRgn").Call(uintptr(p.size)/2-regionR, uintptr(p.size)/2-regionR, uintptr(p.size)/2+regionR, uintptr(p.size)/2+regionR)
-	if region != 0 {
-		var ok uintptr
-		ok, _, err = popUser.NewProc("SetWindowRgn").Call(h, region, 0)
-		if ok == 0 {
-			popGDI.NewProc("DeleteObject").Call(region)
-			region = 0
-		}
-	}
-	if region == 0 {
+	if !p.updateShape(h) {
 		popUser.NewProc("DestroyWindow").Call(h)
 		ready <- fmt.Errorf("shape wheel: %w", err)
 		return
@@ -281,6 +272,75 @@ func capAngles(parent, count, slot, total int) (float64, float64) {
 	return start + float64(slot)*span/float64(count), start + float64(slot+1)*span/float64(count)
 }
 
+// updateShape 把窗形裁剪成"花瓣∪子环∪中心盘"的并集区域：
+// 每瓣用内外双弧多边形近似（各 12 段），GDI 区域并集无 alpha 依赖。
+// 状态变化（hover/open/childHover）后重设；返回是否成功。
+func (p *popup) updateShape(h uintptr) bool {
+	s := float64(p.size) / 512
+	ctr := float64(p.size) / 2
+	base, _, _ := popGDI.NewProc("CreateEllipticRgn").Call(uintptr(ctr-hubR*s), uintptr(ctr-hubR*s), uintptr(ctr+hubR*s), uintptr(ctr+hubR*s))
+	if base == 0 {
+		return false
+	}
+	add := func(ri, ro, a0, a1 float64) {
+		const seg = 12
+		var pts [2 * (seg + 1)]struct{ x, y int32 }
+		n := 0
+		for i := 0; i <= seg; i++ {
+			a := a0 + (a1-a0)*float64(i)/seg
+			pts[n] = struct{ x, y int32 }{int32(math.Round(ctr + ri*s*math.Sin(a))), int32(math.Round(ctr - ri*s*math.Cos(a)))}
+			n++
+		}
+		for i := seg; i >= 0; i-- {
+			a := a0 + (a1-a0)*float64(i)/seg
+			pts[n] = struct{ x, y int32 }{int32(math.Round(ctr + ro*s*math.Sin(a))), int32(math.Round(ctr - ro*s*math.Cos(a)))}
+			n++
+		}
+		rg, _, _ := popGDI.NewProc("CreatePolygonRgn").Call(uintptr(unsafe.Pointer(&pts[0])), uintptr(n), 1)
+		if rg != 0 {
+			popGDI.NewProc("CombineRgn").Call(base, base, rg, 2) // RGN_OR
+			popGDI.NewProc("DeleteObject").Call(rg)
+		}
+	}
+	step := 2 * math.Pi / float64(len(p.items))
+	active := p.hover
+	if active == 0 {
+		active = p.open
+	}
+	for i := range p.items {
+		ri, ro := petalRI, petalRO
+		if i+1 == active {
+			ro = petalRA
+		}
+		half := step / 2
+		if len(p.items) == 1 {
+			add(ri, ro, 0, 2*math.Pi)
+			continue
+		}
+		mid := (float64(i) + 0.5) * step
+		add(ri, ro, mid-half+padMain, mid+half-padMain)
+	}
+	open := p.open > 0 && p.open <= len(p.items) && len(p.items[p.open-1].Children) > 0
+	if open {
+		n := len(p.items[p.open-1].Children)
+		for j := range n {
+			a0, a1 := capAngles(p.open-1, n, j, len(p.items))
+			ri, ro := childRI, childRO
+			if j+1 == p.childHover {
+				ro = childRA
+			}
+			add(ri, ro, a0+padChild, a1-padChild)
+		}
+	}
+	ok, _, err := popUser.NewProc("SetWindowRgn").Call(h, base, 0)
+	if ok == 0 {
+		popGDI.NewProc("DeleteObject").Call(base)
+		lastULWError.Store(err.Error())
+		return false
+	}
+	return true
+}
+
 func (p *popup) hit(x, y int) (main, child int, cancel bool) {
 	r := float64(p.size) / 2
 	dx, dy := float64(x)-r, float64(y)-r
@@ -363,6 +423,7 @@ func (p *popup) move(h uintptr, x, y int) {
 		return
 	}
 	p.hover, p.childHover, p.cancel = main, child, cancel
+	p.updateShape(h)
 	popUser.NewProc("InvalidateRect").Call(h, 0, 0)
 }
 
@@ -375,10 +436,10 @@ func popProc(h, msg, w, l uintptr) uintptr {
 				popSetCursor.Call(popArrow)
 				return 1
 			}
-		case 0x000f: // WM_PAINT：validate + 老通路出帧（GDI BitBlt + 色键）
+		case 0x000f: // WM_PAINT：老轮盘实证通路——直接画 BeginPaint 窗口 DC
 			var ps popPaint
-			popUser.NewProc("BeginPaint").Call(h, uintptr(unsafe.Pointer(&ps)))
-			paintWheel(h, p)
+			dc, _, _ := popUser.NewProc("BeginPaint").Call(h, uintptr(unsafe.Pointer(&ps)))
+			paintWheelDC(dc, p)
 			popUser.NewProc("EndPaint").Call(h, uintptr(unsafe.Pointer(&ps)))
 			return 0
 		case 0x0014: // WM_ERASEBKGND：属性模式下背景刷会盖掉 GDI 轮盘，拒了
@@ -394,11 +455,15 @@ func popProc(h, msg, w, l uintptr) uintptr {
 				} else {
 					p.open = int(w)
 				}
+				p.updateShape(h)
 				popUser.NewProc("InvalidateRect").Call(h, 0, 0)
 			}
 			return 0
 		case wheelStrokeUp:
-			popUser.NewProc("SetWindowLongW").Call(h, ^uintptr(19), 0x80088)
+			if probeKeep.Load() { // 探针无按键序列，合成消息不得触发选择语义
+				return 0
+			}
+			popUser.NewProc("SetWindowLongW").Call(h, ^uintptr(19), 0x88)
 			popUser.NewProc("SetWindowPos").Call(h, 0, 0, 0, 0, 0, 0x37)
 			popUser.NewProc("SetForegroundWindow").Call(h)
 			popUser.NewProc("SetFocus").Call(h)
@@ -406,6 +471,9 @@ func popProc(h, msg, w, l uintptr) uintptr {
 			popSetCursor.Call(popArrow)
 			return 0
 		case 0x0202:
+			if probeKeep.Load() { // 探针无按键，合成 WM_LBUTTONUP 不得触发选择销毁
+				return 0
+			}
 			i, j, _ := p.hit(int(int16(l)), int(int16(l>>16)))
 			if j > 0 {
 				p.selected = p.items[i-1].Children[j-1].Run
@@ -418,14 +486,19 @@ func popProc(h, msg, w, l uintptr) uintptr {
 						p.pinned = i
 					}
 					p.open, p.entered, p.hover, p.childHover, p.cancel = p.pinned, i, i, 0, false
+					p.updateShape(h)
 					popUser.NewProc("InvalidateRect").Call(h, 0, 0)
 					return 0
 				}
 				p.selected = p.items[i-1].Run
 			}
+			lastKillMsg.Store(int64(msg)<<32 | int64(uint32(w)))
 			popUser.NewProc("DestroyWindow").Call(h)
 			return 0
 		case 0x0100, 0x0008, 0x0006: // Escape, WM_KILLFOCUS, WA_INACTIVE
+			if probeKeep.Load() { // 探针保活：只读验证渲染，不改生产关窗语义
+				return 0
+			}
 			if msg == 0x0100 && w == 27 && p.open != 0 {
 				p.stopTimer(h)
 				p.open, p.pinned, p.childHover = 0, 0, 0
@@ -433,6 +506,7 @@ func popProc(h, msg, w, l uintptr) uintptr {
 				return 0
 			}
 			if p.ready && (msg == 8 || msg == 0x100 && w == 27 || msg == 6 && uint16(w) == 0) {
+				lastKillMsg.Store(int64(msg)<<32 | int64(uint32(w)))
 				popUser.NewProc("DestroyWindow").Call(h)
 				return 0
 			}
