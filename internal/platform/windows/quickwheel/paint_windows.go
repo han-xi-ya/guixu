@@ -196,7 +196,7 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		wheelColor.Call(dc, color)
 		wheelPolygon.Call(dc, uintptr(unsafe.Pointer(&vertices[0])), uintptr(2*n+2))
 	}
-	discPx(172, ref(c.rim)) // 盘坯：盘缘 AA 之下无键色
+	discPx(165, ref(c.rim)) // 盘坯：盘缘 AA 之下无键色
 	e := childEase(p)
 	step := 2 * math.Pi / float64(len(p.items))
 	active := p.hover
@@ -208,7 +208,7 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		n := len(p.items[i].Children)
 		start, _ := capAngles(i, n, 0, len(p.items))
 		_, end := capAngles(i, n, n-1, len(p.items))
-		bandPx(start, end, 169, 169+80*e, ref(c.rim))
+		bandPx(start, end, 163, 163+86*e, ref(c.rim))
 	}
 
 	// ── 扇区清单（形状与文字两轮共用）
@@ -309,12 +309,12 @@ func drawWheel(dc uintptr, p *popup, size int) {
 			gpDraw.Call(g, pn, pth)
 			gpDelPen.Call(pn)
 		}
-		// 盘面竖向光泽渐变 + 缘环
-		fillSheen(170, c.discIn, c.discOut)
+		// 盘面竖向光泽渐变 + 缘环：盘缘收到花瓣外扩位（161）+3，紧贴扇区
+		fillSheen(164, c.discIn, c.discOut)
 		{
 			gpResetPath.Call(pth)
-			gpAddEllipse.Call(pth, uintptr(math.Float32bits(fx(256-170))), uintptr(math.Float32bits(fx(256-170))),
-				uintptr(math.Float32bits(fx(340))), uintptr(math.Float32bits(fx(340))))
+			gpAddEllipse.Call(pth, uintptr(math.Float32bits(fx(256-164))), uintptr(math.Float32bits(fx(256-164))),
+				uintptr(math.Float32bits(fx(328))), uintptr(math.Float32bits(fx(328))))
 			var pn uintptr
 			gpNewPen.Call(uintptr(c.rim), uintptr(math.Float32bits(2)), 0, uintptr(unsafe.Pointer(&pn)))
 			gpDraw.Call(g, pn, pth)
