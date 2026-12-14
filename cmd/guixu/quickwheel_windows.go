@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"guixu/internal/platform/windows/quickwheel"
+	"guixu/internal/platform/windows/workset"
 	gx "guixu/internal/ui"
 )
 
@@ -230,6 +231,9 @@ func (w *wheelPage) show(x, y int, preview bool, done chan struct{}) {
 				w.note = "轮盘窗口：" + err.Error()
 			}
 		})
+		if !preview {
+			go workset.Trim() // 一轮渲染的页不该留在账上：收起即交还
+		}
 		if done != nil {
 			close(done)
 		}

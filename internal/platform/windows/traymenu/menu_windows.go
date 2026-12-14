@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
+
+	"guixu/internal/platform/windows/workset"
 )
 
 var (
@@ -248,6 +250,7 @@ func run(items []Item, style Style) {
 		pDeleteDC.Call(st.bufDC)
 	}
 	pDeleteObject.Call(st.fonts)
+	go workset.Trim() // 菜单一帧的页不留账上，与轮盘同纪律
 }
 
 func arrow() uintptr {
