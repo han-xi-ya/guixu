@@ -8,6 +8,7 @@ package traymenu
 
 import (
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"unicode/utf16"
@@ -31,8 +32,10 @@ var (
 	pSetWindowPos  = user32.NewProc("SetWindowPos")
 	pGetMessage    = user32.NewProc("GetMessageW")
 	pTranslate     = user32.NewProc("TranslateMessage")
+	pPeekMessage   = user32.NewProc("PeekMessageW")
 	pDispatch      = user32.NewProc("DispatchMessageW")
 	pPostQuit      = user32.NewProc("PostQuitMessage")
+	pPostMessage   = user32.NewProc("PostMessageW")
 	pDestroyWindow = user32.NewProc("DestroyWindow")
 	pGetCursorPos  = user32.NewProc("GetCursorPos")
 	pSetCapture    = user32.NewProc("SetCapture")
@@ -73,7 +76,7 @@ type Style struct {
 	BG, Ink, Hover, Sep, Border, Accent, Danger, Muted uint32
 }
 
-var open atomic.Bool
+var menus menuManager
 
 const (
 	rowH   = 34
@@ -93,8 +96,11 @@ type menuState struct {
 	scale  float64
 	// 离屏整帧缓冲：直接画可见 DC 会让"清底→逐条画"的中间态被呈现（闪烁），
 	// 与轮盘同法——画进 DIB，一次 BitBlt 原子上屏。
-	buf   uintptr
-	bufDC uintptr
+	buf      uintptr
+	bufDC    uintptr
+	session  *menuRun
+	hwnd     uintptr
+	selected func()
 }
 
 type wndClass struct {
@@ -125,9 +131,12 @@ type createStruct struct {
 }
 
 type paintStruct struct {
-	hdc      uintptr
-	rcPaint  rectS
-	reserved [20]byte
+	hdc       uintptr
+	erase     int32 // BOOL
+	rcPaint   rectS
+	restore   int32 // BOOL
+	incUpdate int32 // BOOL
+	reserved  [32]byte
 }
 
 var (
@@ -135,22 +144,118 @@ var (
 	className = "Guixu.TrayMenu"
 )
 
-// Show 在光标附近弹出菜单（托盘在屏底，菜单向上展开）。非阻塞：
-// 独立线程跑消息环，选中/关闭后自然退出。同时只允许一个菜单。
-func Show(items []Item, style Style) {
-	if !open.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		defer open.Store(false)
-		run(items, style)
-	}()
+// menuManager 串行化菜单创建与退出：关闭期间创建的窗口也必须交回原线程拆除。
+type menuManager struct {
+	mu      sync.Mutex
+	closing bool
+	active  *menuRun
 }
 
-func run(items []Item, style Style) {
-	st := &menuState{items: items, style: style, hover: -1}
+type menuRun struct {
+	owner *menuManager
+	stop  chan struct{}
+	done  chan struct{}
+	hwnd  uintptr // 由 owner.mu 保护
+}
+
+// Show 在光标附近弹出菜单。选中项只在窗口、GDI、消息环全部拆除且
+// UnlockOSThread 后执行；同时只允许一个菜单，Close 后不再接受新菜单。
+func Show(items []Item, style Style) {
+	menus.show(func(s *menuRun) func() { return run(items, style, s) })
+}
+
+func (m *menuManager) show(run func(*menuRun) func()) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing || m.active != nil {
+		return false
+	}
+	s := &menuRun{owner: m, stop: make(chan struct{}), done: make(chan struct{})}
+	m.active = s
+	go func() {
+		runtime.LockOSThread()
+		action := run(s)
+		runtime.UnlockOSThread()
+		m.mu.Lock()
+		m.active = nil
+		closing := m.closing
+		close(s.done)
+		m.mu.Unlock()
+		if action != nil && !closing {
+			action()
+		}
+	}()
+	return true
+}
+
+// Close 禁止后续 Show，通知当前菜单在它的原生线程关闭，并等待资源和
+// 线程绑定释放。可重复、并发调用；菜单回调中也可调用。
+func Close() { menus.close() }
+
+func (m *menuManager) close() {
+	m.mu.Lock()
+	s := m.active
+	if !m.closing {
+		m.closing = true
+		if s != nil {
+			close(s.stop)
+			if s.hwnd != 0 {
+				pPostMessage.Call(s.hwnd, 0x0010, 0, 0) // WM_CLOSE，原线程 DestroyWindow
+			}
+		}
+	}
+	m.mu.Unlock()
+	if s != nil {
+		<-s.done
+	}
+}
+
+func (s *menuRun) publishWindow(hwnd uintptr) bool {
+	s.owner.mu.Lock()
+	defer s.owner.mu.Unlock()
+	if s.owner.closing {
+		return false
+	}
+	s.hwnd = hwnd
+	return true
+}
+
+func (s *menuRun) clearWindow() {
+	s.owner.mu.Lock()
+	s.hwnd = 0
+	s.owner.mu.Unlock()
+}
+
+func run(items []Item, style Style, session *menuRun) func() {
+	select {
+	case <-session.stop:
+		return nil
+	default:
+	}
+	st := &menuState{items: items, style: style, hover: -1, session: session}
+	defer func() {
+		if st.hwnd != 0 {
+			pDestroyWindow.Call(st.hwnd)
+		}
+		// 关闭若发生在进入 GetMessage 前，DestroyWindow 留下的 WM_QUIT
+		// 也要吃掉，不能污染 UnlockOSThread 后被 Go 复用的原生线程。
+		var pending msg
+		pPeekMessage.Call(uintptr(unsafe.Pointer(&pending)), 0, 0x0012, 0x0012, 1)
+		current.Store(nil)
+		for _, hb := range st.dibs {
+			if hb != 0 {
+				pDeleteObject.Call(hb)
+			}
+		}
+		if st.buf != 0 {
+			pDeleteObject.Call(st.buf)
+			pDeleteDC.Call(st.bufDC)
+		}
+		if st.fonts != 0 {
+			pDeleteObject.Call(st.fonts)
+		}
+		workset.Trim()
+	}()
 	st.scale = 1
 	if dx, _, _ := pGetSysMetrics.Call(88); dx > 96 { // SM_CXVIRTUALSCREEN 无关；用 DPI：GetDpiForSystem
 		st.scale = 1
@@ -215,14 +320,15 @@ func run(items []Item, style Style) {
 	// 第二次起注册必然失败（类已存在）——不能 return，直接复用旧类。
 	pRegisterClass.Call(uintptr(unsafe.Pointer(&wc)))
 	current.Store(st)
-	defer current.Store(nil)
+	// current 在 DestroyWindow 返回之后清空，销毁期间回调仍能读取状态。
 	// 与快捷轮盘同机制：WS_EX_LAYERED + 色键 + GDI 直绘——本机 DWM 对后台
 	// 进程的普通窗口不合成（PrintWindow 有画面、WindowFromPoint 摸不到），
 	// 分层色键窗则正常显示（轮盘已长期验证）。
 	hwnd, _, _ := pCreateWindow.Call(0x8|0x80|0x80000, uintptr(unsafe.Pointer(cname)), 0, uintptr(0x80000000),
 		uintptr(x), uintptr(y), uintptr(st.width), uintptr(st.height), 0, 0, inst, 0)
-	if hwnd == 0 {
-		return
+	st.hwnd = hwnd
+	if hwnd == 0 || !session.publishWindow(hwnd) {
+		return nil
 	}
 	user32.NewProc("SetLayeredWindowAttributes").Call(hwnd, 0x010203, 255, 1) // LWA_COLORKEY
 	// 已注册过类的路径：CreateWindow 拿不到 st 作 lpParam？——lpParam 恒传，
@@ -240,17 +346,7 @@ func run(items []Item, style Style) {
 		pTranslate.Call(uintptr(unsafe.Pointer(&m)))
 		pDispatch.Call(uintptr(unsafe.Pointer(&m)))
 	}
-	for _, hb := range st.dibs {
-		if hb != 0 {
-			pDeleteObject.Call(hb)
-		}
-	}
-	if st.buf != 0 {
-		pDeleteObject.Call(st.buf)
-		pDeleteDC.Call(st.bufDC)
-	}
-	pDeleteObject.Call(st.fonts)
-	go workset.Trim() // 菜单一帧的页不留账上，与轮盘同纪律
+	return st.selected
 }
 
 func arrow() uintptr {
@@ -345,8 +441,8 @@ func wndProc(h, m, w, l uintptr) uintptr {
 		st := current.Load()
 		pRelCapture.Call()
 		if st != nil {
-			if row := st.rowAt(int(int16(l)), int(int16(l>>16))); row >= 0 && st.items[row].Run != nil {
-				go st.items[row].Run()
+			if row := st.rowAt(int(int16(l)), int(int16(l>>16))); row >= 0 {
+				st.selected = st.items[row].Run
 			}
 		}
 		pDestroyWindow.Call(h)
@@ -370,7 +466,14 @@ func wndProc(h, m, w, l uintptr) uintptr {
 		return 0
 	case 0x0014: // WM_ERASEBKGND：整帧在 WM_PAINT 画
 		return 1
+	case 0x0010: // WM_CLOSE：退出请求由菜单线程执行销毁
+		pDestroyWindow.Call(h)
+		return 0
 	case 0x0002: // WM_DESTROY
+		if st := current.Load(); st != nil {
+			st.hwnd = 0
+			st.session.clearWindow()
+		}
 		pPostQuit.Call(0)
 		return 0
 	}

@@ -57,8 +57,6 @@ func TestTriggerGestures(t *testing.T) {
 		pt  triggerPoint
 	}
 	var got []inj
-	injectFn = func(msg uintptr, pt triggerPoint) { got = append(got, inj{msg, pt}) }
-	defer func() { injectFn = injectRight }()
 	p := triggerPoint{-900, 70}
 	start := time.Unix(1, 0)
 	type event struct {
@@ -73,13 +71,13 @@ func TestTriggerGestures(t *testing.T) {
 		wantUp     bool  // 最终 up 是否被吞
 	}{
 		{"short click", []event{}, false, []inj{{triggerDown, p}, {triggerUp, p}}, true},
-		{"drag then return", []event{{triggerMove, triggerPoint{-904, 74}}}, false, []inj{{triggerDown, p}}, true},
-		{"right wheel", []event{{0x020a, p}}, false, []inj{{triggerDown, p}}, true},
+		{"drag then return", []event{{triggerMove, triggerPoint{-904, 74}}}, false, []inj{{triggerDown, p}, {triggerUp, triggerPoint{-904, 74}}}, true},
+		{"right wheel", []event{{0x020a, p}}, false, []inj{{triggerDown, p}, {triggerUp, triggerPoint{-904, 74}}}, true},
 		{"stationary with jitter", []event{{triggerMove, triggerPoint{-901, 72}}}, true, []inj{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got = nil
-			g := triggerGesture{dx: 4, dy: 4}
+			g := triggerGesture{dx: 4, dy: 4, replay: func(e replayEvent) { got = append(got, inj{e.msg, e.point}) }}
 			if !g.input(triggerDown, p, start) {
 				t.Fatal("right down must be taken over")
 			}
@@ -97,9 +95,10 @@ func TestTriggerGestures(t *testing.T) {
 					t.Fatal("late hold must not fire after release")
 				}
 			} else if tc.name == "drag then return" || tc.name == "right wheel" {
-				// 拖出阈值：down 已交还，真实 up 必须原样放行（宿主自己完成拖拽）。
-				if up := g.input(triggerUp, triggerPoint{-904, 74}, start.Add(100*time.Millisecond)); up {
-					t.Fatal("replayed drag must hand the release back")
+				// Both edges must use the ordered replay queue, so a quick
+				// release cannot overtake the drag's pending synthetic down.
+				if up := g.input(triggerUp, triggerPoint{-904, 74}, start.Add(100*time.Millisecond)); !up {
+					t.Fatal("drag release bypassed the ordered replay")
 				}
 				if g.fire(start.Add(triggerHold)) {
 					t.Fatal("drag must not fire hold")
@@ -152,5 +151,18 @@ func TestTriggerStopAndRestart(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("idle hook did not stop")
 		}
+	}
+}
+
+func TestLeftButtonDoesNotArmWheel(t *testing.T) {
+	g := triggerGesture{dx: 4, dy: 4}
+	now := time.Now()
+	for _, msg := range []uintptr{0x0201, triggerMove, 0x0202} {
+		if g.input(msg, triggerPoint{}, now) {
+			t.Fatal("left click was consumed")
+		}
+	}
+	if g.fire(now.Add(triggerHold)) {
+		t.Fatal("left click armed a wheel")
 	}
 }

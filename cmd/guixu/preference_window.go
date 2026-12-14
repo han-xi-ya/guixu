@@ -9,11 +9,13 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	vivaui "github.com/vivaui/viva/ui"
+	"guixu/internal/platform/windows/traymenu"
 	"guixu/internal/platform/windows/workset"
 	"guixu/internal/ui"
 )
 
 func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Config, page vivaui.PageConfig) error {
+	defer traymenu.Close() // 原生循环异常返回、开窗失败也必须等待菜单收工。
 	p := struct {
 		*ui.SettingsPanel
 		*ui.GeneralPreferenceState
@@ -81,15 +83,34 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			}
 		}()
 	}
-	return app.RunApplication(func(a *app.Application) error {
+	// Viva 会把窗口回调 panic 转成 firstErr；把堆栈送到已连接的终端，
+	// 使 code=1 的真实来源可定位。窗口日志仍只落封闭词表事件。
+	app.SetFaultHandler(func(f app.Fault) {
+		fmt.Fprintf(os.Stderr, "guixu: viva %s: %s\n%s\n", f.Where, f.Message, f.Stack)
+	})
+	defer app.SetFaultHandler(nil)
+	err = app.RunApplication(func(a *app.Application) error {
+		stopping := false
+		requestQuit := func() {
+			if stopping {
+				return
+			}
+			stopping = true
+			record(windowQuitRequested)
+			// 原生菜单可能正向主窗口交接焦点；等待期间主循环继续泵消息。
+			go func() {
+				traymenu.Close()
+				a.Post(func() { record(windowTrayMenuStopped); a.Quit() })
+			}()
+		}
 		var w *app.Window
-		config.OnCloseRequest = func(allow func()) {
+		config.OnCloseRequest = func(_ func()) {
 			if p.TrayAvailable && p.Prefs.CloseToTray {
 				w.Hide()
 				record(windowHidden)
 				go workset.Trim() // 收进托盘即交还工作集：驻留数字不该挂着图形高点
 			} else {
-				allow()
+				requestQuit()
 			}
 		}
 		config.OnMinimize = func(minimized bool) {
@@ -100,7 +121,7 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			}
 		}
 		config.OnActivate = func() { kickPresence() } // 切回归墟窗口 = 刷新在场，零轮询
-		config.OnClosed = func() { record(windowClosed) }
+		config.OnClosed = func() { stopping = true; record(windowClosed) }
 		if !app.HighContrast() {
 			configureCaption(&config, &page)
 		}
@@ -117,17 +138,25 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			}
 			kickPresence()
 		}
-		post := func(fn func()) { fn() }
-		if pp, ok := page.Invalidator.(interface{ Post(func()) }); ok {
-			post = pp.Post
+		// Application.Post 直接进入原生消息环；Invalidator.Post 的返回值是 bool，
+		// 不能用 interface{ Post(func()) } 断言，否则会落回菜单线程直接执行。
+		post := func(fn func()) {
+			a.Post(func() {
+				if !stopping {
+					fn()
+					page.Invalidator.Invalidate()
+				}
+			})
 		}
 		if err := ui.SeedTrayDefaults(p.Root()); err != nil {
 			p.LogError = "托盘默认条目播种失败：" + err.Error()
 		}
 		// 轮盘/托盘点自研功能：恢复窗口 → 切到该页（Post 自带重绘）。
 		setWheelNavigator(func(id string) {
-			restore()
-			post(func() { shell.Select(id, ui.PageHosted) })
+			post(func() {
+				restore()
+				shell.Select(id, ui.PageHosted)
+			})
 		})
 		toggle := func() {
 			if w.Hidden() {
@@ -137,11 +166,17 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			w.Hide()
 			go workset.Trim()
 		}
-		tray := newTrayMenuHost(panel, post, a.Quit, func() uiTheme { return shell.Palette() })
+		// Quit 本身允许任意 goroutine；统一投回主循环，串行记录和关停。
+		tray := newTrayMenuHost(panel, post, func() {
+			post(requestQuit)
+		}, func() uiTheme { return shell.Palette() })
 		_, err = a.AddStatusItem(app.StatusItemConfig{
 			Tooltip: "归墟", Icon: app.StatusIcon{Size: config.Icon.Size, RGBA: config.Icon.RGBA},
 			// 不配 Menu：右键也交回 OnClick，走自绘菜单（带现成 logo 位图）。
 			OnClick: func(s app.StatusClick) {
+				if stopping {
+					return
+				}
 				if s.Button == gfx.PointerButtonSecondary {
 					tray.popup()
 					return
@@ -167,6 +202,13 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 		}
 		return nil
 	})
+	traymenu.Close()
+	if err != nil {
+		record(windowLoopFailed)
+		return fmt.Errorf("窗口消息循环结束：%w", err)
+	}
+	record(windowLoopReturned)
+	return nil
 }
 
 func configureCaption(config *app.Config, page *vivaui.PageConfig) {

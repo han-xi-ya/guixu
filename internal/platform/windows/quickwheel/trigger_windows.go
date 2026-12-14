@@ -26,7 +26,10 @@ var (
 	triggerRemove    = triggerUser32.NewProc("UnhookWindowsHookEx")
 	triggerNext      = triggerUser32.NewProc("CallNextHookEx")
 	triggerPeek      = triggerUser32.NewProc("PeekMessageW")
-	triggerWait      = triggerUser32.NewProc("MsgWaitForMultipleObjectsEx")
+	triggerGet       = triggerUser32.NewProc("GetMessageW")
+	triggerPost      = triggerUser32.NewProc("PostThreadMessageW")
+	triggerSetTimer  = triggerUser32.NewProc("SetTimer")
+	triggerKillTimer = triggerUser32.NewProc("KillTimer")
 	triggerMetric    = triggerUser32.NewProc("GetSystemMetrics")
 	triggerModule    = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
 	triggerSendInput = triggerUser32.NewProc("SendInput")
@@ -44,7 +47,7 @@ var (
 	diagFires    atomic.Int64
 	diagInjects  atomic.Int64
 	diagLoop     atomic.Int64 // 1 = 钩子线程消息循环在跑
-	diagLoopExit atomic.Int64 // 循环退出原因：0=正常停止 1=WM_QUIT 其他=MsgWait 返回码
+	diagLoopExit atomic.Int64 // 0=正常停止 1=WM_QUIT -1=GetMessage 失败 -2=SetTimer 失败
 )
 
 // Diag 返回钩子一行实况，轮盘页直接可见。
@@ -61,7 +64,7 @@ func Diag() string {
 		case 1:
 			exit = "·退出原因:WM_QUIT"
 		default:
-			exit = fmt.Sprintf("·退出原因:Wait=0x%X", r)
+			exit = fmt.Sprintf("·退出原因:消息循环=%d", r)
 		}
 	}
 	return fmt.Sprintf("钩子按下 %d · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 循环 %s%s",
@@ -76,9 +79,12 @@ type triggerGesture struct {
 	dx, dy   int64
 	fired    bool
 	stroke   *wheelStroke
-	// pending: 真实右键按下已被吞、尚未把配对还给系统；replayed: 已合成过 down。
+	// pending owns the physical press; replayed means DOWN was queued.
 	pending  bool
 	replayed bool
+	timer    uintptr // thread timer; native hook thread only
+	replay   func(replayEvent)
+	queue    *replayQueue
 }
 
 // All gesture state is owned by the thread that installed WH_MOUSE_LL.
@@ -133,14 +139,14 @@ func (g *triggerGesture) input(msg uintptr, p triggerPoint, now time.Time) bool 
 			g.deadline, g.fired = time.Time{}, false
 			g.pending = false
 			return true // 整次右键归轮盘消费：宿主没有配对消息，不弹菜单
-		case g.pending && !g.replayed:
-			// 短按：合成完整 down+up 还回去——普通右键菜单照常。
+		case g.pending:
+			// Both short clicks and handed-back drags use the same ordered
+			// queue. A physical up could otherwise overtake the queued down.
+			g.replayDown()
+			g.emit(triggerUp, p)
 			g.releaseState()
-			injectFn(triggerDown, g.origin)
-			injectFn(triggerUp, p)
-			return true // 真实 up 吞掉，避免宿主收到两个 up
+			return true
 		default:
-			// 拖拽已交还 down：让真实 up 原样过去，配对由宿主自己完成。
 			g.releaseState()
 			return false
 		}
@@ -160,58 +166,30 @@ func (g *triggerGesture) releaseState() {
 	g.deadline, g.fired = time.Time{}, false
 }
 
-// injectFn 是注入出口（测试替换，绝不在单测里向真机发鼠标事件）。
-var injectFn func(msg uintptr, pt triggerPoint) = injectRight
+func (g *triggerGesture) emit(msg uintptr, point triggerPoint) {
+	g.replay(replayEvent{msg: msg, point: point})
+}
 
-// injectRight 合成一次右键按下或松开（绝对坐标、不动光标、不带 MOVE 标志）。
-// 注入事件在钩子里带 LLMHF_INJECTED，我们的状态机对它视而不见。
-func injectRight(msg uintptr, pt triggerPoint) {
-	vx, _, _ := triggerMetric.Call(76) // SM_XVIRTUALSCREEN
-	vy, _, _ := triggerMetric.Call(77) // SM_YVIRTUALSCREEN
-	vw, _, _ := triggerMetric.Call(78) // SM_CXVIRTUALSCREEN
-	vh, _, _ := triggerMetric.Call(79) // SM_CYVIRTUALSCREEN
-	if vw < 2 || vh < 2 {
-		return
+// The replayed drag includes its MOVE events and any intervening buttons or
+// wheel events. None may overtake a queued DOWN or the previous gesture's UP.
+func (g *triggerGesture) handle(e replayEvent, now time.Time) bool {
+	if !g.pending && g.queue != nil && g.queue.count.Load() != 0 {
+		g.replay(e)
+		return true
 	}
-	nx := (int64(pt.x) - int64(vx)) * 65535 / (int64(vw) - 1)
-	ny := (int64(pt.y) - int64(vy)) * 65535 / (int64(vh) - 1)
-	// SendInput 要的是 INPUT 外壳（type + 对齐垫 + MOUSEINPUT 联合体）；
-	// 直接把 MOUSEINPUT 递进去整条被丢——短右键交还失灵即此故。
-	// 键码在 dwFlags 里（RIGHTDOWN=2 / RIGHTUP=4），不是独立字段。
-	var in struct {
-		typ, pad uint32
-		mi       struct {
-			dx, dy    int32
-			mouseData uint32
-			flags     uint32
-			time      uint32
-			_         uint32
-			extra     uintptr
-		}
+	consume := g.input(e.msg, e.point, now)
+	if !consume && g.pending && g.replayed {
+		g.replay(e)
+		return true
 	}
-	in.mi.extra = injectTag
-	in.typ = 0 // INPUT_MOUSE
-	in.mi.dx = int32(nx)
-	in.mi.dy = int32(ny)
-	in.mi.flags = 0x8000 | 0x4000 // ABSOLUTE | VIRTUALDESK
-	if msg == triggerDown {
-		in.mi.flags |= 2 // MOUSEEVENTF_RIGHTDOWN
-	} else {
-		in.mi.flags |= 4 // MOUSEEVENTF_RIGHTUP
-	}
-	r, _, _ := triggerSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
-	if r != 1 {
-		injectFail.Add(1)
-	} else {
-		diagInjects.Add(1)
-	}
+	return consume
 }
 
 // replayDown 把被接管的按下交还宿主（拖拽/连按场景）。
 func (g *triggerGesture) replayDown() {
 	if g.pending && !g.replayed {
 		g.replayed = true
-		injectFn(triggerDown, g.origin)
+		g.emit(triggerDown, g.origin)
 	}
 }
 
@@ -319,11 +297,11 @@ func triggerHook(code int32, msg, param uintptr) uintptr {
 			// 走"取变量地址再解引用"的惯用法：位级等价，且 vet 认可
 			// （直接 unsafe.Pointer(param) 会被 unsafeptr 判成生命周期误用）。
 			m := *(**triggerMouseData)(unsafe.Pointer(&param))
-			// Allow same-integrity pointer tools (including accessibility input),
-			// but never launch from lower-integrity injected gestures.
-			own := m.extra == injectTag // 只认自家暗号，不认通用 injected 位
-			if !own {
-				if g := triggerActive.Load(); g != nil && g.input(msg, m.point, time.Now()) {
+			// Only our own replay bypasses the gesture state machine.
+			if m.extra != injectTag {
+				consume := g.handle(replayEvent{msg, m.point, m.data}, time.Now())
+				g.updateTimer()
+				if consume {
 					return 1
 				}
 			}
@@ -343,6 +321,27 @@ func triggerHook(code int32, msg, param uintptr) uintptr {
 	return r
 }
 
+// A thread timer wakes GetMessage even when the pointer stays completely still.
+// Keep gesture state, cancellation and timer delivery on the hook's own thread.
+func (g *triggerGesture) updateTimer() {
+	if g.deadline.IsZero() {
+		if g.timer != 0 {
+			triggerKillTimer.Call(0, g.timer)
+			g.timer = 0
+		}
+		return
+	}
+	if g.timer == 0 {
+		delay := max(1, (time.Until(g.deadline)+time.Millisecond-1)/time.Millisecond)
+		g.timer, _, _ = triggerSetTimer.Call(0, 0, uintptr(delay), 0)
+		if g.timer == 0 {
+			diagLoopExit.Store(-2)
+			g.deadline = time.Time{}
+			g.replayDown()
+		}
+	}
+}
+
 type triggerMessage struct {
 	window         uintptr
 	message        uint32
@@ -355,18 +354,34 @@ type triggerMessage struct {
 // Start installs a process-wide right-hold listener. show runs outside the
 // hook thread and receives physical screen coordinates (which can be negative).
 func Start(show func(x, y int)) (func(), error) {
+	return startTrigger(show, installTriggerHook, injectMouse)
+}
+
+func installTriggerHook(*triggerGesture) (func(), error) {
+	module, _, _ := triggerModule.Call(0)
+	hook, _, err := triggerInstall.Call(14, triggerProc, module, 0)
+	if hook == 0 {
+		return nil, fmt.Errorf("quickwheel: SetWindowsHookExW: %w", err)
+	}
+	return func() { triggerRemove.Call(hook) }, nil
+}
+
+// The native binding is replaceable by a message-only test window; gesture
+// handling, timers, popup handoff and shutdown still use this one message loop.
+func startTrigger(show func(int, int), install func(*triggerGesture) (func(), error), inject func(replayEvent)) (func(), error) {
 	if show == nil {
 		return nil, errors.New("quickwheel: missing show callback")
 	}
-	event, err := windows.CreateEvent(nil, 1, 0, nil)
-	if err != nil {
-		return nil, err
-	}
+	var thread uint32
 	ready, done := make(chan error, 1), make(chan struct{})
 	go func() {
+		defer close(done)
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		defer close(done)
+		thread = windows.GetCurrentThreadId()
+		// Create the queue before publishing readiness; stop can post immediately.
+		var msg triggerMessage
+		triggerPeek.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 0)
 
 		dx, _, _ := triggerMetric.Call(68) // SM_CXDRAG / SM_CYDRAG
 		dy, _, _ := triggerMetric.Call(69)
@@ -376,62 +391,68 @@ func Start(show func(x, y int)) (func(), error) {
 			return
 		}
 		defer triggerActive.Store(nil)
-		module, _, _ := triggerModule.Call(0)
-		hook, _, e := triggerInstall.Call(14, triggerProc, module, 0)
-		if hook == 0 {
-			ready <- fmt.Errorf("quickwheel: SetWindowsHookExW: %w", e)
+		replay := newReplayQueue(inject)
+		g.replay, g.queue = replay.enqueue, replay
+		defer replay.close() // registered before Unhook: native callbacks stop first
+		remove, err := install(g)
+		if err != nil {
+			ready <- err
 			return
 		}
-		defer triggerRemove.Call(hook)
+		defer remove()
+		defer func() {
+			g.deadline = time.Time{}
+			g.updateTimer()
+		}()
 		defer func() {
 			if s := currentStroke.Load(); s != nil {
 				s.cancel()
 			}
 		}()
-		ready <- nil
+		diagLoopExit.Store(0)
 		diagLoop.Store(1)
 		defer diagLoop.Store(0)
+		ready <- nil
 		for {
-			timeout := uintptr(0xffffffff)
-			if !g.deadline.IsZero() {
-				timeout = uintptr(max(0, (time.Until(g.deadline)+time.Millisecond-1)/time.Millisecond))
-			}
-			r, _, _ := triggerWait.Call(1, uintptr(unsafe.Pointer(&event)), timeout, 0x04ff, 4)
-			switch r {
-			case 1, 258: // input available or deadline reached
-				// Peek dispatches the sent low-level hook notifications.
-				var msg triggerMessage
-				got, _, _ := triggerPeek.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1)
-				if got != 0 && msg.message == 0x12 {
+			r, _, _ := triggerGet.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
+			if int32(r) <= 0 {
+				if int32(r) < 0 {
+					diagLoopExit.Store(-1)
+				} else {
 					diagLoopExit.Store(1)
-					return
-				}
-				if g.fire(time.Now()) {
-					s := &wheelStroke{last: g.origin, msg: wheelStrokeMove}
-					if currentStroke.CompareAndSwap(nil, s) {
-						g.stroke = s
-						go func(p triggerPoint) {
-							defer s.finish()
-							show(int(p.x), int(p.y))
-						}(g.origin)
-					}
-				}
-			default: // stop event or wait failure
-				if r != 0 {
-					diagLoopExit.Store(int64(r))
 				}
 				return
 			}
+			if msg.message == 0x0113 && msg.wParam == g.timer && g.fire(time.Now()) { // WM_TIMER
+				g.updateTimer()
+				s := &wheelStroke{last: g.origin, msg: wheelStrokeMove}
+				if currentStroke.CompareAndSwap(nil, s) {
+					g.stroke = s
+					go func(p triggerPoint) {
+						defer s.finish()
+						show(int(p.x), int(p.y))
+					}(g.origin)
+				} else {
+					// Another popup owns the gesture; return this press to its host.
+					g.fired = false
+					g.replayDown()
+				}
+			}
+			triggerUser32.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&msg)))
+			triggerUser32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&msg)))
 		}
 	}()
 	if err := <-ready; err != nil {
 		<-done
-		windows.CloseHandle(event)
 		return nil, err
 	}
 	return sync.OnceFunc(func() {
-		windows.SetEvent(event)
+		select {
+		case <-done:
+			return
+		default:
+		}
+		triggerPost.Call(uintptr(thread), 0x12, 0, 0) // WM_QUIT wakes GetMessage
 		<-done
-		windows.CloseHandle(event)
 	}), nil
 }

@@ -52,10 +52,10 @@ func main() {
 }
 
 func run(args []string) error {
+	gxwindows.AttachParentConsole() // GUI 与 CLI 都接回父控制台，保留退出错误诊断。
 	if len(args) == 0 {
 		return runGUI()
 	}
-	gxwindows.AttachParentConsole() // GUI 发布版从终端起：把输出接回父控制台（一体 exe）
 	switch args[0] {
 	case "export-ledger":
 		return runExportLedger(args[1:])

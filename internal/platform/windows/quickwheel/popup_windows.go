@@ -8,6 +8,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -38,6 +39,7 @@ var (
 	popSetCursor = popUser.NewProc("SetCursor")
 	popRegister  = sync.OnceValue(registerPopup)
 	popWindows   sync.Map // HWND -> *popup; each popup belongs to its message-loop thread
+	popSessions  sync.Map // *popup -> struct{}; includes windows still being created
 )
 
 type popRect struct{ left, top, right, bottom int32 }
@@ -81,6 +83,8 @@ type popup struct {
 	animT0                    uint64 // GetTickCount64 at child-ring expand
 	selected                  func()
 	threadDone                chan struct{} // p.loop 全部 defer 跑完后关闭：线程真正收工的信号
+	closing                   atomic.Bool
+	window                    atomic.Uintptr
 }
 
 func registerPopup() error {
@@ -112,9 +116,6 @@ func ShowStyled(x, y int, items []Item, dark bool) error {
 	if len(items) < 1 || len(items) > 8 {
 		return errors.New("wheel requires 1 to 8 items")
 	}
-	if err := popRegister(); err != nil {
-		return err
-	}
 	p := &popup{items: append([]Item(nil), items...), dark: dark, threadDone: make(chan struct{})}
 	for i, item := range items {
 		if len(item.Children) > 16 {
@@ -127,46 +128,57 @@ func ShowStyled(x, y int, items []Item, dark bool) error {
 		}
 		p.items[i].Children = append([]Item(nil), item.Children...)
 	}
+	popSessions.Store(p, struct{}{})
 	ready := make(chan error, 1)
 	go p.loop(x, y, ready, session)
-	return <-ready
+	err := <-ready
+	<-p.threadDone
+	if p.selected != nil {
+		go p.selected()
+	}
+	return err
 }
 
-// ClosePopup 关掉仍开着的轮盘弹窗并等它的消息线程收工。
-//
-// 弹窗跑在独立的 LockOSThread + GetMessage 线程上，窗口是顶层窗口
-// （parent=0），不受归墟主窗口管辖。进程退出前若不主动关它，那个线程
-// 会永远卡在 GetMessage，ExitProcess 回收不掉——机主实测"guixu 杀不掉、
-// 只剩一个线程、TerminateProcess 报拒绝访问"的僵尸即此故（进程其实已
-// 拿到退出码，只是内核回收被这个漏掉的线程吊住）。
+// ClosePopup cancels both visible wheels and windows still being created,
+// then waits for their native cleanup. Stop the trigger before calling it.
 func ClosePopup() {
-	t := activeWheel.Load()
-	if t == nil {
-		return
-	}
-	popUser.NewProc("PostMessageW").Call(t.hwnd, 0x0010, 0, 0) // WM_CLOSE → DefWindowProc → DestroyWindow → PostQuitMessage
-	// 弹窗线程泵 GetMessage，收到 WM_CLOSE 即拆窗、跑完 defer 把 activeWheel 置空。
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for activeWheel.Load() != nil && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	// activeWheel 置空只说明窗口拆了；线程还要跑 CoUninitialize 等收尾。
-	// 等 threadDone（CoUninitialize 之后才关）确认线程彻底收工，才不会再撞
-	// ExitProcess 的 DLL_PROCESS_DETACH——这正是机主那个僵尸的卡点。
-	if t.done != nil {
+	var pending []*popup
+	popSessions.Range(func(key, _ any) bool {
+		p := key.(*popup)
+		p.closing.Store(true)
+		if h := p.window.Load(); h != 0 {
+			popUser.NewProc("PostMessageW").Call(h, 0x0010, 0, 0)
+		}
+		pending = append(pending, p)
+		return true
+	})
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	for _, p := range pending {
 		select {
-		case <-t.done:
-		case <-time.After(500 * time.Millisecond):
+		case <-p.threadDone:
+		case <-timer.C:
+			return
 		}
 	}
 }
 
 func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
-	// 最先注册 → 最后执行：UnlockOSThread、CoUninitialize 等 defer 全跑完后
-	// 才关这个 channel，ClosePopup 据此确认线程真正收工，不再撞进程拆除。
-	defer close(p.threadDone)
+	// Publish completion only after all native cleanup and UnlockOSThread.
+	defer func() {
+		popSessions.Delete(p)
+		close(p.threadDone)
+	}()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	if p.closing.Load() {
+		ready <- nil
+		return
+	}
+	if err := popRegister(); err != nil {
+		ready <- err
+		return
+	}
 	dpi := popUser.NewProc("SetThreadDpiAwarenessContext")
 	if dpi.Find() == nil {
 		old, _, _ := dpi.Call(^uintptr(3)) // PER_MONITOR_AWARE_V2
@@ -205,6 +217,13 @@ func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
 	h, _, err := popUser.NewProc("CreateWindowExW").Call(style, uintptr(unsafe.Pointer(popClass)), 0, 0x80000000, uintptr(x), uintptr(y), uintptr(p.size), uintptr(p.size), 0, 0, inst, 0)
 	if h == 0 {
 		ready <- fmt.Errorf("create wheel: %w", err)
+		return
+	}
+	p.window.Store(h)
+	defer p.window.Store(0)
+	if p.closing.Load() {
+		popUser.NewProc("DestroyWindow").Call(h)
+		ready <- nil
 		return
 	}
 	region, _, err := popGDI.NewProc("CreateEllipticRgn").Call(0, 0, uintptr(p.size), uintptr(p.size))
@@ -263,7 +282,6 @@ func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
 		popSetCursor.Call(popArrow) // capture suppresses normal WM_SETCURSOR delivery
 	}
 	target := &wheelTarget{h, int32(x), int32(y), int32(p.size), p.threadDone}
-	activeWheel.Store(target)
 	p.ready = true
 	defer activeWheel.CompareAndSwap(target, nil)
 	if session != nil {
@@ -271,6 +289,7 @@ func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
 		defer session.detach(target)
 	}
 	popUser.NewProc("UpdateWindow").Call(h)
+	activeWheel.Store(target)
 	var m popMsg
 	for {
 		r, _, _ := popUser.NewProc("GetMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
@@ -279,9 +298,6 @@ func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
 		}
 		popUser.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&m)))
 		popUser.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))
-	}
-	if p.selected != nil {
-		go p.selected()
 	}
 	ready <- nil
 }

@@ -206,9 +206,8 @@ func TestWideCapHitAcrossNorth(t *testing.T) {
 	}
 }
 
-// ClosePopup 回归（机主实测"guixu 杀不掉"僵尸）：弹窗跑在独立
-// LockOSThread+GetMessage 线程上，是 parent=0 的顶层窗口，主窗口关不到它。
-// 退出前必须靠 ClosePopup 主动关窗、放那个线程收工，否则进程回收被吊死。
+// The top-level popup owns a native message thread independently of the main UI.
+// Closing it must wait for COM, GDI and thread cleanup before Show returns.
 func TestClosePopupTerminatesLoop(t *testing.T) {
 	// 前序用例若留了尾巴，先等它散尽（最多 1s）。
 	for i := 0; i < 200 && activeWheel.Load() != nil; i++ {
@@ -241,5 +240,33 @@ func TestClosePopupTerminatesLoop(t *testing.T) {
 	case <-done: // 消息线程已退出，Show 返回
 	case <-time.After(3 * time.Second):
 		t.Fatal("弹窗消息线程未随 ClosePopup 收工")
+	}
+}
+
+func TestClosePopupDuringCreation(t *testing.T) {
+	finished := make(chan error, 1)
+	go func() { finished <- Show(-30000, -30000, []Item{{Label: "A"}}) }()
+	deadline := time.Now().Add(time.Second)
+	found := false
+	for !found && time.Now().Before(deadline) {
+		popSessions.Range(func(_, _ any) bool { found = true; return false })
+		if !found {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if !found {
+		t.Fatal("starting popup was not registered for shutdown")
+	}
+	ClosePopup()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("popup creation survived shutdown")
+	}
+	if activeWheel.Load() != nil {
+		t.Fatal("shutdown left a visible popup")
 	}
 }

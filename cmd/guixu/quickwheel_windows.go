@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -131,6 +132,7 @@ type wheelPage struct {
 	stop      func()
 	epoch     uint64
 	popup     bool
+	popupDone chan struct{}
 	note      string
 	picker    instancePathPicker
 	dark      func() bool
@@ -163,13 +165,28 @@ func newWheelPage(root string, inv *app.Invalidator) *wheelPage {
 }
 func (w *wheelPage) close() {
 	w.epoch++
-	// 先收弹窗线程（顶层窗口，主窗口关不掉它），再摘钩子线程。
-	// 漏掉这一步会让进程退出时卡在弹窗的 GetMessage 上，变成杀不掉的僵尸。
-	quickwheel.ClosePopup()
+	// Stop new trigger requests before cancelling visible or starting popups.
 	if w.stop != nil {
 		w.stop()
 		w.stop = nil
 	}
+	if done := w.popupDone; done != nil {
+		// The display goroutine may not have entered ShowStyled yet. Keep
+		// cancelling until that worker finishes, including this scheduling gap.
+		deadline := time.Now().Add(time.Second)
+		for {
+			quickwheel.ClosePopup()
+			select {
+			case <-done:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			if time.Now().After(deadline) {
+				return
+			}
+		}
+	}
+	quickwheel.ClosePopup()
 }
 func (w *wheelPage) listen() error {
 	w.epoch++
@@ -226,7 +243,10 @@ func (w *wheelPage) show(x, y int, preview bool, done chan struct{}) {
 	w.popup = true
 	items := w.items(w.cfg.Apps, preview, w.epoch)
 	dark := w.dark != nil && w.dark()
+	finished := make(chan struct{})
+	w.popupDone = finished
 	go func() {
+		defer close(finished)
 		err := quickwheel.ShowStyled(x, y, items, dark)
 		w.inv.Post(func() {
 			w.popup = false

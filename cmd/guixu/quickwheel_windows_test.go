@@ -359,3 +359,15 @@ func TestQuickwheelEntryLogos(t *testing.T) {
 		t.Fatal("成员扇区没有带上各自的美术")
 	}
 }
+
+func TestQuickwheelCloseDuringPopupStart(t *testing.T) {
+	w := newWheelPage(t.TempDir(), new(app.Invalidator))
+	w.cfg.Apps = []wheelEntry{{Label: "轮盘", Feature: "quickwheel"}}
+	w.show(400, 400, false, nil)
+	w.close()
+	select {
+	case <-w.popupDone:
+	default:
+		t.Fatal("popup worker outlived page shutdown")
+	}
+}
