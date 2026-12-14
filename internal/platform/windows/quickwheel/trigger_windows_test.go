@@ -52,40 +52,76 @@ func TestReleaseBeforeWheelCreation(t *testing.T) {
 }
 
 func TestTriggerGestures(t *testing.T) {
+	type inj struct {
+		msg uintptr
+		pt  triggerPoint
+	}
+	var got []inj
+	injectFn = func(msg uintptr, pt triggerPoint) { got = append(got, inj{msg, pt}) }
+	defer func() { injectFn = injectRight }()
+	p := triggerPoint{-900, 70}
 	start := time.Unix(1, 0)
-	p := triggerPoint{-100, 50}
 	type event struct {
 		msg uintptr
 		pt  triggerPoint
 	}
 	for _, tc := range []struct {
-		name     string
-		events   []event
-		wantFire bool
+		name       string
+		events     []event
+		wantFire   bool
+		wantInject []inj // 手势结束前累计交还
+		wantUp     bool  // 最终 up 是否被吞
 	}{
-		{"short click", []event{{triggerUp, p}}, false},
-		{"drag then return", []event{{triggerMove, triggerPoint{-104, 50}}, {triggerMove, p}}, false},
-		{"right wheel", []event{{0x020a, p}}, false},
-		{"stationary with jitter", []event{{triggerMove, triggerPoint{-99, 52}}}, true},
+		{"short click", []event{}, false, []inj{{triggerDown, p}, {triggerUp, p}}, true},
+		{"drag then return", []event{{triggerMove, triggerPoint{-904, 74}}}, false, []inj{{triggerDown, p}}, true},
+		{"right wheel", []event{{0x020a, p}}, false, []inj{{triggerDown, p}}, true},
+		{"stationary with jitter", []event{{triggerMove, triggerPoint{-901, 72}}}, true, []inj{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			got = nil
 			g := triggerGesture{dx: 4, dy: 4}
-			if g.input(triggerDown, p, start) {
-				t.Fatal("native right down swallowed")
+			if !g.input(triggerDown, p, start) {
+				t.Fatal("right down must be taken over")
 			}
 			for _, e := range tc.events {
 				if g.input(e.msg, e.pt, start) {
-					t.Fatal("native click or drag swallowed")
+					t.Fatal("non-button event must pass through")
 				}
 			}
-			if g.fire(start.Add(triggerHold-time.Millisecond)) || g.fire(start.Add(triggerHold)) != tc.wantFire || g.fire(start.Add(time.Second)) {
-				t.Fatal("incorrect hold timing or repeated activation")
+			if tc.name == "short click" {
+				// 松手早于长按阈值：不构成手势。
+				if up := g.input(triggerUp, p, start.Add(100*time.Millisecond)); !up {
+					t.Fatal("taken-over release must be consumed")
+				}
+				if g.fire(start.Add(triggerHold)) {
+					t.Fatal("late hold must not fire after release")
+				}
+			} else if tc.name == "drag then return" || tc.name == "right wheel" {
+				// 拖出阈值：down 已交还，真实 up 必须原样放行（宿主自己完成拖拽）。
+				if up := g.input(triggerUp, triggerPoint{-904, 74}, start.Add(100*time.Millisecond)); up {
+					t.Fatal("replayed drag must hand the release back")
+				}
+				if g.fire(start.Add(triggerHold)) {
+					t.Fatal("drag must not fire hold")
+				}
+			} else {
+				if !g.fire(start.Add(triggerHold)) {
+					t.Fatal("stationary hold must fire")
+				}
+				g.stroke = &wheelStroke{}
+				if up := g.input(triggerUp, p, start.Add(triggerHold)); !up {
+					t.Fatal("fired gesture must consume the release")
+				}
 			}
-			// 手势已消费的右键必须吞掉 up（否则桌面弹上下文菜单盖轮盘）；
-			// 没唤出轮盘时 up 必须放行（普通右键不受影响）。
-			if got := g.input(triggerUp, p, start); got != tc.wantFire {
-				t.Fatalf("release consumed=%v, want %v", got, tc.wantFire)
+			if len(got) != len(tc.wantInject) {
+				t.Fatalf("交还序列长度 %d ≠ %d：%+v", len(got), len(tc.wantInject), got)
 			}
+			for i, w := range tc.wantInject {
+				if got[i].msg != w.msg || got[i].pt != w.pt {
+					t.Fatalf("交还[%d] %+v ≠ %+v", i, got[i], w)
+				}
+			}
+			// 交还之后再来 up：一律放行（不再有接管状态）。
 			if g.input(triggerUp, p, start) {
 				t.Fatal("second release must pass through")
 			}

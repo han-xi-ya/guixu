@@ -21,16 +21,17 @@ const (
 )
 
 var (
-	triggerUser32  = windows.NewLazySystemDLL("user32.dll")
-	triggerInstall = triggerUser32.NewProc("SetWindowsHookExW")
-	triggerRemove  = triggerUser32.NewProc("UnhookWindowsHookEx")
-	triggerNext    = triggerUser32.NewProc("CallNextHookEx")
-	triggerPeek    = triggerUser32.NewProc("PeekMessageW")
-	triggerWait    = triggerUser32.NewProc("MsgWaitForMultipleObjectsEx")
-	triggerMetric  = triggerUser32.NewProc("GetSystemMetrics")
-	triggerModule  = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
-	triggerActive  atomic.Pointer[triggerGesture]
-	triggerProc    = windows.NewCallback(triggerHook)
+	triggerUser32    = windows.NewLazySystemDLL("user32.dll")
+	triggerInstall   = triggerUser32.NewProc("SetWindowsHookExW")
+	triggerRemove    = triggerUser32.NewProc("UnhookWindowsHookEx")
+	triggerNext      = triggerUser32.NewProc("CallNextHookEx")
+	triggerPeek      = triggerUser32.NewProc("PeekMessageW")
+	triggerWait      = triggerUser32.NewProc("MsgWaitForMultipleObjectsEx")
+	triggerMetric    = triggerUser32.NewProc("GetSystemMetrics")
+	triggerModule    = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
+	triggerSendInput = triggerUser32.NewProc("SendInput")
+	triggerActive    atomic.Pointer[triggerGesture]
+	triggerProc      = windows.NewCallback(triggerHook)
 )
 
 type triggerPoint struct{ x, y int32 }
@@ -41,52 +42,126 @@ type triggerGesture struct {
 	dx, dy   int64
 	fired    bool
 	stroke   *wheelStroke
+	// pending: 真实右键按下已被吞、尚未把配对还给系统；replayed: 已合成过 down。
+	pending  bool
+	replayed bool
 }
 
 // All gesture state is owned by the thread that installed WH_MOUSE_LL.
-// Pass native down/move events unchanged: replaying clicks would change
-// capture, ordering, and the privileges required for right-drag.
+//
+// 接管模型（机主 2026-12-14 实测否决"只吞 up"：宿主停在"右键未按完"的
+// 错觉里，左键会补出上下文菜单）：
+//
+//	down   → 吞掉，开始计时（宿主此刻什么都没收到）
+//	up     → 轮盘已唤出：吞掉，整次右键归轮盘消费——宿主收不到任何
+//	         一边配对的消息，不会弹菜单；未唤出：合成 down(+拖拽时)+up
+//	         完整配对还回去，普通右键/右键拖拽行为不变
+//	move   → 超过拖拽阈值（还没到长按点）：先合成 down 把拖拽交还宿主
+//	其他   → 同上先交还，再原样放行
+//
+// 合成事件带 LLMHF_INJECTED 标记，钩子对它只做放行，绝不再当手势。
 func (g *triggerGesture) input(msg uintptr, p triggerPoint, now time.Time) bool {
 	switch msg {
 	case triggerDown:
 		g.origin, g.deadline, g.fired = p, now.Add(triggerHold), false
+		g.pending, g.replayed = true, false
 		if g.stroke != nil {
 			g.stroke.cancel()
 			g.stroke = nil
 		}
+		return true // 按下先接管：宿主在配对完整前什么都收不到
 	case triggerMove:
-		// 空闲快路：没按键、无已唤出轮盘——移动事件与手势无关，
-		// 一次判断直接放行（机主 2026-12-14 要求：鼠标移动不喂状态机）。
+		// 空闲快路：没按键、无已唤出轮盘——移动事件与手势无关。
 		if !g.fired && g.deadline.IsZero() {
 			return false
 		}
 		if g.fired {
 			g.stroke.input(wheelStrokeMove, p)
+			return false
 		}
 		if !g.deadline.IsZero() {
 			x, y := int64(p.x)-int64(g.origin.x), int64(p.y)-int64(g.origin.y)
 			if x >= g.dx || x <= -g.dx || y >= g.dy || y <= -g.dy {
+				// 拖出判定阈值：这不是 stationary 长按，把 down 交还宿主，
+				// 右键拖拽（资源管理器移动文件等）继续成立。
 				g.deadline = time.Time{}
+				g.replayDown()
 			}
 		}
+		return false
 	case triggerUp:
-		fired := g.fired
-		if fired {
+		switch {
+		case g.fired:
 			g.stroke.input(wheelStrokeUp, p)
 			g.stroke = nil
+			g.deadline, g.fired = time.Time{}, false
+			g.pending = false
+			return true // 整次右键归轮盘消费：宿主没有配对消息，不弹菜单
+		case g.pending && !g.replayed:
+			// 短按：合成完整 down+up 还回去——普通右键菜单照常。
+			g.releaseState()
+			injectFn(triggerDown, g.origin)
+			injectFn(triggerUp, p)
+			return true // 真实 up 吞掉，避免宿主收到两个 up
+		default:
+			// 拖拽已交还 down：让真实 up 原样过去，配对由宿主自己完成。
+			g.releaseState()
+			return false
 		}
-		g.deadline, g.fired = time.Time{}, false
-		// 未唤出轮盘：up 照常放行（这就是一次普通右键）。
-		// 已唤出：这次右键整个归轮盘消费——吞掉 up，宿主（桌面/资源
-		// 管理器）收不到完整按下+松开，就不会在轮盘位置弹出上下文菜单。
-		return fired
 	default:
 		// A chord or wheel gesture is not a stationary right press.
 		if !g.deadline.IsZero() {
 			g.deadline = time.Time{}
+			g.replayDown()
 		}
+		return false
 	}
-	return false
+}
+
+// releaseState 清掉本次按压的接管状态（不动 stroke）。
+func (g *triggerGesture) releaseState() {
+	g.pending, g.replayed = false, false
+	g.deadline, g.fired = time.Time{}, false
+}
+
+// injectFn 是注入出口（测试替换，绝不在单测里向真机发鼠标事件）。
+var injectFn func(msg uintptr, pt triggerPoint) = injectRight
+
+// injectRight 合成一次右键按下或松开（绝对坐标、不动光标、不带 MOVE 标志）。
+// 注入事件在钩子里带 LLMHF_INJECTED，我们的状态机对它视而不见。
+func injectRight(msg uintptr, pt triggerPoint) {
+	vx, _, _ := triggerMetric.Call(76) // SM_XVIRTUALSCREEN
+	vy, _, _ := triggerMetric.Call(77) // SM_YVIRTUALSCREEN
+	vw, _, _ := triggerMetric.Call(78) // SM_CXVIRTUALSCREEN
+	vh, _, _ := triggerMetric.Call(79) // SM_CYVIRTUALSCREEN
+	if vw < 2 || vh < 2 {
+		return
+	}
+	nx := (int64(pt.x) - int64(vx)) * 65535 / (int64(vw) - 1)
+	ny := (int64(pt.y) - int64(vy)) * 65535 / (int64(vh) - 1)
+	var mi struct {
+		dx, dy         int32
+		mouseData, btn uint32
+		flags, time    uint32
+		extra          uintptr
+	}
+	mi.dx = int32(nx)
+	mi.dy = int32(ny)
+	if msg == triggerDown {
+		mi.btn = 2 // MOUSEEVENTF_RIGHTDOWN
+	} else {
+		mi.btn = 4 // MOUSEEVENTF_RIGHTUP
+	}
+	mi.flags = 0x8000 | 0x4000 // ABSOLUTE | VIRTUALDESK
+	triggerSendInput.Call(1, uintptr(unsafe.Pointer(&mi)), unsafe.Sizeof(mi))
+}
+
+// replayDown 把被接管的按下交还宿主（拖拽/连按场景）。
+func (g *triggerGesture) replayDown() {
+	if g.pending && !g.replayed {
+		g.replayed = true
+		injectFn(triggerDown, g.origin)
+	}
 }
 
 func (g *triggerGesture) fire(now time.Time) bool {
@@ -186,6 +261,12 @@ func triggerHook(code int32, msg, param uintptr) uintptr {
 			m := *(**triggerMouseData)(unsafe.Pointer(&param))
 			// Allow same-integrity pointer tools (including accessibility input),
 			// but never launch from lower-integrity injected gestures.
+			const injected = 0x01 // LLMHF_INJECTED：自己合成的配对不再当手势
+			if m.flags&injected == 0 {
+				if g := triggerActive.Load(); g != nil && g.input(msg, m.point, time.Now()) {
+					return 1
+				}
+			}
 			const lowerIntegrityInjected = 0x02 // LLMHF_LOWER_IL_INJECTED
 			if m.flags&lowerIntegrityInjected == 0 && msg == 0x201 {
 				if target := activeWheel.Load(); target != nil {
@@ -195,9 +276,6 @@ func triggerHook(code int32, msg, param uintptr) uintptr {
 						postWheelMouse.Call(target.hwnd, 0x0010, 0, 0) // dismiss without consuming the outside click
 					}
 				}
-			}
-			if m.flags&lowerIntegrityInjected == 0 && g.input(msg, m.point, time.Now()) {
-				return 1
 			}
 		}
 	}
