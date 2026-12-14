@@ -125,10 +125,17 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			restore()
 			post(func() { shell.Select(id, ui.PageHosted) })
 		})
+		tray := newTrayMenuHost(panel, post, restore, a.Quit)
 		_, err = a.AddStatusItem(app.StatusItemConfig{
 			Tooltip: "归墟", Icon: app.StatusIcon{Size: config.Icon.Size, RGBA: config.Icon.RGBA},
-			OnClick: func(app.StatusClick) { restore() },
-			Menu:    trayMenuIntegration(panel, post, restore, a.Quit),
+			// 不配 Menu：右键也交回 OnClick，走自绘菜单（带现成 logo 位图）。
+			OnClick: func(s app.StatusClick) {
+				if s.Button == gfx.PointerButtonSecondary {
+					tray.popup()
+					return
+				}
+				restore()
+			},
 		})
 		p.TrayAvailable = err == nil
 		if err != nil {
