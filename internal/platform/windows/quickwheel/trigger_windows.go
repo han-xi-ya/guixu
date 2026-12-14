@@ -204,6 +204,7 @@ const injectTag = 0x475857484C
 type wheelTarget struct {
 	hwnd       uintptr
 	x, y, size int32
+	done       chan struct{} // 弹窗消息线程收工时关闭
 }
 
 var activeWheel atomic.Pointer[wheelTarget]

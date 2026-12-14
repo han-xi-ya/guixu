@@ -80,6 +80,7 @@ type popup struct {
 	hoverT0                   uint64 // GetTickCount64 at hover change
 	animT0                    uint64 // GetTickCount64 at child-ring expand
 	selected                  func()
+	threadDone                chan struct{} // p.loop 全部 defer 跑完后关闭：线程真正收工的信号
 }
 
 func registerPopup() error {
@@ -114,7 +115,7 @@ func ShowStyled(x, y int, items []Item, dark bool) error {
 	if err := popRegister(); err != nil {
 		return err
 	}
-	p := &popup{items: append([]Item(nil), items...), dark: dark}
+	p := &popup{items: append([]Item(nil), items...), dark: dark, threadDone: make(chan struct{})}
 	for i, item := range items {
 		if len(item.Children) > 16 {
 			return errors.New("wheel group exceeds 16 children")
@@ -145,13 +146,25 @@ func ClosePopup() {
 	}
 	popUser.NewProc("PostMessageW").Call(t.hwnd, 0x0010, 0, 0) // WM_CLOSE → DefWindowProc → DestroyWindow → PostQuitMessage
 	// 弹窗线程泵 GetMessage，收到 WM_CLOSE 即拆窗、跑完 defer 把 activeWheel 置空。
-	// 给它最多 ~500ms；超时也不硬等，避免退出路径反被卡住。
-	for i := 0; i < 50 && activeWheel.Load() != nil; i++ {
-		time.Sleep(10 * time.Millisecond)
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for activeWheel.Load() != nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// activeWheel 置空只说明窗口拆了；线程还要跑 CoUninitialize 等收尾。
+	// 等 threadDone（CoUninitialize 之后才关）确认线程彻底收工，才不会再撞
+	// ExitProcess 的 DLL_PROCESS_DETACH——这正是机主那个僵尸的卡点。
+	if t.done != nil {
+		select {
+		case <-t.done:
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
 }
 
 func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
+	// 最先注册 → 最后执行：UnlockOSThread、CoUninitialize 等 defer 全跑完后
+	// 才关这个 channel，ClosePopup 据此确认线程真正收工，不再撞进程拆除。
+	defer close(p.threadDone)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	dpi := popUser.NewProc("SetThreadDpiAwarenessContext")
@@ -249,7 +262,7 @@ func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
 		popUser.NewProc("SetCapture").Call(h)
 		popSetCursor.Call(popArrow) // capture suppresses normal WM_SETCURSOR delivery
 	}
-	target := &wheelTarget{h, int32(x), int32(y), int32(p.size)}
+	target := &wheelTarget{h, int32(x), int32(y), int32(p.size), p.threadDone}
 	activeWheel.Store(target)
 	p.ready = true
 	defer activeWheel.CompareAndSwap(target, nil)
