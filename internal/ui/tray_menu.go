@@ -197,8 +197,15 @@ func (p *SettingsPanel) trayMenuSection(c ui.C) {
 	ui.Row(c).Gap(space8).Items(ui.Center).Children(func() {
 		addApp := button(c.Key("tray-add-app"), "添加归墟应用", buttonInline)
 		addExe := button(c.Key("tray-add-exe"), "添加本机 EXE", buttonInline)
+		reset := button(c.Key("tray-reset"), "恢复默认", buttonInline)
 		if !p.trayPicking {
 			addApp.Outline()
+		}
+		reset.Outline()
+		if reset.Clicked() {
+			p.trayEntries = DefaultTrayEntries()
+			p.trayPicking = false
+			p.traySave()
 		}
 		if addApp.Clicked() {
 			p.trayPicking = !p.trayPicking

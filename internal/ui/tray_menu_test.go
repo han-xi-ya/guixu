@@ -164,3 +164,31 @@ func TestTrayEntryDeleteSurvivesFrame(t *testing.T) {
 		t.Fatalf("全删后应为空：%+v %v", got, err)
 	}
 }
+
+// 清空后必须能一键恢复默认（播种只认文件缺失，界面上没有这条路就死了）。
+func TestTrayResetToDefaults(t *testing.T) {
+	root := t.TempDir()
+	if err := SaveTrayEntries(root, []TrayEntry{{Label: "only", Feature: spec.FeatureSysInfo}}); err != nil {
+		t.Fatal(err)
+	}
+	p := NewSettings(root)
+	d := openSettings(t, p)
+	clickNode(t, d, gfx.RoleButton, "托盘菜单")
+	clickNode(t, d, gfx.RoleButton, "恢复默认")
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadTrayEntries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := DefaultTrayEntries()
+	if len(got) != len(want) {
+		t.Fatalf("恢复默认应 %d 项，得 %d：%+v", len(want), len(got), got)
+	}
+	for i := range want {
+		if got[i].Feature != want[i].Feature {
+			t.Fatalf("第 %d 项：%+v ≠ %+v", i+1, got[i], want[i])
+		}
+	}
+}
