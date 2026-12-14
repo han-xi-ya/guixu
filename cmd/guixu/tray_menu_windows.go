@@ -22,22 +22,22 @@ type trayMenuHost struct {
 	quit    func()
 	launch  func(ui.TrayEntry) error
 	note    func(string)
-	dark    func() bool
+	tokens  func() uiTheme
 }
 
-func newTrayMenuHost(p *ui.SettingsPanel, post func(func()), restore, quit func(), dark func() bool) *trayMenuHost {
-	h := &trayMenuHost{p: p, post: post, restore: restore, quit: quit, dark: dark}
+func newTrayMenuHost(p *ui.SettingsPanel, post func(func()), restore, quit func(), tokens func() uiTheme) *trayMenuHost {
+	h := &trayMenuHost{p: p, post: post, restore: restore, quit: quit, tokens: tokens}
 	h.wire()
 	return h
 }
 
 // popup 弹自绘托盘菜单（非阻塞：traymenu 自带线程与消息环）。
 func (h *trayMenuHost) popup() {
-	d := false
-	if h.dark != nil {
-		d = h.dark()
+	t := uiTheme{}
+	if h.tokens != nil {
+		t = h.tokens()
 	}
-	showGuixuTrayMenu(h.p, h.post, h.restore, h.quit, h.launch, h.note, d)
+	showGuixuTrayMenu(h.p, h.post, h.restore, h.quit, h.launch, h.note, tokensFrom(t))
 }
 
 func (h *trayMenuHost) wire() {

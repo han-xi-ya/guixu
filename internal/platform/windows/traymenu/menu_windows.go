@@ -56,37 +56,35 @@ var (
 	pModuleHandle = kern32.NewProc("GetModuleHandleW")
 )
 
-// Item 是一条菜单项。Sep 行忽略其余字段；Icon 为直通 RGBA（可空）。
+// Item 是一条菜单项。Sep 行忽略其余字段；Icon 为直通 RGBA（可空）；
+// Head 行是分组小标题（弱化色、不可点、无悬停）。
 type Item struct {
 	Label        string
 	Icon         []byte
 	IconW, IconH int
 	IconStride   int
 	Sep          bool
+	Head         bool
 	Run          func()
 }
 
-type palette struct {
-	bg, hover, ink, sep, border uint32 // COLORREF (BGR)
+// Style 是菜单配色（COLORREF BGR），由装配层从当前主题取。
+type Style struct {
+	BG, Ink, Hover, Sep, Border, Accent, Danger, Muted uint32
 }
 
-var (
-	dayPalette   = palette{0xfcfefe, 0xf0e8e2, 0x342c22, 0xd8d0c8, 0xb8b0a8}
-	nightPalette = palette{0x303640, 0x44505e, 0xf0e8e0, 0x3c4854, 0x54606c}
-	open         atomic.Bool
-)
+var open atomic.Bool
 
 const (
-	rowH   = 30
-	sepH   = 9
-	iconSz = 16
-	padX   = 10
-	gutter = 8 // 图标列与文字的间隙已由 icon 槽吸收
+	rowH   = 34
+	iconSz = 18
+	padX   = 12
+	gutter = 10
 )
 
 type menuState struct {
 	items  []Item
-	dark   bool
+	style  Style
 	width  int
 	height int
 	hover  int // -1 无
@@ -135,7 +133,7 @@ var (
 
 // Show 在光标附近弹出菜单（托盘在屏底，菜单向上展开）。非阻塞：
 // 独立线程跑消息环，选中/关闭后自然退出。同时只允许一个菜单。
-func Show(items []Item, dark bool) {
+func Show(items []Item, style Style) {
 	if !open.CompareAndSwap(false, true) {
 		return
 	}
@@ -143,12 +141,12 @@ func Show(items []Item, dark bool) {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		defer open.Store(false)
-		run(items, dark)
+		run(items, style)
 	}()
 }
 
-func run(items []Item, dark bool) {
-	st := &menuState{items: items, dark: dark, hover: -1}
+func run(items []Item, style Style) {
+	st := &menuState{items: items, style: style, hover: -1}
 	st.scale = 1
 	if dx, _, _ := pGetSysMetrics.Call(88); dx > 96 { // SM_CXVIRTUALSCREEN 无关；用 DPI：GetDpiForSystem
 		st.scale = 1
@@ -157,7 +155,7 @@ func run(items []Item, dark bool) {
 		st.scale = float64(dpi) / 96
 	}
 	face, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
-	h := int32(14 * st.scale)
+	h := int32(15 * st.scale)
 	st.fonts, _, _ = pCreateFont.Call(uintptr(-h), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(face)))
 
 	// 量宽 + 建图标 DIB
@@ -181,7 +179,15 @@ func run(items []Item, dark bool) {
 	if st.width < 140 {
 		st.width = int(140 * st.scale)
 	}
-	st.height = int(float64(len(items)*rowH+2) * st.scale)
+	rows := 0
+	for _, it := range items {
+		if it.Head {
+			rows++
+		} else {
+			rows++
+		}
+	}
+	st.height = int(float64(rows*rowH+2) * st.scale)
 	st.dibs = make([]uintptr, len(items))
 	for i := range items {
 		st.dibs[i] = iconDIB(items[i], int(iconSz*st.scale))
@@ -383,25 +389,22 @@ func (st *menuState) rowAt(x, y int) int {
 	if i >= len(st.items) {
 		return -1
 	}
-	if st.items[i].Sep {
+	if st.items[i].Sep || st.items[i].Head {
 		return -1
 	}
 	return i
 }
 
 func paint(dc uintptr, st *menuState) {
-	pal := dayPalette
-	if st.dark {
-		pal = nightPalette
-	}
+	pal := st.style
 	rh := int(rowH * st.scale)
-	sh := int(sepH * st.scale)
-	// 背景 + 边框
-	br, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.bg))
+	// 面板底（圆角由窗口 region 裁，这里铺方角即可）
+	br, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.BG))
 	rc := rectS{0, 0, int32(st.width), int32(st.height)}
 	pFillRect.Call(dc, uintptr(unsafe.Pointer(&rc)), br)
 	pDeleteObject.Call(br)
-	pen, _, _ := gdi32.NewProc("CreatePen").Call(0, 1, uintptr(pal.border))
+	// 1px 描边
+	pen, _, _ := gdi32.NewProc("CreatePen").Call(0, 1, uintptr(pal.Border))
 	prevPen, _, _ := pSelectObject.Call(dc, pen)
 	nullBr, _, _ := gdi32.NewProc("GetStockObject").Call(5)
 	prevBr, _, _ := pSelectObject.Call(dc, nullBr)
@@ -411,36 +414,57 @@ func paint(dc uintptr, st *menuState) {
 	pDeleteObject.Call(pen)
 	prev, _, _ := pSelectObject.Call(dc, st.fonts)
 	gdi32.NewProc("SetBkMode").Call(dc, 1)
+	isz := int(iconSz * st.scale)
 	off := int(st.scale)
+	face, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
 	for i, it := range st.items {
 		top := off + i*rh
-		if it.Sep {
-			sb, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.sep))
-			r := rectS{int32(padX), int32(top + rh/2 - sh/8), int32(st.width - padX), int32(top + rh/2 + sh/8)}
+		switch {
+		case it.Sep:
+			sb, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.Sep))
+			r := rectS{int32(float64(padX * st.scale)), int32(top + rh/2), int32(float64(st.width) - float64(padX*st.scale)), int32(top + rh/2 + 1)}
 			pFillRect.Call(dc, uintptr(unsafe.Pointer(&r)), sb)
 			pDeleteObject.Call(sb)
 			continue
+		case it.Head:
+			u := utf16.Encode([]rune(it.Label))
+			gdi32.NewProc("SetTextColor").Call(dc, uintptr(pal.Muted))
+			hf, _, _ := pCreateFont.Call(uintptr(-int32(12*st.scale)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(face)))
+			hp, _, _ := pSelectObject.Call(dc, hf)
+			rc := rectS{int32(float64(padX * st.scale)), int32(top), int32(float64(st.width) - float64(padX*st.scale)), int32(top + rh)}
+			pDrawText.Call(dc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)), uintptr(unsafe.Pointer(&rc)), 0x0224)
+			pSelectObject.Call(dc, hp)
+			pDeleteObject.Call(hf)
+			continue
 		}
 		if i == st.hover {
-			hb, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.hover))
-			r := rectS{int32(off), int32(top), int32(st.width - off), int32(top + rh)}
+			hb, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.Hover))
+			r := rectS{int32(off), int32(top + 2), int32(st.width - off), int32(top + rh - 2)}
 			pFillRect.Call(dc, uintptr(unsafe.Pointer(&r)), hb)
 			pDeleteObject.Call(hb)
+			ab, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.Accent))
+			bar := int(3 * st.scale)
+			rr := rectS{int32(off), int32(top + 7), int32(off + bar), int32(top + rh - 7)}
+			pFillRect.Call(dc, uintptr(unsafe.Pointer(&rr)), ab)
+			pDeleteObject.Call(ab)
 		}
-		isz := int(iconSz * st.scale)
 		if st.dibs[i] != 0 {
 			mem, _, _ := pCreateCompatDC.Call(dc)
 			src, _, _ := pSelectObject.Call(mem, st.dibs[i])
 			pSetStretchMode.Call(dc, 4) // HALFTONE
-			pStretchBlt.Call(dc, uintptr(int(padX*st.scale)), uintptr(top+(rh-isz)/2), uintptr(isz), uintptr(isz),
+			pStretchBlt.Call(dc, uintptr(int(float64(padX*st.scale))+int(3*st.scale)), uintptr(top+(rh-isz)/2), uintptr(isz), uintptr(isz),
 				mem, 0, 0, uintptr(isz), uintptr(isz), 0x00CC0020)
 			pSelectObject.Call(mem, src)
 			pDeleteDC.Call(mem)
 		}
 		u := utf16.Encode([]rune(it.Label))
-		gdi32.NewProc("SetTextColor").Call(dc, uintptr(pal.ink))
-		rc := rectS{int32(float64(padX*st.scale) + float64(isz) + float64(gutter*st.scale)), int32(top), int32(st.width - int(padX*st.scale)), int32(top + rh)}
-		pDrawText.Call(dc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)), uintptr(unsafe.Pointer(&rc)), 0x0209) // DT_LEFT|DT_VCENTER|DT_SINGLELINE
+		ink := pal.Ink
+		if it.Label == "退出归墟" {
+			ink = pal.Danger
+		}
+		gdi32.NewProc("SetTextColor").Call(dc, uintptr(ink))
+		rc := rectS{int32(float64(padX*st.scale) + float64(isz) + float64(gutter*st.scale)), int32(top), int32(float64(st.width) - float64(padX*st.scale)), int32(top + rh)}
+		pDrawText.Call(dc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)), uintptr(unsafe.Pointer(&rc)), 0x0224) // DT_LEFT|DT_VCENTER|DT_SINGLELINE
 	}
 	pSelectObject.Call(dc, prev)
 }

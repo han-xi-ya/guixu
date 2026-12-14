@@ -8,8 +8,16 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/vivaui/viva/gfx"
+	vivaui "github.com/vivaui/viva/ui"
+
 	"guixu/internal/platform/windows/traymenu"
 	gx "guixu/internal/ui"
+)
+
+type (
+	uiTheme  = vivaui.Theme
+	gfxColor = gfx.Color
 )
 
 // 托盘右键菜单：走自绘 traymenu 弹窗（本机 user32 菜单族 API 被第三方 UI
@@ -86,14 +94,34 @@ func utf16PtrTP(s string) *uint16 {
 	return &append(e, 0)[0]
 }
 
+// ref 把主题色（float RGBA 0..1）换算成 GDI COLORREF（BGR）。
+func ref(r, g, b float32) uint32 {
+	clamp := func(v float32) uint32 { return uint32(min(max(v, 0), 1)*255 + 0.5) }
+	return clamp(b)<<16 | clamp(g)<<8 | clamp(r)
+}
+
 // showGuixuTrayMenu 组装并弹出托盘菜单（非阻塞：traymenu 自带线程）。
-func showGuixuTrayMenu(p *gx.SettingsPanel, post func(func()), restore, quit func(), launch func(gx.TrayEntry) error, note func(string), dark bool) {
+func showGuixuTrayMenu(p *gx.SettingsPanel, post func(func()), restore, quit func(), launch func(gx.TrayEntry) error, note func(string), theme gxTokens) {
 	entries, err := gx.LoadTrayEntries(p.Root())
 	if err != nil {
 		post(func() { p.TrayNote = "托盘菜单配置读不了：" + err.Error() })
 		return
 	}
-	items := []traymenu.Item{{Label: "恢复窗口", Run: restore}, {Sep: true}}
+	style := traymenu.Style{
+		BG:     ref(theme.PopoverR, theme.PopoverG, theme.PopoverB),
+		Ink:    ref(theme.FgR, theme.FgG, theme.FgB),
+		Hover:  ref(theme.HoverR, theme.HoverG, theme.HoverB),
+		Sep:    ref(theme.BorderR, theme.BorderG, theme.BorderB),
+		Border: ref(theme.BorderR, theme.BorderG, theme.BorderB),
+		Accent: ref(theme.PrimaryR, theme.PrimaryG, theme.PrimaryB),
+		Danger: ref(theme.DangerR, theme.DangerG, theme.DangerB),
+		Muted:  ref(theme.MutedR, theme.MutedG, theme.MutedB),
+	}
+	items := []traymenu.Item{
+		{Label: "恢复窗口", Run: restore},
+		{Sep: true},
+		{Head: true, Label: "归墟应用"},
+	}
 	for _, e := range entries {
 		e := e
 		it := traymenu.Item{Label: e.Label}
@@ -112,5 +140,30 @@ func showGuixuTrayMenu(p *gx.SettingsPanel, post func(func()), restore, quit fun
 		items = append(items, it)
 	}
 	items = append(items, traymenu.Item{Sep: true}, traymenu.Item{Label: "退出归墟", Run: quit})
-	traymenu.Show(items, dark)
+	traymenu.Show(items, style)
+}
+
+// gxTokens 是装配层从当前主题抽出的 7 组颜色（避免 traymenu 依赖 ui 层）。
+type gxTokens struct {
+	PopoverR, PopoverG, PopoverB float32
+	FgR, FgG, FgB                float32
+	HoverR, HoverG, HoverB       float32
+	BorderR, BorderG, BorderB    float32
+	PrimaryR, PrimaryG, PrimaryB float32
+	DangerR, DangerG, DangerB    float32
+	MutedR, MutedG, MutedB       float32
+}
+
+// tokensFrom 从主题抽菜单要用的色。
+func tokensFrom(t uiTheme) gxTokens {
+	c := func(col gfxColor) (float32, float32, float32) { return col.Red, col.Green, col.Blue }
+	var k gxTokens
+	k.PopoverR, k.PopoverG, k.PopoverB = c(t.Popover)
+	k.FgR, k.FgG, k.FgB = c(t.PopoverForeground)
+	k.HoverR, k.HoverG, k.HoverB = c(t.Hover)
+	k.BorderR, k.BorderG, k.BorderB = c(t.Border)
+	k.PrimaryR, k.PrimaryG, k.PrimaryB = c(t.Primary)
+	k.DangerR, k.DangerG, k.DangerB = c(t.Danger)
+	k.MutedR, k.MutedG, k.MutedB = c(t.MutedForeground)
+	return k
 }
