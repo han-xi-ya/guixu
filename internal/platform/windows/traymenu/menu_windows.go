@@ -87,8 +87,12 @@ type menuState struct {
 	height int
 	hover  int // -1 无
 	fonts  uintptr
-	dibs   []uintptr // 每条目的 16×16 BGRA DIB
+	dibs   []uintptr // 每条目的 18×18 BGRA DIB
 	scale  float64
+	// 离屏整帧缓冲：直接画可见 DC 会让"清底→逐条画"的中间态被呈现（闪烁），
+	// 与轮盘同法——画进 DIB，一次 BitBlt 原子上屏。
+	buf   uintptr
+	bufDC uintptr
 }
 
 type wndClass struct {
@@ -239,6 +243,10 @@ func run(items []Item, style Style) {
 			pDeleteObject.Call(hb)
 		}
 	}
+	if st.buf != 0 {
+		pDeleteObject.Call(st.buf)
+		pDeleteDC.Call(st.bufDC)
+	}
 	pDeleteObject.Call(st.fonts)
 }
 
@@ -386,6 +394,36 @@ func (st *menuState) rowAt(x, y int) int {
 }
 
 func paint(dc uintptr, st *menuState) {
+	if st.buf == 0 {
+		var bi struct {
+			size          uint32
+			w, h          int32
+			planes, bitsx uint16
+			comp          uint32
+			_             [20]byte
+		}
+		bi.size, bi.w, bi.h, bi.planes, bi.bitsx = 40, int32(st.width), -int32(st.height), 1, 32
+		mem, _, _ := pCreateCompatDC.Call(dc)
+		var bits uintptr
+		hb, _, _ := pCreateDIB.Call(mem, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+		if hb != 0 {
+			st.buf, st.bufDC = hb, mem
+		} else {
+			pDeleteDC.Call(mem)
+		}
+	}
+	if st.buf != 0 {
+		prev, _, _ := pSelectObject.Call(st.bufDC, st.buf)
+		drawMenu(st.bufDC, st)
+		pGdiFlush.Call()
+		pSelectObject.Call(st.bufDC, prev)
+		pStretchBlt.Call(dc, 0, 0, uintptr(st.width), uintptr(st.height), st.bufDC, 0, 0, uintptr(st.width), uintptr(st.height), 0x00CC0020)
+		return
+	}
+	drawMenu(dc, st)
+}
+
+func drawMenu(dc uintptr, st *menuState) {
 	pal := st.style
 	rh := int(rowH * st.scale)
 	// 面板底（圆角由窗口 region 裁，这里铺方角即可）
