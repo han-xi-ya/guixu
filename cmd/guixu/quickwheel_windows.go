@@ -557,12 +557,12 @@ func (w *wheelPage) previewSection(c ui.C) {
 			ui.Column(c).Basis(0).Grow(2).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().Gap(6).Children(func() {
 					if enabled {
-						ui.Badge(c, "已启用 · 正在监听右键").Color(c.Theme().Success)
+						gx.Badge(c, "已启用 · 正在监听右键", gx.BadgeAccent)
 					} else {
 						ui.Badge(c, "未启用").Secondary()
 					}
 					if w.popup {
-						ui.Badge(c, "轮盘窗口打开中").Color(c.Theme().Success)
+						gx.Badge(c, "轮盘窗口打开中", gx.BadgeAccent)
 					} else {
 						ui.Badge(c, "未在预览").Secondary()
 					}
