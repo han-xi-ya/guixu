@@ -124,7 +124,8 @@ func paintWheel(h uintptr, p *popup) {
 		return
 	}
 	defer wheelDelete.Call(bmp)
-	copy(unsafe.Slice(bits, size*size), pix)
+	buf := unsafe.Slice(bits, size*size)
+	copy(buf, pix)
 	prev, _, _ := wheelSelect.Call(mem, bmp)
 	defer wheelSelect.Call(mem, prev)
 	var bounds popRect
@@ -135,9 +136,22 @@ func paintWheel(h uintptr, p *popup) {
 	src := wheelPoint{}
 	sz := wheelPoint{int32(size), int32(size)}
 	blend := blendFunction{0, 0, 255, 2} // AC_SRC_OVER, ULW_ALPHA, AC_SRC_ALPHA
-	if ret, _, e := wheelULW.Call(h, 0, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&sz)),
+	if ret, _, e := wheelULW.Call(h, screen, uintptr(unsafe.Pointer(&dst)), uintptr(unsafe.Pointer(&sz)),
 		mem, uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), 2); ret == 0 {
 		reportULWFailure(e)
-		fallbackColorKey(h, screen, mem, bits, pix, size)
+	}
+	// 机主 2026-12-14 实测定性：本机 ULW"成功"但每像素 alpha 不被执行——
+	// 透明像素涂不透明黑（黑环），且对键色也无视 SLWA。补一记 LWA_COLORKEY
+	// 强制切属性模式：下一次 BeginPaint 走 GDI 重画，色键区真透明。
+	lwa := popUser.NewProc("SetLayeredWindowAttributes")
+	if lwa.Find() != nil {
+		r, _, e := lwa.Call(h, 0x010203, 255, 1) // LWA_COLORKEY
+		lastULWError.Store(func() string {
+			if r == 0 {
+				return "SLWA failed: " + e.Error()
+			}
+			return "SLWA ok"
+		}())
+		popUser.NewProc("InvalidateRect").Call(h, 0, 1)
 	}
 }

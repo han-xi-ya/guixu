@@ -85,9 +85,10 @@ func verifyFrame(t *testing.T, pix []uint32, size int, p *popup) {
 	if aa := pix[n2*size+n2] >> 24; aa != 255 {
 		t.Errorf("hub centre alpha %d, want 255", aa)
 	}
+	// 角部 = 键色（色键通路的"透明"表达）。
 	for _, c := range [][2]int{{1, 1}, {size - 2, 1}, {1, size - 2}, {size - 2, size - 2}} {
-		if aa := pix[c[1]*size+c[0]] >> 24; aa != 0 {
-			t.Errorf("corner (%d,%d) alpha %d, want 0", c[0], c[1], aa)
+		if v := pix[c[1]*size+c[0]] & 0xffffff; v != 0x010203 {
+			t.Errorf("corner (%d,%d) %06x, want colour key 010203", c[0], c[1], v)
 		}
 	}
 	// 悬空画法：花瓣外缘即轮廓（激活瓣外扩到 petalRA）。

@@ -384,6 +384,8 @@ func popProc(h, msg, w, l uintptr) uintptr {
 			paintWheel(h, p)
 			popUser.NewProc("EndPaint").Call(h, uintptr(unsafe.Pointer(&ps)))
 			return 0
+		case 0x0014: // WM_ERASEBKGND：属性模式下背景刷会盖掉 GDI 轮盘，拒了
+			return 1
 		case 0x0200, wheelStrokeMove:
 			p.move(h, int(int16(l)), int(int16(l>>16)))
 			return 0

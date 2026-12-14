@@ -190,6 +190,11 @@ func renderWheel(p *popup, size int) []uint32 {
 	s := float64(size) / 512
 	ctr := float64(size) / 2
 	pix := make([]uint32, size*size)
+	// 全幅预铺旧色键（不透明）：任何合成通路下键色区都被抠透（配合
+	// LWA_COLORKEY）或显为近黑底；渲染器随后覆盖实体像素。
+	for i := range pix {
+		pix[i] = 0xff010203
+	}
 	// 未触碰像素显式铺"键色族"底色（alpha=0）：本会话无 dwmapi（DWM 缺席，
 	// 分层窗按色键/不透明合成），全 0 会被画成不透明黑环（机主 2026-12-14
 	// 实测）；键色配合 paintWheel 的 LWA_COLORKEY 兜底通路即透明。
@@ -550,7 +555,9 @@ type rasterizer struct {
 
 func newRasterizer(c *wheelPaint, pix []uint32, n int, s, ctr float64) *rasterizer {
 	r := &rasterizer{c: c, pix: pix, n: n, s: s, ctr: ctr}
-	r.mem, _, _ = popGDI.NewProc("CreateCompatibleDC").Call(0)
+	screen, _, _ := popUser.NewProc("GetDC").Call(0)
+	r.mem, _, _ = popGDI.NewProc("CreateCompatibleDC").Call(screen)
+	popUser.NewProc("ReleaseDC").Call(0, screen)
 	if r.mem == 0 {
 		return r
 	}
