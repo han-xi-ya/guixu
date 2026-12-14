@@ -158,7 +158,7 @@ func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {
 	} else if hr, _, _ := dpiForMonitor.Call(mon, 0, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); int32(hr) < 0 || dx == 0 {
 		dx = 96
 	}
-	p.size = min(int((512*dx+48)/96), int(w.right-w.left), int(w.bottom-w.top))
+	p.size = min(int((640*dx+48)/96), int(w.right-w.left), int(w.bottom-w.top))
 	x = max(int(w.left), min(x-p.size/2, int(w.right)-p.size))
 	y = max(int(w.top), min(y-p.size/2, int(w.bottom)-p.size))
 	inst, _, _ := popKernel.NewProc("GetModuleHandleW").Call(0)

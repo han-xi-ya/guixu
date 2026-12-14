@@ -400,8 +400,8 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		var tmp uintptr
 		if budget := int32(px(half * 2)); sz.x > budget && sz.x > 0 {
 			h := int32(float64(base) * float64(budget) / float64(sz.x))
-			if h < 11 {
-				h = 11
+			if h < 12 {
+				h = 12
 			}
 			tmp = makeFont(h, 500, wheelFace)
 			wheelSelect.Call(dc, tmp)
