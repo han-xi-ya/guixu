@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/vivaui/viva/gfx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,5 +80,51 @@ func TestTrayValidation(t *testing.T) {
 		if err := validateTrayEntries(c); err == nil {
 			t.Fatalf("违例 %d 没被拒", i)
 		}
+	}
+}
+
+// 回归：删除托盘条目曾当场越界 panic（遍历中就地缩短切片，windowsgui 下
+// 表现为"点删除程序直接消失"）。删除必须挪到本帧遍历结束后执行。
+func TestTrayEntryDeleteSurvivesFrame(t *testing.T) {
+	root := t.TempDir()
+	seed := []TrayEntry{
+		{Label: "AirSnip", Feature: "airsnip"},
+		{Label: "测网速", Feature: "speedtest"},
+		{Label: "notepad", Path: `C:\Windows\System32\notepad.exe`},
+	}
+	if err := SaveTrayEntries(root, seed); err != nil {
+		t.Fatal(err)
+	}
+	p := NewSettings(root)
+	d := openSettings(t, p)
+	clickNode(t, d, gfx.RoleButton, "托盘菜单")
+	// 三行都在，删第一行（若就地删，本帧下一行越界 panic，测试进程当场崩）。
+	for _, want := range []string{"AirSnip", "测网速", "notepad"} {
+		if lineWith(t, d, want) == "" {
+			t.Fatalf("屏面上没有条目 %q", want)
+		}
+	}
+	clickNode(t, d, gfx.RoleButton, "删除")
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadTrayEntries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Feature != "speedtest" || got[1].Path != seed[2].Path {
+		t.Fatalf("删除后清单失真：%+v", got)
+	}
+	// 删剩最后一行也要活（末位删除此前不崩，一并钉住）。
+	clickNode(t, d, gfx.RoleButton, "删除")
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	clickNode(t, d, gfx.RoleButton, "删除")
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadTrayEntries(root); err != nil || len(got) != 0 {
+		t.Fatalf("全删后应为空：%+v %v", got, err)
 	}
 }

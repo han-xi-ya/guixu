@@ -131,9 +131,10 @@ func (p *SettingsPanel) trayMenuSection(c ui.C) {
 	if len(p.trayEntries) == 0 && p.trayErr == "" {
 		ui.Wrap(c, "还没有条目——用下面的按钮添加，最多 8 件。").Muted()
 	}
+	drop := -1
 	for i := range p.trayEntries {
 		e := p.trayEntries[i]
-		ui.Row(c.Key("tray-e-"+e.key())).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+		ui.Row(c.Key("tray-e-" + e.key())).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
 			if e.Feature != "" {
 				Badge(c, "归墟应用", BadgeAccent)
 			} else {
@@ -161,10 +162,15 @@ func (p *SettingsPanel) trayMenuSection(c ui.C) {
 				move(i + 1)
 			}
 			if del.Clicked() {
-				p.trayEntries = append(p.trayEntries[:i], p.trayEntries[i+1:]...)
-				p.traySave()
+				// 不能就地删——本帧还在遍历这个切片，缩短后下一轮越界 panic
+				// （windowsgui 下表现为"点删除程序直接消失"）。记下下标，循环后删。
+				drop = i
 			}
 		})
+	}
+	if drop >= 0 {
+		p.trayEntries = append(p.trayEntries[:drop], p.trayEntries[drop+1:]...)
+		p.traySave()
 	}
 	ui.Divider(c)
 	ui.Row(c).Gap(space8).Items(ui.Center).Children(func() {
