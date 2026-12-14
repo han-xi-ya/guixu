@@ -16,17 +16,16 @@ import (
 // 目录现场懒建一次（注册表与磁盘探测，不该每帧跑）。
 // post 把话术投回事件循环线程（viva 的 Invalidator 实现了 Post；投不回去就就地执行）。
 type trayMenuHost struct {
-	p       *ui.SettingsPanel
-	post    func(func())
-	restore func()
-	quit    func()
-	launch  func(ui.TrayEntry) error
-	note    func(string)
-	tokens  func() uiTheme
+	p      *ui.SettingsPanel
+	post   func(func())
+	quit   func()
+	launch func(ui.TrayEntry) error
+	note   func(string)
+	tokens func() uiTheme
 }
 
-func newTrayMenuHost(p *ui.SettingsPanel, post func(func()), restore, quit func(), tokens func() uiTheme) *trayMenuHost {
-	h := &trayMenuHost{p: p, post: post, restore: restore, quit: quit, tokens: tokens}
+func newTrayMenuHost(p *ui.SettingsPanel, post func(func()), quit func(), tokens func() uiTheme) *trayMenuHost {
+	h := &trayMenuHost{p: p, post: post, quit: quit, tokens: tokens}
 	h.wire()
 	return h
 }
@@ -37,7 +36,7 @@ func (h *trayMenuHost) popup() {
 	if h.tokens != nil {
 		t = h.tokens()
 	}
-	showGuixuTrayMenu(h.p, h.post, h.restore, h.quit, h.launch, h.note, tokensFrom(t))
+	showGuixuTrayMenu(h.p, h.post, h.quit, h.launch, h.note, tokensFrom(t))
 }
 
 func (h *trayMenuHost) wire() {

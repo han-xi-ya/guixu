@@ -101,7 +101,7 @@ func ref(r, g, b float32) uint32 {
 }
 
 // showGuixuTrayMenu 组装并弹出托盘菜单（非阻塞：traymenu 自带线程）。
-func showGuixuTrayMenu(p *gx.SettingsPanel, post func(func()), restore, quit func(), launch func(gx.TrayEntry) error, note func(string), theme gxTokens) {
+func showGuixuTrayMenu(p *gx.SettingsPanel, post func(func()), quit func(), launch func(gx.TrayEntry) error, note func(string), theme gxTokens) {
 	entries, err := gx.LoadTrayEntries(p.Root())
 	if err != nil {
 		post(func() { p.TrayNote = "托盘菜单配置读不了：" + err.Error() })
@@ -117,10 +117,7 @@ func showGuixuTrayMenu(p *gx.SettingsPanel, post func(func()), restore, quit fun
 		Danger: ref(theme.DangerR, theme.DangerG, theme.DangerB),
 		Muted:  ref(theme.MutedR, theme.MutedG, theme.MutedB),
 	}
-	items := []traymenu.Item{
-		{Label: "恢复窗口", Run: restore},
-		{Sep: true},
-	}
+	var items []traymenu.Item
 	for _, e := range entries {
 		e := e
 		it := traymenu.Item{Label: e.Label}

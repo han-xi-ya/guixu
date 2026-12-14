@@ -132,7 +132,7 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			}
 			w.Hide()
 		}
-		tray := newTrayMenuHost(panel, post, restore, a.Quit, func() uiTheme { return shell.Palette() })
+		tray := newTrayMenuHost(panel, post, a.Quit, func() uiTheme { return shell.Palette() })
 		_, err = a.AddStatusItem(app.StatusItemConfig{
 			Tooltip: "归墟", Icon: app.StatusIcon{Size: config.Icon.Size, RGBA: config.Icon.RGBA},
 			// 不配 Menu：右键也交回 OnClick，走自绘菜单（带现成 logo 位图）。
