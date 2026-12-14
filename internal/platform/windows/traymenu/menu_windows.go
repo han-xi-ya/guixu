@@ -1,0 +1,446 @@
+//go:build windows
+
+// Package traymenu 画一个托盘右键用的自绘弹出菜单：普通顶层窗口 + GDI，
+// 不依赖 user32 菜单族 API（本机被第三方 UI 改造挂钩：MENUITEMINFOW 布局
+// 移位、位图槽失效、AppendMenuW 之外的路径全部不可信）。窗口机制与快捷
+// 轮盘同一条已验证通路：不透明、无分层、无透明——任何 Windows 都成立。
+package traymenu
+
+import (
+	"runtime"
+	"sync/atomic"
+	"syscall"
+	"unicode/utf16"
+	"unsafe"
+)
+
+var (
+	user32 = syscall.NewLazyDLL("user32.dll")
+	gdi32  = syscall.NewLazyDLL("gdi32.dll")
+	kern32 = syscall.NewLazyDLL("kernel32.dll")
+
+	pRegisterClass = user32.NewProc("RegisterClassW")
+	pCreateWindow  = user32.NewProc("CreateWindowExW")
+	pDefWindowProc = user32.NewProc("DefWindowProcW")
+	pShowWindow    = user32.NewProc("ShowWindow")
+	pUpdateWindow  = user32.NewProc("UpdateWindow")
+	pSetForeground = user32.NewProc("SetForegroundWindow")
+	pSetFocus      = user32.NewProc("SetFocus")
+	pSetWindowPos  = user32.NewProc("SetWindowPos")
+	pGetMessage    = user32.NewProc("GetMessageW")
+	pTranslate     = user32.NewProc("TranslateMessage")
+	pDispatch      = user32.NewProc("DispatchMessageW")
+	pPostQuit      = user32.NewProc("PostQuitMessage")
+	pDestroyWindow = user32.NewProc("DestroyWindow")
+	pGetCursorPos  = user32.NewProc("GetCursorPos")
+	pSetCapture    = user32.NewProc("SetCapture")
+	pRelCapture    = user32.NewProc("ReleaseCapture")
+	pLoadCursor    = user32.NewProc("LoadCursorW")
+
+	pCreateFont     = gdi32.NewProc("CreateFontW")
+	pSelectObject   = gdi32.NewProc("SelectObject")
+	pDeleteObject   = gdi32.NewProc("DeleteObject")
+	pGetTextExtent  = gdi32.NewProc("GetTextExtentPoint32W")
+	pCreateCompatDC = gdi32.NewProc("CreateCompatibleDC")
+	pCreateDIB      = gdi32.NewProc("CreateDIBSection")
+	pDeleteDC       = gdi32.NewProc("DeleteDC")
+	pStretchBlt     = gdi32.NewProc("StretchBlt")
+	pSetStretchMode = gdi32.NewProc("SetStretchBltMode")
+	pFillRect       = user32.NewProc("FillRect")
+	pDrawText       = user32.NewProc("DrawTextW")
+	pBeginPaint     = user32.NewProc("BeginPaint")
+	pEndPaint       = user32.NewProc("EndPaint")
+	pGetSysMetrics  = user32.NewProc("GetSystemMetrics")
+	pGdiFlush       = gdi32.NewProc("GdiFlush")
+
+	pModuleHandle = kern32.NewProc("GetModuleHandleW")
+)
+
+// Item 是一条菜单项。Sep 行忽略其余字段；Icon 为直通 RGBA（可空）。
+type Item struct {
+	Label        string
+	Icon         []byte
+	IconW, IconH int
+	IconStride   int
+	Sep          bool
+	Run          func()
+}
+
+type palette struct {
+	bg, hover, ink, sep, border uint32 // COLORREF (BGR)
+}
+
+var (
+	dayPalette   = palette{0xfcfefe, 0xf0e8e2, 0x342c22, 0xd8d0c8, 0xb8b0a8}
+	nightPalette = palette{0x303640, 0x44505e, 0xf0e8e0, 0x3c4854, 0x54606c}
+	open         atomic.Bool
+)
+
+const (
+	rowH   = 30
+	sepH   = 9
+	iconSz = 16
+	padX   = 10
+	gutter = 8 // 图标列与文字的间隙已由 icon 槽吸收
+)
+
+type menuState struct {
+	items  []Item
+	dark   bool
+	width  int
+	height int
+	hover  int // -1 无
+	fonts  uintptr
+	dibs   []uintptr // 每条目的 16×16 BGRA DIB
+	scale  float64
+}
+
+type wndClass struct {
+	style                  uint32
+	proc                   uintptr
+	cbCls, cbWnd           uint32
+	inst, icon, cursor, bg uintptr
+	menu, cls              *uint16
+}
+
+type msg struct {
+	hwnd           uintptr
+	message        uint32
+	wParam, lParam uintptr
+	time           uint32
+	ptX, ptY       int32
+}
+
+type rectS struct{ l, t, r, b int32 }
+
+// createStruct 是 CREATESTRUCTW 的前缀（取 lParam 字段）。
+type createStruct struct {
+	_          [4]uintptr
+	_          int32
+	_          int32
+	_, _, _, _ uintptr
+	lParam     uintptr
+}
+
+type paintStruct struct {
+	hdc      uintptr
+	rcPaint  rectS
+	reserved [20]byte
+}
+
+var (
+	procCB    uintptr
+	className = "Guixu.TrayMenu"
+)
+
+// Show 在光标附近弹出菜单（托盘在屏底，菜单向上展开）。非阻塞：
+// 独立线程跑消息环，选中/关闭后自然退出。同时只允许一个菜单。
+func Show(items []Item, dark bool) {
+	if !open.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		defer open.Store(false)
+		run(items, dark)
+	}()
+}
+
+func run(items []Item, dark bool) {
+	st := &menuState{items: items, dark: dark, hover: -1}
+	st.scale = 1
+	if dx, _, _ := pGetSysMetrics.Call(88); dx > 96 { // SM_CXVIRTUALSCREEN 无关；用 DPI：GetDpiForSystem
+		st.scale = 1
+	}
+	if dpi, _, _ := user32.NewProc("GetDpiForSystem").Call(); dpi >= 96 {
+		st.scale = float64(dpi) / 96
+	}
+	face, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
+	h := int32(14 * st.scale)
+	st.fonts, _, _ = pCreateFont.Call(uintptr(-h), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(face)))
+
+	// 量宽 + 建图标 DIB
+	tw := 0
+	for _, it := range items {
+		if it.Sep {
+			continue
+		}
+		u := utf16.Encode([]rune(it.Label))
+		var sz struct{ x, y int32 }
+		mem, _, _ := pCreateCompatDC.Call(0)
+		prev, _, _ := pSelectObject.Call(mem, st.fonts)
+		pGetTextExtent.Call(mem, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)), uintptr(unsafe.Pointer(&sz)))
+		pSelectObject.Call(mem, prev)
+		pDeleteDC.Call(mem)
+		if int(sz.x) > tw {
+			tw = int(sz.x)
+		}
+	}
+	st.width = int(float64(padX*2+int(iconSz)+gutter+tw+8) * st.scale)
+	if st.width < 140 {
+		st.width = int(140 * st.scale)
+	}
+	st.height = int(float64(len(items)*rowH+2) * st.scale)
+	st.dibs = make([]uintptr, len(items))
+	for i := range items {
+		st.dibs[i] = iconDIB(items[i], int(iconSz*st.scale))
+	}
+
+	// 位置：光标处向上展开（托盘在屏底）
+	var pt struct{ x, y int32 }
+	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	x := int(pt.x) - st.width/2
+	y := int(pt.y) - st.height - int(6*st.scale)
+	if sw, _, _ := pGetSysMetrics.Call(78); sw > 0 { // SM_CXFULLSCREEN 粗钳制
+		if x+st.width > int(sw) {
+			x = int(sw) - st.width - 4
+		}
+	}
+	if x < 0 {
+		x = 4
+	}
+	if y < 0 {
+		y = int(pt.y) + int(24*st.scale)
+	}
+
+	if procCB == 0 {
+		procCB = syscall.NewCallback(wndProc)
+	}
+	inst, _, _ := pModuleHandle.Call(0)
+	cname, _ := syscall.UTF16PtrFromString(className)
+	wc := wndClass{proc: procCB, inst: inst, cursor: arrow(), cls: cname}
+	if r, _, _ := pRegisterClass.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
+		return // 类已注册（第二次起）→ CreateWindow 仍可用
+	}
+	current.Store(st)
+	defer current.Store(nil)
+	// 与快捷轮盘同机制：WS_EX_LAYERED + 色键 + GDI 直绘——本机 DWM 对后台
+	// 进程的普通窗口不合成（PrintWindow 有画面、WindowFromPoint 摸不到），
+	// 分层色键窗则正常显示（轮盘已长期验证）。
+	hwnd, _, _ := pCreateWindow.Call(0x8|0x80|0x80000, uintptr(unsafe.Pointer(cname)), 0, uintptr(0x80000000),
+		uintptr(x), uintptr(y), uintptr(st.width), uintptr(st.height), 0, 0, inst, 0)
+	if hwnd == 0 {
+		return
+	}
+	user32.NewProc("SetLayeredWindowAttributes").Call(hwnd, 0x010203, 255, 1) // LWA_COLORKEY
+	// 已注册过类的路径：CreateWindow 拿不到 st 作 lpParam？——lpParam 恒传，
+	// WM_NCCREATE 里取。
+	pShowWindow.Call(hwnd, 5) // SW_SHOW
+	pSetForeground.Call(hwnd) // 拿到前台：点外面 → WM_KILLFOCUS → 关
+	pSetFocus.Call(hwnd)
+	pUpdateWindow.Call(hwnd)
+	var m msg
+	for {
+		r, _, _ := pGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		if int32(r) <= 0 {
+			break
+		}
+		pTranslate.Call(uintptr(unsafe.Pointer(&m)))
+		pDispatch.Call(uintptr(unsafe.Pointer(&m)))
+	}
+	for _, hb := range st.dibs {
+		if hb != 0 {
+			pDeleteObject.Call(hb)
+		}
+	}
+	pDeleteObject.Call(st.fonts)
+}
+
+func arrow() uintptr {
+	h, _, _ := pLoadCursor.Call(0, 32512)
+	return h
+}
+
+// iconDIB 把 RGBA 图标缩成 size×size 的 BGRA DIB（盒降采样 + alpha 直通）。
+func iconDIB(it Item, size int) uintptr {
+	if it.Sep || len(it.Icon) == 0 || it.IconW < 2 || size < 2 {
+		return 0
+	}
+	var bi struct {
+		size          uint32
+		w, h          int32
+		planes, bitsx uint16
+		comp          uint32
+		_             [20]byte
+	}
+	bi.size, bi.w, bi.h, bi.planes, bi.bitsx = 40, int32(size), -int32(size), 1, 32
+	mem, _, _ := pCreateCompatDC.Call(0)
+	var bits *byte
+	hb, _, _ := pCreateDIB.Call(mem, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	pDeleteDC.Call(mem)
+	if hb == 0 || bits == nil {
+		return 0
+	}
+	out := unsafe.Slice(bits, size*size*4)
+	side, stride := it.IconW, it.IconStride
+	if stride == 0 {
+		stride = side * 4
+	}
+	for y := range size {
+		for x := range size {
+			x0, y0 := x*side/size, y*side/size
+			x1, y1 := max((x+1)*side/size, x0+1), max((y+1)*side/size, y0+1)
+			var r, g, b, a uint32
+			var n int
+			for sy := y0; sy < y1 && sy < it.IconH; sy++ {
+				row := it.Icon[sy*stride:]
+				for sx := x0; sx < x1 && sx < side; sx++ {
+					p := row[sx*4:]
+					al := uint32(p[3])
+					r += uint32(p[0]) * al
+					g += uint32(p[1]) * al
+					b += uint32(p[2]) * al
+					a += al
+					n++
+				}
+			}
+			o := (y*size + x) * 4
+			if a == 0 || n == 0 {
+				out[o], out[o+1], out[o+2], out[o+3] = 0, 0, 0, 0
+				continue
+			}
+			out[o] = byte(b / a)
+			out[o+1] = byte(g / a)
+			out[o+2] = byte(r / a)
+			out[o+3] = byte(a / uint32(n))
+		}
+	}
+	pGdiFlush.Call()
+	return hb
+}
+
+// current 是全局唯一菜单状态（open 标志保证同时只有一个）——用包级变量
+// 而非 GWLP_USERDATA，避免 uintptr↔Pointer 往返与 GC 可见性问题。
+var current atomic.Pointer[menuState]
+
+func wndProc(h, m, w, l uintptr) uintptr {
+	switch m {
+	case 0x0081: // WM_NCCREATE
+		r, _, _ := pDefWindowProc.Call(h, m, w, l)
+		return r
+	case 0x000F: // WM_PAINT
+		var ps paintStruct
+		dc, _, _ := pBeginPaint.Call(h, uintptr(unsafe.Pointer(&ps)))
+		paint(dc, current.Load())
+		pEndPaint.Call(h, uintptr(unsafe.Pointer(&ps)))
+		return 0
+	case 0x0200: // WM_MOUSEMOVE
+		st := current.Load()
+		row := st.rowAt(int(int16(l)), int(int16(l>>16)))
+		if row != st.hover {
+			st.hover = row
+			user32.NewProc("InvalidateRect").Call(h, 0, 0)
+		}
+		return 0
+	case 0x0201: // WM_LBUTTONDOWN
+		pSetCapture.Call(h)
+		return 0
+	case 0x0202: // WM_LBUTTONUP
+		st := current.Load()
+		pRelCapture.Call()
+		if st == nil {
+			return 0
+		}
+		if row := st.rowAt(int(int16(l)), int(int16(l>>16))); row >= 0 && st.items[row].Run != nil {
+			go st.items[row].Run()
+		}
+		pDestroyWindow.Call(h)
+		return 0
+	case 0x0206: // WM_MOUSELEAVE
+		if st := current.Load(); st.hover != -1 {
+			st.hover = -1
+			user32.NewProc("InvalidateRect").Call(h, 0, 0)
+		}
+		return 0
+	case 0x0100: // WM_KEYDOWN
+		if w == 27 { // Esc
+			pDestroyWindow.Call(h)
+		}
+		return 0
+	case 0x0008: // WM_KILLFOCUS：点外面即关
+		pDestroyWindow.Call(h)
+		return 0
+	case 0x0014: // WM_ERASEBKGND：整帧在 WM_PAINT 画
+		return 1
+	case 0x0002: // WM_DESTROY
+		pPostQuit.Call(0)
+		return 0
+	}
+	r, _, _ := pDefWindowProc.Call(h, m, w, l)
+	return r
+}
+
+func (st *menuState) rowAt(x, y int) int {
+	_ = x
+	h := int(st.scale)
+	y -= h
+	if y < 0 {
+		return -1
+	}
+	rh := int(rowH * st.scale)
+	i := y / rh
+	if i >= len(st.items) {
+		return -1
+	}
+	if st.items[i].Sep {
+		return -1
+	}
+	return i
+}
+
+func paint(dc uintptr, st *menuState) {
+	pal := dayPalette
+	if st.dark {
+		pal = nightPalette
+	}
+	rh := int(rowH * st.scale)
+	sh := int(sepH * st.scale)
+	// 背景 + 边框
+	br, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.bg))
+	rc := rectS{0, 0, int32(st.width), int32(st.height)}
+	pFillRect.Call(dc, uintptr(unsafe.Pointer(&rc)), br)
+	pDeleteObject.Call(br)
+	pen, _, _ := gdi32.NewProc("CreatePen").Call(0, 1, uintptr(pal.border))
+	prevPen, _, _ := pSelectObject.Call(dc, pen)
+	nullBr, _, _ := gdi32.NewProc("GetStockObject").Call(5)
+	prevBr, _, _ := pSelectObject.Call(dc, nullBr)
+	gdi32.NewProc("Rectangle").Call(dc, 0, 0, uintptr(st.width), uintptr(st.height))
+	pSelectObject.Call(dc, prevBr)
+	pSelectObject.Call(dc, prevPen)
+	pDeleteObject.Call(pen)
+	prev, _, _ := pSelectObject.Call(dc, st.fonts)
+	gdi32.NewProc("SetBkMode").Call(dc, 1)
+	off := int(st.scale)
+	for i, it := range st.items {
+		top := off + i*rh
+		if it.Sep {
+			sb, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.sep))
+			r := rectS{int32(padX), int32(top + rh/2 - sh/8), int32(st.width - padX), int32(top + rh/2 + sh/8)}
+			pFillRect.Call(dc, uintptr(unsafe.Pointer(&r)), sb)
+			pDeleteObject.Call(sb)
+			continue
+		}
+		if i == st.hover {
+			hb, _, _ := gdi32.NewProc("CreateSolidBrush").Call(uintptr(pal.hover))
+			r := rectS{int32(off), int32(top), int32(st.width - off), int32(top + rh)}
+			pFillRect.Call(dc, uintptr(unsafe.Pointer(&r)), hb)
+			pDeleteObject.Call(hb)
+		}
+		isz := int(iconSz * st.scale)
+		if st.dibs[i] != 0 {
+			mem, _, _ := pCreateCompatDC.Call(dc)
+			src, _, _ := pSelectObject.Call(mem, st.dibs[i])
+			pSetStretchMode.Call(dc, 4) // HALFTONE
+			pStretchBlt.Call(dc, uintptr(int(padX*st.scale)), uintptr(top+(rh-isz)/2), uintptr(isz), uintptr(isz),
+				mem, 0, 0, uintptr(isz), uintptr(isz), 0x00CC0020)
+			pSelectObject.Call(mem, src)
+			pDeleteDC.Call(mem)
+		}
+		u := utf16.Encode([]rune(it.Label))
+		gdi32.NewProc("SetTextColor").Call(dc, uintptr(pal.ink))
+		rc := rectS{int32(float64(padX*st.scale) + float64(isz) + float64(gutter*st.scale)), int32(top), int32(st.width - int(padX*st.scale)), int32(top + rh)}
+		pDrawText.Call(dc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)), uintptr(unsafe.Pointer(&rc)), 0x0209) // DT_LEFT|DT_VCENTER|DT_SINGLELINE
+	}
+	pSelectObject.Call(dc, prev)
+}
