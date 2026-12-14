@@ -13,7 +13,7 @@ import (
 	"guixu/internal/ui"
 )
 
-func runPreferenceWindow(panel *ui.SettingsPanel, config app.Config, page vivaui.PageConfig) error {
+func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Config, page vivaui.PageConfig) error {
 	p := struct {
 		*ui.SettingsPanel
 		*ui.GeneralPreferenceState
@@ -117,6 +117,11 @@ func runPreferenceWindow(panel *ui.SettingsPanel, config app.Config, page vivaui
 		if pp, ok := page.Invalidator.(interface{ Post(func()) }); ok {
 			post = pp.Post
 		}
+		// 轮盘/托盘点自研功能：恢复窗口 → 切到该页（Post 自带重绘）。
+		setWheelNavigator(func(id string) {
+			restore()
+			post(func() { shell.Select(id, ui.PageHosted) })
+		})
 		_, err = a.AddStatusItem(app.StatusItemConfig{
 			Tooltip: "归墟", Icon: app.StatusIcon{Size: config.Icon.Size, RGBA: config.Icon.RGBA},
 			OnClick: func(app.StatusClick) { restore() },

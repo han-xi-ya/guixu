@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -17,6 +18,12 @@ type wheelApp struct {
 	ID, Label string
 	launch    func() error
 }
+
+// wheelNavigator 由装配层注入（主窗口就绪后）：跳归墟自研功能页——先恢复
+// 窗口再切页。nil = 窗口还没开，自研条目如实报错，不静默吞点击。
+var wheelNavigator func(id string)
+
+func setWheelNavigator(fn func(id string)) { wheelNavigator = fn }
 
 func wheelAppCatalog(root string) []wheelApp {
 	var apps []wheelApp
@@ -54,7 +61,26 @@ func wheelAppCatalog(root string) []wheelApp {
 			return launchPackageInExplorer(target)
 		}})
 	}
-	return apps
+	// 自研功能页排最前：轮盘/托盘的「归墟应用」不只是托管软件。
+	seen := make(map[string]bool, len(apps))
+	for _, a := range apps {
+		seen[a.ID] = true
+	}
+	features := make([]wheelApp, 0, len(featurePages))
+	for _, fp := range featurePages {
+		if seen[fp.id] {
+			continue
+		}
+		id := fp.id
+		features = append(features, wheelApp{id, fp.title, func() error {
+			if wheelNavigator == nil {
+				return errors.New("主窗口尚未就绪")
+			}
+			wheelNavigator(id)
+			return nil
+		}})
+	}
+	return append(features, apps...)
 }
 
 func startWheelExe(path string) error {

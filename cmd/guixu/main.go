@@ -453,7 +453,7 @@ func runGUI() error {
 		Width:  1200,
 		Height: 780,
 	}
-	return runPreferenceWindow(settings, config, vivaui.PageConfig{Theme: &palette, Invalidator: invalidator, EllipsisTooltips: true, View: func(c vivaui.C) {
+	return runPreferenceWindow(settings, shell, config, vivaui.PageConfig{Theme: &palette, Invalidator: invalidator, EllipsisTooltips: true, View: func(c vivaui.C) {
 		if shell.SyncPalette(&palette) {
 			invalidator.Invalidate()
 		}

@@ -58,6 +58,14 @@ func wheelGlyph(item Item) uint16 {
 		return 0xEDA2
 	case "crossdesk", "rustdesk":
 		return 0xE83A
+	case "speedtest":
+		return 0xEC4A // 速度表
+	case "fileshare":
+		return 0xE898 // 共享
+	case "wechat":
+		return 0xE8BD // 聊天
+	case "taskbartb":
+		return 0xE7F4 // 任务栏
 	}
 	if item.Feature == "" {
 		return 0xECAA
