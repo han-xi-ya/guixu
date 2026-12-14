@@ -1,0 +1,326 @@
+package quickwheel
+
+import (
+	"testing"
+	"time"
+)
+
+// pump 把回调与消息泵合成一条串行队列：hook() 决定吞放，post() 把请求排到
+// 同一队列尾部——与真机"回调与泵同线程、回调先返回"同序。注入出口换成记录器，
+// 因此零系统输入。
+type pump struct {
+	g    *triggerGesture
+	jobs []func()
+	sent [][]uint32
+}
+
+func newPump(show func(int, int)) *pump {
+	waitStrokeIdle()
+	p := &pump{}
+	g := &triggerGesture{show: show, dx: triggerMaxMove, dy: triggerMaxMove}
+	g.post = func(req uintptr) {
+		p.jobs = append(p.jobs, func() { g.request(req) })
+	}
+	g.send = func(flags ...uint32) { p.sent = append(p.sent, flags) }
+	p.g = g
+	return p
+}
+
+// waitStrokeIdle 等上一个用例的弹窗交接收尾：currentStroke 是包级单例，
+// show() 返回后才异步清空，不等就会把新手势误判成"已有盘占手"。
+func waitStrokeIdle() {
+	deadline := time.Now().Add(2 * time.Second)
+	for currentStroke.Load() != nil && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// drain 跑完已排队的泵任务（阈值判定、注入都在这里发生）。
+func (p *pump) drain() {
+	for len(p.jobs) > 0 {
+		job := p.jobs[0]
+		p.jobs = p.jobs[1:]
+		job()
+	}
+}
+
+// event 走一次回调，随后把排到的泵任务跑完。
+func (p *pump) event(msg uintptr, pt triggerPoint, now time.Time) bool {
+	consumed := p.g.hook(msg, pt, now)
+	p.drain()
+	return consumed
+}
+
+func (p *pump) flat() []uint32 {
+	var out []uint32
+	for _, f := range p.sent {
+		out = append(out, f...)
+	}
+	return out
+}
+
+var (
+	pumpAt   = triggerPoint{500, 500}
+	pumpJit  = triggerPoint{502, 501} // 容差内抖动
+	pumpFar  = triggerPoint{500 + triggerMaxMove + 5, 500}
+	pumpHold = triggerHold + time.Millisecond
+)
+
+// 长按：阈值到即唤出（松手前），抬手吞净，宿主一个右键边沿都收不到。
+func TestPumpLongPressFiresAndConsumes(t *testing.T) {
+	shown := make(chan triggerPoint, 2)
+	p := newPump(func(x, y int) { shown <- triggerPoint{int32(x), int32(y)} })
+	start := time.Unix(1, 0)
+	if !p.event(triggerDown, pumpAt, start) {
+		t.Fatal("right press must be taken over")
+	}
+	if p.g.timer == nil {
+		t.Fatal("hold timer never armed")
+	}
+	// 静止长按：中途的移动与滚轮都不得被吞（吞移动 = 光标卡住）。
+	if p.event(triggerMove, pumpJit, start) {
+		t.Fatal("a jitter move inside tolerance was swallowed")
+	}
+	if p.event(0x020a, pumpAt, start) {
+		t.Fatal("a wheel event was swallowed")
+	}
+	p.g.request(reqThreshold) // 真实 AfterFunc 到期只做这件事
+	select {
+	case got := <-shown:
+		if got != pumpAt {
+			t.Fatalf("wheel shown at %+v, want %+v", got, pumpAt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("threshold did not open the wheel")
+	}
+	if !p.event(triggerUp, pumpAt, start.Add(pumpHold)) {
+		t.Fatal("release of a fired hold must be consumed")
+	}
+	if len(p.sent) != 0 {
+		t.Fatalf("fired hold leaked a replay to the host: %+v", p.flat())
+	}
+	if p.g.armed || p.g.suppressed {
+		t.Fatal("gesture state not reset after release")
+	}
+}
+
+// 短按：抬手早于阈值 → 单次批量交还完整一对右键（中间不可插队）。
+func TestPumpShortClickReplaysOnePair(t *testing.T) {
+	p := newPump(func(int, int) { t.Error("short click opened a wheel") })
+	start := time.Unix(1, 0)
+	p.event(triggerDown, pumpAt, start)
+	if !p.event(triggerUp, pumpAt, start.Add(100*time.Millisecond)) {
+		t.Fatal("taken-over release must be consumed")
+	}
+	if len(p.sent) != 1 || len(p.sent[0]) != 2 || p.sent[0][0] != mouseEventfRightDown || p.sent[0][1] != mouseEventfRightUp {
+		t.Fatalf("short click must replay DOWN+UP in one batch, got %+v", p.sent)
+	}
+	if p.event(triggerUp, pumpAt, start) {
+		t.Fatal("second release must pass through")
+	}
+}
+
+// 右键拖拽：越阈只补一个按下，之后的移动与真实抬手原样放行（应用收尾拖拽）。
+func TestPumpDragHandsBackOnce(t *testing.T) {
+	opened := make(chan int, 4)
+	p := newPump(func(int, int) { opened <- 1 })
+	start := time.Unix(1, 0)
+	p.event(triggerDown, pumpAt, start)
+	if p.event(triggerMove, pumpFar, start) {
+		t.Fatal("the revealing move must pass through")
+	}
+	if len(p.sent) != 1 || len(p.sent[0]) != 1 || p.sent[0][0] != mouseEventfRightDown {
+		t.Fatalf("drag must replay only the press, got %+v", p.sent)
+	}
+	if p.event(triggerMove, pumpFar, start) || p.event(triggerUp, pumpFar, start) {
+		t.Fatal("after hand-back, moves and the real release must pass through")
+	}
+	if len(p.sent) != 1 {
+		t.Fatalf("drag replayed again: %+v", p.sent)
+	}
+	if p.g.armed {
+		t.Fatal("the drag no longer owns the press")
+	}
+	if p.g.timer != nil && p.g.timer.Stop() {
+		t.Fatal("the hold timer was not cancelled when the drag was handed back")
+	}
+	// 拖拽让位不得留下迟到的阈值：定时器必须已停。
+	if !p.event(triggerDown, pumpAt, start) {
+		t.Fatal("a new press must be taken over")
+	}
+	if !p.event(triggerUp, pumpAt, start.Add(50*time.Millisecond)) {
+		t.Fatal("the new press must own its release")
+	}
+	if len(p.sent) != 2 {
+		t.Fatalf("a stale drag threshold hijacked the next hold: %+v", p.sent)
+	}
+	select {
+	case <-opened:
+		t.Fatal("the handed-back drag armed a second wheel")
+	default:
+	}
+}
+
+// 机主实测（18:0x 构建）：快速单击后光标卡顿。根因是把移动也吞掉重投。
+// 这里钉死：任何手势状态下，移动都不得被吞。
+func TestPumpNeverSwallowsMoves(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(p *pump)
+	}{
+		{"idle", func(*pump) {}},
+		{"during hold", func(p *pump) { p.event(triggerDown, pumpAt, time.Unix(1, 0)) }},
+		{"during fired wheel", func(p *pump) {
+			p.event(triggerDown, pumpAt, time.Unix(1, 0))
+			p.g.request(reqThreshold)
+		}},
+		{"after a queued click", func(p *pump) {
+			p.event(triggerDown, pumpAt, time.Unix(1, 0))
+			p.event(triggerUp, pumpAt, time.Unix(1, 0))
+		}},
+		{"during a handed-back drag", func(p *pump) {
+			p.event(triggerDown, pumpAt, time.Unix(1, 0))
+			p.event(triggerMove, pumpFar, time.Unix(1, 0))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPump(func(int, int) {})
+			tc.run(p)
+			for _, pt := range []triggerPoint{{600, 600}, {700, 610}, {800, 620}} {
+				if p.event(triggerMove, pt, time.Unix(2, 0)) {
+					t.Fatal("a physical move was swallowed")
+				}
+			}
+		})
+	}
+}
+
+// 机主实测（18:0x 构建）：左键被卡在按下态。钉死：左/中/侧键的按下与松开
+// 一律原样放行，绝不吞、绝不排队、绝不代打。
+func TestPumpPassesOtherButtonsThrough(t *testing.T) {
+	p := newPump(func(int, int) {})
+	for _, msg := range []uintptr{leftDown, 0x0202, middleDown, 0x0208, 0x020b, 0x020c, 0x020a} {
+		if p.event(msg, pumpAt, time.Unix(1, 0)) {
+			t.Fatalf("button event %#x was swallowed", msg)
+		}
+	}
+	if len(p.sent) != 0 {
+		t.Fatalf("buttons must not be injected: %+v", p.flat())
+	}
+}
+
+// 阈值前点左键 = 放弃这次长按：补回那一下右键，配对完整。
+func TestPumpLeftClickCancelsHold(t *testing.T) {
+	p := newPump(func(int, int) { t.Error("cancelled hold opened a wheel") })
+	start := time.Unix(1, 0)
+	p.event(triggerDown, pumpAt, start)
+	if p.event(leftDown, pumpAt, start) {
+		t.Fatal("left press must reach the host")
+	}
+	if len(p.sent) != 1 || len(p.sent[0]) != 2 {
+		t.Fatalf("interrupted hold must replay a full right pair, got %+v", p.sent)
+	}
+	if p.g.armed {
+		t.Fatal("hold still armed after a left click")
+	}
+	if p.event(triggerUp, pumpAt, start.Add(pumpHold)) {
+		t.Fatal("the release of an abandoned press must pass through")
+	}
+}
+
+// 阈值后（弹窗已出）点左键不打断：抬手仍吞净，否则原生菜单盖在弹窗上。
+func TestPumpLeftClickAfterThresholdKeepsHold(t *testing.T) {
+	shown := make(chan int, 2)
+	p := newPump(func(int, int) { shown <- 1 })
+	start := time.Unix(1, 0)
+	p.event(triggerDown, pumpAt, start)
+	p.g.request(reqThreshold)
+	if !p.g.suppressed {
+		t.Fatal("threshold did not mark the hold suppressed")
+	}
+	if p.event(leftDown, pumpAt, start.Add(pumpHold)) {
+		t.Fatal("left press must reach the host")
+	}
+	if len(p.sent) != 0 {
+		t.Fatalf("a fired hold must not replay right events: %+v", p.flat())
+	}
+	if !p.event(triggerUp, pumpAt, start.Add(pumpHold)) {
+		t.Fatal("release of a fired hold must be consumed")
+	}
+}
+
+// 迟到的阈值判定（少见）：抬手时才达阈值，也按长按处理，不交还右键。
+func TestPumpLateThresholdStillFires(t *testing.T) {
+	shown := make(chan int, 2)
+	p := newPump(func(int, int) { shown <- 1 })
+	start := time.Unix(1, 0)
+	p.event(triggerDown, pumpAt, start)
+	if !p.event(triggerUp, pumpAt, start.Add(pumpHold)) {
+		t.Fatal("a late hold release must be consumed")
+	}
+	select {
+	case <-shown:
+	case <-time.After(time.Second):
+		t.Fatal("late threshold did not open the wheel")
+	}
+	if len(p.sent) != 0 {
+		t.Fatalf("late hold leaked replay: %+v", p.flat())
+	}
+}
+
+// 已有弹窗占着手势时再长按：这一下按短按交还，配对完整，不叠第二个盘。
+func TestPumpSecondHoldWhileWheelOpen(t *testing.T) {
+	s := &wheelStroke{}
+	currentStroke.Store(s)
+	t.Cleanup(func() { currentStroke.CompareAndSwap(s, nil) })
+	shown := make(chan int, 2)
+	p := newPump(func(int, int) { shown <- 1 })
+	start := time.Unix(1, 0)
+	p.event(triggerDown, pumpAt, start)
+	p.g.request(reqThreshold)
+	select {
+	case <-shown:
+		t.Fatal("a second wheel opened while one was active")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if len(p.sent) != 1 || len(p.sent[0]) != 2 {
+		t.Fatalf("busy hold must replay a full right pair, got %+v", p.sent)
+	}
+	if p.g.suppressed {
+		t.Fatal("busy hold must not stay suppressed")
+	}
+}
+
+// 关停时手上还按着：必须把那一下右键交还，别把宿主留在按住态。
+func TestPumpQuitReleasesHeldPress(t *testing.T) {
+	p := newPump(func(int, int) {})
+	p.event(triggerDown, pumpAt, time.Unix(1, 0))
+	p.g.request(reqQuit)
+	if len(p.sent) != 1 || len(p.sent[0]) != 2 {
+		t.Fatalf("stop must hand back the held press, got %+v", p.sent)
+	}
+	if p.g.armed || p.g.suppressed || p.g.revealed {
+		t.Fatal("stop left gesture state behind")
+	}
+}
+
+// 交还必须在回调返回之后发生：回调里调 SendInput 会重入输入链直接死锁。
+func TestPumpHookNeverInjectsInline(t *testing.T) {
+	p := newPump(func(int, int) {})
+	injecting := false
+	p.g.send = func(flags ...uint32) {
+		if injecting {
+			t.Fatal("SendInput was called from inside the hook callback")
+		}
+		p.sent = append(p.sent, flags)
+	}
+	start := time.Unix(1, 0)
+	injecting = true
+	p.g.hook(triggerDown, pumpAt, start)
+	p.g.hook(triggerUp, pumpAt, start) // 短按：只排队请求
+	injecting = false
+	p.drain() // 泵线程才注入
+	if len(p.sent) != 1 || len(p.sent[0]) != 2 {
+		t.Fatalf("the pair must be injected on the pump thread, got %+v", p.sent)
+	}
+}
