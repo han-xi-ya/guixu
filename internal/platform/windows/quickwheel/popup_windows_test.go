@@ -205,3 +205,41 @@ func TestWideCapHitAcrossNorth(t *testing.T) {
 		}
 	}
 }
+
+// ClosePopup 回归（机主实测"guixu 杀不掉"僵尸）：弹窗跑在独立
+// LockOSThread+GetMessage 线程上，是 parent=0 的顶层窗口，主窗口关不到它。
+// 退出前必须靠 ClosePopup 主动关窗、放那个线程收工，否则进程回收被吊死。
+func TestClosePopupTerminatesLoop(t *testing.T) {
+	// 前序用例若留了尾巴，先等它散尽（最多 1s）。
+	for i := 0; i < 200 && activeWheel.Load() != nil; i++ {
+		ClosePopup()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if activeWheel.Load() != nil {
+		t.Fatal("ClosePopup 收不掉残留弹窗")
+	}
+	items := []Item{{Label: "A"}, {Label: "B"}}
+	done := make(chan error, 1)
+	go func() { done <- Show(-30000, -30000, items) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for activeWheel.Load() == nil {
+		select {
+		case err := <-done:
+			t.Fatalf("弹窗提前结束：%v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("弹窗未登记进 activeWheel")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	ClosePopup()
+	if activeWheel.Load() != nil {
+		t.Fatal("ClosePopup 后 activeWheel 仍非空")
+	}
+	select {
+	case <-done: // 消息线程已退出，Show 返回
+	case <-time.After(3 * time.Second):
+		t.Fatal("弹窗消息线程未随 ClosePopup 收工")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 )
@@ -128,6 +129,26 @@ func ShowStyled(x, y int, items []Item, dark bool) error {
 	ready := make(chan error, 1)
 	go p.loop(x, y, ready, session)
 	return <-ready
+}
+
+// ClosePopup 关掉仍开着的轮盘弹窗并等它的消息线程收工。
+//
+// 弹窗跑在独立的 LockOSThread + GetMessage 线程上，窗口是顶层窗口
+// （parent=0），不受归墟主窗口管辖。进程退出前若不主动关它，那个线程
+// 会永远卡在 GetMessage，ExitProcess 回收不掉——机主实测"guixu 杀不掉、
+// 只剩一个线程、TerminateProcess 报拒绝访问"的僵尸即此故（进程其实已
+// 拿到退出码，只是内核回收被这个漏掉的线程吊住）。
+func ClosePopup() {
+	t := activeWheel.Load()
+	if t == nil {
+		return
+	}
+	popUser.NewProc("PostMessageW").Call(t.hwnd, 0x0010, 0, 0) // WM_CLOSE → DefWindowProc → DestroyWindow → PostQuitMessage
+	// 弹窗线程泵 GetMessage，收到 WM_CLOSE 即拆窗、跑完 defer 把 activeWheel 置空。
+	// 给它最多 ~500ms；超时也不硬等，避免退出路径反被卡住。
+	for i := 0; i < 50 && activeWheel.Load() != nil; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (p *popup) loop(x, y int, ready chan<- error, session *wheelStroke) {

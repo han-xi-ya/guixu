@@ -163,6 +163,9 @@ func newWheelPage(root string, inv *app.Invalidator) *wheelPage {
 }
 func (w *wheelPage) close() {
 	w.epoch++
+	// 先收弹窗线程（顶层窗口，主窗口关不掉它），再摘钩子线程。
+	// 漏掉这一步会让进程退出时卡在弹窗的 GetMessage 上，变成杀不掉的僵尸。
+	quickwheel.ClosePopup()
 	if w.stop != nil {
 		w.stop()
 		w.stop = nil
