@@ -118,9 +118,8 @@ func gdiplusInit() {
 type tileSpec struct {
 	a, b, ri, ro, pad float64
 	on                bool
-	glow              float64 // 激活弧亮度 0..1（缓动与回落）
-	ink               bool    // draw icon/label (child ring fades in first)
-	children          bool    // main-ring tile: gets the expand chevron
+	ink               bool // draw icon/label (child ring fades in first)
+	children          bool // main-ring tile: gets the expand chevron
 	label             []uint16
 	icon              uintptr
 	item              Item
@@ -218,17 +217,17 @@ func drawWheel(dc uintptr, p *popup, size int) {
 	ht := p.hoverEase()
 	for i, item := range p.items {
 		a := (float64(i) + 0.5) * step
-		ro, glow := 158.0, 0.0
+		ro := 158.0
 		switch i + 1 {
 		case active:
-			ro, glow = 158+3*ht, ht
+			ro = 158 + 3*ht
 		case p.hoverPrev:
 			if ht < 1 {
-				ro, glow = 161-3*ht, 1-ht
+				ro = 161 - 3*ht
 			}
 		}
 		tiles = append(tiles, tileSpec{a - step/2, a + step/2, 80, ro, .028,
-			i+1 == active, glow, true, true, p.labels[i], p.icons[i], item})
+			i+1 == active, true, true, p.labels[i], p.icons[i], item})
 	}
 	if p.open > 0 && e > 0.02 && p.open <= len(p.items) {
 		i := p.open - 1
@@ -236,7 +235,7 @@ func drawWheel(dc uintptr, p *popup, size int) {
 		for j := range n {
 			a, b := capAngles(i, n, j, len(p.items))
 			tiles = append(tiles, tileSpec{a, b, 171, 171 + 75*e, .017,
-				j+1 == p.childHover, 0, e > 0.55, false,
+				j+1 == p.childHover, e > 0.55, false,
 				p.childLabels[i][j], p.childIcons[i][j], p.items[i].Children[j]})
 		}
 	}
@@ -337,16 +336,9 @@ func drawWheel(dc uintptr, p *popup, size int) {
 			}
 			fillGrad(t.a+t.pad, t.b-t.pad, t.ri, t.ro, in, out)
 			stroke(t.a+t.pad, t.b-t.pad, t.ri, t.ro, border, 1.5)
-			l := 1.4
-			if t.on {
-				l = 3
-			}
-			fillSolid(t.a+t.pad+.012, t.b-t.pad-.012, t.ro-l, t.ro, lip)
+			fillSolid(t.a+t.pad+.012, t.b-t.pad-.012, t.ro-1.4, t.ro, lip)
 			if t.children {
 				fillSolid((t.a+t.b)/2-.03, (t.a+t.b)/2+.03, t.ro-6, t.ro-3, fade(c.accent, alpha))
-			}
-			if t.glow > 0 && t.ri < 170 {
-				fillSolid(t.a+.07, t.b-.07, 164, 168, fade(c.accent, t.glow))
 			}
 		}
 		// 中心盘
