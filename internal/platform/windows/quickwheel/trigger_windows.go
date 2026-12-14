@@ -34,6 +34,9 @@ var (
 	triggerProc      = windows.NewCallback(triggerHook)
 )
 
+// injectFail 累计 SendInput 丢单数（诊断面）。
+var injectFail atomic.Int64
+
 type triggerPoint struct{ x, y int32 }
 
 type triggerGesture struct {
@@ -139,21 +142,33 @@ func injectRight(msg uintptr, pt triggerPoint) {
 	}
 	nx := (int64(pt.x) - int64(vx)) * 65535 / (int64(vw) - 1)
 	ny := (int64(pt.y) - int64(vy)) * 65535 / (int64(vh) - 1)
-	var mi struct {
-		dx, dy         int32
-		mouseData, btn uint32
-		flags, time    uint32
-		extra          uintptr
+	// SendInput 要的是 INPUT 外壳（type + 对齐垫 + MOUSEINPUT 联合体）；
+	// 直接把 MOUSEINPUT 递进去整条被丢——短右键交还失灵即此故。
+	// 键码在 dwFlags 里（RIGHTDOWN=2 / RIGHTUP=4），不是独立字段。
+	var in struct {
+		typ, pad uint32
+		mi       struct {
+			dx, dy    int32
+			mouseData uint32
+			flags     uint32
+			time      uint32
+			_         uint32
+			extra     uintptr
+		}
 	}
-	mi.dx = int32(nx)
-	mi.dy = int32(ny)
+	in.typ = 0 // INPUT_MOUSE
+	in.mi.dx = int32(nx)
+	in.mi.dy = int32(ny)
+	in.mi.flags = 0x8000 | 0x4000 // ABSOLUTE | VIRTUALDESK
 	if msg == triggerDown {
-		mi.btn = 2 // MOUSEEVENTF_RIGHTDOWN
+		in.mi.flags |= 2 // MOUSEEVENTF_RIGHTDOWN
 	} else {
-		mi.btn = 4 // MOUSEEVENTF_RIGHTUP
+		in.mi.flags |= 4 // MOUSEEVENTF_RIGHTUP
 	}
-	mi.flags = 0x8000 | 0x4000 // ABSOLUTE | VIRTUALDESK
-	triggerSendInput.Call(1, uintptr(unsafe.Pointer(&mi)), unsafe.Sizeof(mi))
+	r, _, _ := triggerSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	if r != 1 {
+		injectFail.Add(1)
+	}
 }
 
 // replayDown 把被接管的按下交还宿主（拖拽/连按场景）。
