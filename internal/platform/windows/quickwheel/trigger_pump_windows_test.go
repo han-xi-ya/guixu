@@ -291,6 +291,29 @@ func TestPumpSecondHoldWhileWheelOpen(t *testing.T) {
 	}
 }
 
+// 机主实测（新构建仍复现）：唤出轮盘后再单击右键"微卡一下"。根因是钩子把
+// 物理事件吞掉、再补发一对注入右键，注入要重走完整输入链才落地。这里钉死：
+// 轮盘显示期间（activeWheel 非空）右键一律原样放行，既不吞、也不补发。
+func TestPumpRightClickWhileWheelOpenPassesThrough(t *testing.T) {
+	target := &wheelTarget{hwnd: 1, x: 600, y: 500, size: 400}
+	activeWheel.Store(target)
+	t.Cleanup(func() { activeWheel.CompareAndSwap(target, nil) })
+	p := newPump(func(int, int) { t.Fatal("a second wheel opened") })
+	start := time.Unix(1, 0)
+	if p.event(triggerDown, pumpAt, start) {
+		t.Fatal("a right press while the wheel is open must pass through, not be swallowed")
+	}
+	if p.event(triggerUp, pumpAt, start.Add(50*time.Millisecond)) {
+		t.Fatal("the matching release must pass through too")
+	}
+	if len(p.sent) != 0 {
+		t.Fatalf("no injection round-trip is allowed while the wheel is open: %+v", p.flat())
+	}
+	if p.g.armed || p.g.suppressed {
+		t.Fatal("a pass-through press must not arm a gesture")
+	}
+}
+
 // 关停时手上还按着：必须把那一下右键交还，别把宿主留在按住态。
 func TestPumpQuitReleasesHeldPress(t *testing.T) {
 	p := newPump(func(int, int) {})

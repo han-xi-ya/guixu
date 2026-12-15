@@ -130,6 +130,12 @@ type triggerGesture struct {
 func (g *triggerGesture) hook(msg uintptr, p triggerPoint, now time.Time) bool {
 	switch msg {
 	case triggerDown:
+		// 轮盘已显示：右键原样放行，不再"吞掉+补发"。补发的那一对要重走一遍
+		// 完整输入链才落地，这一圈往返就是机主实测"唤出后再单击右键微卡"的来源。
+		// 放行后事件由弹窗的鼠标捕获接住（弹窗自己吞掉右键、不弹上下文菜单）。
+		if activeWheel.Load() != nil {
+			return false
+		}
 		diagDowns.Add(1)
 		g.origin, g.t0 = p, now
 		g.armed, g.revealed, g.suppressed = true, false, false
