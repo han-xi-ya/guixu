@@ -48,8 +48,10 @@ func TestWorkbenchManagementFilters(t *testing.T) {
 		}
 		t.Fatalf("找不到按钮 %q", label)
 	}
+	// 默认页现在是模块目录：先切回软件管理再验管理面。
+	click("软件管理")
 	if !has("打开"+air.NameCN) || has("打开"+cross.NameCN) || has("设备检索") {
-		t.Fatal("默认列表没有聚焦已托管软件")
+		t.Fatal("软件管理列表没有聚焦已托管软件")
 	}
 	if strings.Contains(strings.ReplaceAll(screenText(t, d), "\n", ""), air.Description) {
 		t.Fatal("默认管理列表不应显示软件简介")
@@ -57,14 +59,14 @@ func TestWorkbenchManagementFilters(t *testing.T) {
 	if has("需处理") || strings.Contains(screenText(t, d), "项待处理软件") || !strings.Contains(screenText(t, d), "不在盘上") {
 		t.Fatal("软件管理应保留行内落位异常原因，不应显示需处理筛选或摘要")
 	}
-	click("运行中")
+	click("运行中 (1)")
 	if !has("打开"+cross.NameCN) || has("打开"+air.NameCN) {
 		t.Fatal("运行中筛选没有区分外部实例与未运行软件")
 	}
-	click("已托管")
+	click("已托管 (1)")
 	click("模块目录")
-	if text := screenText(t, d); strings.Contains(text, "本机概览") || has("已托管") {
-		t.Fatal("宽窗模块目录仍显示管理概览或筛选")
+	if has("已托管 (1)") {
+		t.Fatal("宽窗模块目录仍显示管理筛选")
 	}
 	m.workbenchQuery = cross.ID
 	if err := d.Paint(); err != nil {
@@ -74,7 +76,7 @@ func TestWorkbenchManagementFilters(t *testing.T) {
 		t.Fatal("模块目录搜索未找到当前管理筛选之外的软件")
 	}
 	click("清空搜索")
-	if has("已托管") || !strings.Contains(screenText(t, d), categoryTitle(cross.Category)) || has("清空搜索") {
+	if has("已托管 (1)") || !strings.Contains(screenText(t, d), categoryTitle(cross.Category)) || has("清空搜索") {
 		t.Fatal("清空搜索没有返回模块目录")
 	}
 	m.workbenchQuery = "设备检索"
@@ -86,14 +88,15 @@ func TestWorkbenchManagementFilters(t *testing.T) {
 		t.Fatalf("工具检索跳转到了 %q", opened)
 	}
 	click("软件管理")
-	if !has("打开"+air.NameCN) || has("打开"+cross.NameCN) || !strings.Contains(screenText(t, d), "本机概览") {
-		t.Fatal("返回软件管理未恢复原筛选和概览")
+	if !has("打开"+air.NameCN) || has("打开"+cross.NameCN) || !has("已托管 (1)") {
+		t.Fatal("返回软件管理未恢复原筛选和家底摘要")
 	}
 }
 
 func TestWorkbenchMissingActiveVersion(t *testing.T) {
 	seed(t, isolateRoot(t), "airsnip", "1.1.2", ledger.KindFetch, true)
 	m := NewModel()
+	m.moduleCatalogSelected = false // 行内状态在软件管理页
 	d := open(t, m)
 	m.own.Entries["airsnip"].ActiveVersion = ""
 	m.buildRows()
@@ -111,8 +114,8 @@ func TestWorkbenchCheckUpdatesClick(t *testing.T) {
 	m.own.Entries["crossdesk"] = &ledger.OwnEntry{Versions: []string{"2.0"}}
 	m.buildRows()
 	calls := 0
-	var report func(string, string)
-	m.OnCheckUpdates = func(targets map[string]string, done func(string, string)) {
+	var report func(string, string, string)
+	m.OnCheckUpdates = func(targets map[string]string, done func(string, string, string)) {
 		calls++
 		version, found := targets["crossdesk"]
 		if len(targets) != 2 || targets["airsnip"] != m.own.Entries["airsnip"].ActiveVersion || !found || version != "" {
@@ -121,26 +124,32 @@ func TestWorkbenchCheckUpdatesClick(t *testing.T) {
 		report = done
 	}
 	d := workbenchDriver(t, func(c ui.C) { m.Page(c, nil) })
-	clickNode(t, d, gfx.RoleButton, "运行中")
-	clickNode(t, d, gfx.RoleButton, "模块目录")
-	clickNode(t, d, gfx.RoleButton, "一键检测更新")
+	clickNode(t, d, gfx.RoleButton, "软件管理")
+	clickNode(t, d, gfx.RoleButton, "运行中 (0)")
+	clickNode(t, d, gfx.RoleButton, "检测更新")
 	if report == nil {
 		t.Fatal("没有开始检测")
 	}
-	report("crossdesk", "无法比较")
+	report("crossdesk", "无法比较", "other")
 	if err := d.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	clickNode(t, d, gfx.RoleButton, "检测中 1/2")
-	if calls != 1 || !strings.Contains(screenText(t, d), "无法比较") {
-		t.Fatal("检测重入或结果不可见")
+	if !strings.Contains(screenText(t, d), "检测中 1/2") {
+		t.Fatal("检测进度不可见")
 	}
-	report("airsnip", "有新版本")
+	clickNode(t, d, gfx.RoleButton, "检测更新")
+	if calls != 1 {
+		t.Fatal("检测中不得重入")
+	}
+	report("airsnip", "有新版本", "available")
 	if err := d.Paint(); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(screenText(t, d), "有新版本") {
 		t.Fatal("缺少完成结果")
+	}
+	if !strings.Contains(screenText(t, d), "可升级 1") {
+		t.Fatal("检测完缺少可升级汇总")
 	}
 	m.own.Entries["airsnip"].ActiveVersion = "2.0"
 	m.buildRows()
@@ -150,7 +159,7 @@ func TestWorkbenchCheckUpdatesClick(t *testing.T) {
 	if strings.Contains(screenText(t, d), "有新版本") {
 		t.Fatal("版本变化后仍显示旧结果")
 	}
-	clickNode(t, d, gfx.RoleButton, "一键检测更新")
+	clickNode(t, d, gfx.RoleButton, "检测更新")
 	if calls != 2 {
 		t.Fatal("完成后不能重新检测")
 	}
@@ -159,9 +168,10 @@ func TestWorkbenchCheckUpdatesClick(t *testing.T) {
 func TestWorkbenchCheckUpdatesEmpty(t *testing.T) {
 	isolateRoot(t)
 	m := NewModel()
-	m.OnCheckUpdates = func(map[string]string, func(string, string)) { t.Fatal("空集不应发起检测") }
+	m.OnCheckUpdates = func(map[string]string, func(string, string, string)) { t.Fatal("空集不应发起检测") }
 	d := workbenchDriver(t, func(c ui.C) { m.Page(c, nil) })
-	clickNode(t, d, gfx.RoleButton, "一键检测更新")
+	clickNode(t, d, gfx.RoleButton, "软件管理")
+	clickNode(t, d, gfx.RoleButton, "检测更新")
 	if !strings.Contains(screenText(t, d), "没有已托管的软件可检测更新") {
 		t.Fatal("缺少空集提示")
 	}

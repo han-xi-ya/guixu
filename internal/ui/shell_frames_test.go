@@ -20,7 +20,7 @@ func TestShellNavigationFrames(t *testing.T) {
 			name := fmt.Sprintf("%s-%dx%d", mode, size[0], size[1])
 			t.Run(name, func(t *testing.T) {
 				s, m := NewShell(), NewModel()
-				m.OnCheckUpdates = func(map[string]string, func(string, string)) { t.Fatal("渲染页面不应发起更新检查") }
+				m.OnCheckUpdates = func(map[string]string, func(string, string, string)) { t.Fatal("渲染页面不应发起更新检查") }
 				nav := s.navItems()
 				s.OnPalette = m.FocusWorkbenchSearch
 				for _, item := range []NavItem{

@@ -15,15 +15,15 @@ func TestBatchPreviewReachesConfirmGate(t *testing.T) {
 		"demo": {Versions: []string{"1.0", "1.1"}, ActiveVersion: "1.0"},
 	}}
 	var sawDry, sawReal bool
-	m.OnUpgradeHosted = func(_ map[string]string, dryRun bool, report func(string), done func(string)) {
+	m.OnUpgradeHosted = func(_ map[string]string, dryRun bool, report func(BatchLine), done func(string)) {
 		if dryRun {
 			sawDry = true
-			report("计划升级 demo 1.0 → 1.1")
+			report(BatchLine{Text: "计划升级 demo 1.0 → 1.1", Tone: "plan"})
 			done("预览：1 家")
 			return
 		}
 		sawReal = true
-		report("已装 demo 1.1")
+		report(BatchLine{Text: "已装 demo 1.1", Tone: "ok"})
 		done("已升级 1 家")
 	}
 
@@ -52,15 +52,15 @@ func TestBatchPreviewReachesConfirmGatePrune(t *testing.T) {
 		"demo": {Versions: []string{"1.0", "1.1"}, ActiveVersion: "1.1"},
 	}}
 	var sawDry, sawReal bool
-	m.OnPruneHosted = func(_ []string, dryRun bool, report func(string), done func(string)) {
+	m.OnPruneHosted = func(_ []string, dryRun bool, report func(BatchLine), done func(string)) {
 		if dryRun {
 			sawDry = true
-			report("demo 1.0 可删 · 回收 3.0 MiB")
+			report(BatchLine{Text: "demo 1.0 可删 · 回收 3.0 MiB", Tone: "plan"})
 			done("预览：1 个旧版可删")
 			return
 		}
 		sawReal = true
-		report("demo 1.0 已删除")
+		report(BatchLine{Text: "demo 1.0 已删除", Tone: "ok"})
 		done("已清理 1 个旧版")
 	}
 
@@ -88,7 +88,7 @@ func TestBatchSectionDrawsConfirmButton(t *testing.T) {
 	m.own = &ledger.OwnLedger{Entries: map[string]*ledger.OwnEntry{
 		"demo": {Versions: []string{"1.0", "1.1"}, ActiveVersion: "1.0"},
 	}}
-	m.OnUpgradeHosted = func(_ map[string]string, dryRun bool, _ func(string), done func(string)) {
+	m.OnUpgradeHosted = func(_ map[string]string, dryRun bool, _ func(BatchLine), done func(string)) {
 		done("预览：1 家")
 	}
 	m.startBatchPreview(&m.upgradeFlow, true)

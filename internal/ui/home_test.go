@@ -153,9 +153,10 @@ func TestEmptyHomeSaysSo(t *testing.T) {
 	if m.err != "" {
 		t.Fatalf("没账不该算读失败：%s", m.err)
 	}
+	m.moduleCatalogSelected = false // 家底与列表在软件管理页
 	d := open(t, m)
 	text := screenText(t, d)
-	if !strings.Contains(text, "已托管\n0\n") {
+	if !strings.Contains(text, "已托管 (0)") {
 		t.Errorf("屏面没如实说一家都没托管：%s", text)
 	}
 	// 登记过但没装的家仍要列出来（那是待办，不该被藏掉）
@@ -174,6 +175,7 @@ func TestHostedRowShowsDetail(t *testing.T) {
 	seed(t, root, s.ID, "1.1.2", ledger.KindFetch, true)
 
 	m := NewModel()
+	m.moduleCatalogSelected = false // 筛选钮与计数在软件管理页
 	if m.err != "" {
 		t.Fatal(m.err)
 	}
@@ -185,7 +187,7 @@ func TestHostedRowShowsDetail(t *testing.T) {
 	}
 	d := selectAndPaint(t, m, 0)
 	text := screenText(t, d)
-	if !strings.Contains(screenText(t, open(t, m)), "已托管\n1\n") {
+	if !strings.Contains(screenText(t, open(t, m)), "已托管 (1)") {
 		t.Errorf("汇总没算上托管的家：%s", text)
 	}
 	if !strings.Contains(text, "上游安装包") {
@@ -322,6 +324,7 @@ func TestWorkbenchSearchAndOpenHosted(t *testing.T) {
 	s, _ := spec.Get("airsnip")
 	seed(t, root, s.ID, "1.1.2", ledger.KindFetch, true)
 	m, shell := NewModel(), NewShell()
+	m.moduleCatalogSelected = false // 本测走软件管理面（默认页是模块目录）
 	d := workbenchDriver(t, func(c ui.C) {
 		if shell.Current() == PageHosted {
 			m.Select(shell.Selected())

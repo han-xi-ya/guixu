@@ -147,23 +147,23 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 		})
 	}
 	if wr.batch {
-		m.OnCheckUpdates = func(targets map[string]string, report func(string, string)) {
+		m.OnCheckUpdates = func(targets map[string]string, report func(id, message, kind string)) {
 			for id := range targets {
-				report(id, "验收桩：已是最新")
+				report(id, "验收桩：已是最新", "none")
 			}
 		}
-		m.OnUpgradeHosted = func(_ map[string]string, dryRun bool, report func(string), done func(string)) {
+		m.OnUpgradeHosted = func(_ map[string]string, dryRun bool, report func(product.BatchLine), done func(string)) {
 			if !dryRun {
 				spy.batches = append(spy.batches, "upgrade")
 			}
-			report("验收桩：预览")
+			report(product.BatchLine{Text: "验收桩：预览", Tone: "plan"})
 			done("验收桩：完成")
 		}
-		m.OnPruneHosted = func(_ []string, dryRun bool, report func(string), done func(string)) {
+		m.OnPruneHosted = func(_ []string, dryRun bool, report func(product.BatchLine), done func(string)) {
 			if !dryRun {
 				spy.batches = append(spy.batches, "prune")
 			}
-			report("验收桩：预览")
+			report(product.BatchLine{Text: "验收桩：预览", Tone: "plan"})
 			done("验收桩：完成")
 		}
 	}

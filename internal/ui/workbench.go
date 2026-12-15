@@ -12,6 +12,7 @@ import (
 type workbenchCheck struct {
 	version string
 	message string
+	kind    string // available/none/fail/other（装配层给的封闭词表，屏面只分档计数）
 }
 
 func (m *Model) checkWorkbenchUpdates() {
@@ -26,9 +27,9 @@ func (m *Model) checkWorkbenchUpdates() {
 	}
 	m.updatePending = len(targets)
 	if m.updatePending != 0 {
-		m.OnCheckUpdates(targets, func(id, message string) {
+		m.OnCheckUpdates(targets, func(id, message, kind string) {
 			result := m.updateChecks[id]
-			result.message = message
+			result.message, result.kind = message, kind
 			m.updateChecks[id] = result
 			m.updatePending--
 		})
@@ -39,6 +40,91 @@ func (m *Model) AddApplicationPage(item NavItem) { m.externalPages = append(m.ex
 
 // FocusWorkbenchSearch focuses the catalog input the next time the workbench is drawn.
 func (m *Model) FocusWorkbenchSearch() { m.focusWorkbenchSearch = true }
+
+// batchTools 是软件管理筛选行右端的批量动作组：检测/升级/清理三钮 + 检测进度 +
+// 检测汇总与续动入口。回调没接线的件整件不画（红线 A3）。
+func (m *Model) batchTools(c ui.C) {
+	if m.OnCheckUpdates == nil && m.OnUpgradeHosted == nil && m.OnPruneHosted == nil {
+		return
+	}
+	ui.Flow(c.Key("batch-tools")).Gap(space8).Items(ui.Center).Children(func() {
+		if m.OnCheckUpdates != nil {
+			if button(c.Key("check-updates"), "检测更新", buttonToolbar).Outline().
+				Disabled(m.own == nil || m.updatePending > 0).Clicked() {
+				m.checkWorkbenchUpdates()
+			}
+			if m.updatePending > 0 {
+				done, total := len(m.updateChecks)-m.updatePending, len(m.updateChecks)
+				ui.Text(c, fmt.Sprintf("检测中 %d/%d", done, total)).Muted().
+					FontSize(c.Theme().Metrics.ScaledText(font11))
+				ui.Row(c.Key("check-track")).Width(88).Height(5).Shrink(0).Radius(radius6).Background(c.Theme().Muted).
+					Children(func() {
+						ui.Row(c).Width(88 * float32(done) / float32(total)).Height(5).Radius(radius6).
+							Background(c.Theme().Accent)
+					})
+			} else if len(m.updateChecks) > 0 {
+				// 检测汇总：按 kind 分档计数（回调送来的事实），可升级>0 直接给续动按钮。
+				var avail, none, fail, other int
+				for _, chk := range m.updateChecks {
+					switch chk.kind {
+					case "available":
+						avail++
+					case "none":
+						none++
+					case "fail":
+						fail++
+					default:
+						other++
+					}
+				}
+				if avail > 0 {
+					ui.Text(c, fmt.Sprintf("可升级 %d", avail)).Color(c.Theme().Success).
+						FontSize(c.Theme().Metrics.ScaledText(font11))
+				}
+				if none > 0 {
+					ui.Text(c, fmt.Sprintf("最新 %d", none)).Muted().
+						FontSize(c.Theme().Metrics.ScaledText(font11))
+				}
+				if fail > 0 {
+					ui.Text(c, fmt.Sprintf("失败 %d", fail)).Color(c.Theme().Danger).
+						FontSize(c.Theme().Metrics.ScaledText(font11))
+				}
+				if other > 0 {
+					ui.Text(c, fmt.Sprintf("其他 %d", other)).Muted().
+						FontSize(c.Theme().Metrics.ScaledText(font11))
+				}
+				if avail > 0 && m.OnUpgradeHosted != nil {
+					if button(c.Key("upgrade-available"), fmt.Sprintf("升级这 %d 家", avail), buttonInline).Clicked() {
+						m.startUpgradePreviewFor(m.updatableTargets())
+					}
+				}
+			}
+		}
+		if m.OnUpgradeHosted != nil {
+			if button(c.Key("upgrade-all"), "一键升级", buttonToolbar).Outline().
+				Disabled(m.own == nil || m.hostedCount == 0).Clicked() {
+				m.batchAction(true)
+			}
+		}
+		if m.OnPruneHosted != nil {
+			if button(c.Key("prune"), "清理旧版", buttonToolbar).Outline().
+				Disabled(m.own == nil || m.hostedCount == 0).Clicked() {
+				m.batchAction(false)
+			}
+		}
+	})
+}
+
+// filterCount 数一个筛选档命中的行数（与列表渲染同一判据，钮上数字与点开所见必然一致）。
+func (m *Model) filterCount(filter string) int {
+	n := 0
+	for i, row := range m.rows {
+		if matchesWorkbenchFilter(filter, row, m.presence[m.rowIDs[i]]) {
+			n++
+		}
+	}
+	return n
+}
 
 func (m *Model) selectedWorkbenchFilter() string {
 	if m.workbenchFilter != "" {
@@ -100,9 +186,9 @@ func (m *Model) Page(c ui.C, openHosted func(string)) {
 				}
 			})
 		})
-		ui.Flow(c.Key("workbench-tabs")).FillWidth().Gap(space8).Children(func() {
-			for i, label := range [...]string{"软件管理", "模块目录"} {
-				catalog := i == 1
+		ui.Flow(c.Key("workbench-tabs")).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+			for i, label := range [...]string{"模块目录", "软件管理"} {
+				catalog := i == 0
 				b := button(c.Key(label), label, buttonToolbar)
 				if m.moduleCatalogSelected != catalog {
 					b = b.Ghost()
@@ -112,43 +198,13 @@ func (m *Model) Page(c ui.C, openHosted func(string)) {
 					m.workbenchQuery = ""
 				}
 			}
-			if m.OnCheckUpdates != nil {
-				label := "一键检测更新"
-				if m.updatePending > 0 {
-					label = fmt.Sprintf("检测中 %d/%d", len(m.updateChecks)-m.updatePending, len(m.updateChecks))
-				}
-				if button(c.Key("check-updates"), label, buttonToolbar).Outline().Disabled(m.own == nil || m.updatePending > 0).Clicked() {
-					m.checkWorkbenchUpdates()
-				}
-			}
-			// 批量位：回调没接线就整件不画（红线 A3），接了就先预览再确认。
-			if m.OnUpgradeHosted != nil {
-				label := "一键升级"
-				if m.upgradeFlow.busy() {
-					label = "升级预览中…"
-				}
-				if button(c.Key("upgrade-all"), label, buttonToolbar).Outline().
-					Disabled(m.own == nil || m.upgradeFlow.busy() || m.hostedCount == 0).Clicked() {
-					m.startBatchPreview(&m.upgradeFlow, true)
-				}
-			}
-			if m.OnPruneHosted != nil {
-				label := "清理旧版"
-				if m.pruneFlow.busy() {
-					label = "清理预览中…"
-				}
-				if button(c.Key("prune"), label, buttonToolbar).Outline().
-					Disabled(m.own == nil || m.pruneFlow.busy() || m.hostedCount == 0).Clicked() {
-					m.startBatchPreview(&m.pruneFlow, false)
-				}
-			}
 		})
-		if m.OnUpgradeHosted != nil {
+		if m.OnUpgradeHosted != nil && m.batchPanel == "upgrade" {
 			m.batchSection(c, "一键升级", "确认执行升级", false, &m.upgradeFlow,
 				func() { m.startBatchPreview(&m.upgradeFlow, true) },
 				func() { m.runBatchConfirmed(&m.upgradeFlow, true) })
 		}
-		if m.OnPruneHosted != nil {
+		if m.OnPruneHosted != nil && m.batchPanel == "prune" {
 			m.batchSection(c, "清理旧版", "确认删除旧版", true, &m.pruneFlow,
 				func() { m.startBatchPreview(&m.pruneFlow, false) },
 				func() { m.runBatchConfirmed(&m.pruneFlow, false) })
@@ -157,12 +213,13 @@ func (m *Model) Page(c ui.C, openHosted func(string)) {
 			ui.Wrap(c, "没有已托管的软件可检测更新。")
 		}
 		query := strings.ToLower(strings.TrimSpace(m.workbenchQuery))
+		// 读账失败跨页签可见：错误不许被"模块目录"挡住（纪律 3）。
+		if m.err != "" {
+			ui.Wrap(c, "无法读取安装记录："+m.err).Color(c.Theme().Danger)
+		}
 		if query == "" && m.moduleCatalogSelected {
 			m.moduleCatalog(c, open)
 			return
-		}
-		if m.err != "" {
-			ui.Wrap(c, "无法读取安装记录："+m.err).Color(c.Theme().Danger)
 		}
 		wide := c.Bounds().Width >= 860
 		ui.Row(c.Key("workspace-grid")).Fill().Gap(space12).Children(func() {
@@ -175,18 +232,23 @@ func (m *Model) Page(c ui.C, openHosted func(string)) {
 				}
 				filter := m.selectedWorkbenchFilter()
 				if query == "" {
-					ui.Flow(c.Key("catalog-filters")).FillWidth().Gap(space4).Children(func() {
-						for _, label := range [...]string{"已托管", "运行中", "全部"} {
-							b := button(c.Key(label), label, buttonToolbar)
-							if label == filter {
-								b = b.Outline()
-							} else {
-								b = b.Ghost()
+					ui.Row(c.Key("catalog-filters")).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+						ui.Flow(c.Key("filter-chips")).Gap(space4).Items(ui.Center).Children(func() {
+							// 家底数字直接缀在各筛选钮后（钮即计数）；页签行不再挂摘要小字。
+							for _, label := range [...]string{"已托管", "运行中", "全部"} {
+								b := button(c.Key(label), fmt.Sprintf("%s (%d)", label, m.filterCount(label)), buttonToolbar)
+								if label == filter {
+									b = b.Outline()
+								} else {
+									b = b.Ghost()
+								}
+								if b.Clicked() {
+									m.workbenchFilter, filter = label, label
+								}
 							}
-							if b.Clicked() {
-								m.workbenchFilter, filter = label, label
-							}
-						}
+						})
+						ui.Spacer(c).Grow(1)
+						m.batchTools(c)
 					})
 				}
 				ui.Divider(c)
@@ -379,24 +441,6 @@ func (m *Model) toolShortcuts(c ui.C, query string, open func(string)) bool {
 
 func (m *Model) workbenchDetails(c ui.C, open func(string)) {
 	tk := tokensFor(*c.Theme())
-	panelCard(c.Key("overview")).Children(func() {
-		ui.Text(c, "本机概览").Bold()
-		ui.Column(c).FillWidth().Gap(space8).Children(func() {
-			for _, metric := range [...]struct {
-				label string
-				value int
-			}{
-				{"软件总数", len(m.rows)},
-				{"已托管", m.hostedCount},
-				{"已设生效版本", m.activeCount},
-			} {
-				ui.Row(c.Key(metric.label)).FillWidth().Items(ui.Center).Gap(space8).Children(func() {
-					ui.Text(c, metric.label).Grow(1).Muted()
-					ui.Text(c, fmt.Sprint(metric.value)).Bold()
-				})
-			}
-		})
-	})
 	panelCard(c.Key("running")).Children(func() {
 		ui.Text(c, "正在运行").Bold()
 		count := 0

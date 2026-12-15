@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"slices"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/vivaui/viva/app"

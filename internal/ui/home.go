@@ -29,16 +29,19 @@ import (
 // Model 是主界面的模型。
 type Model struct {
 	// OnCheckUpdates checks the snapshot without installing; report runs once per ID on the UI thread.
-	OnCheckUpdates func(targets map[string]string, report func(id, message string))
+	// kind 是封闭词表（available/none/fail/other）：屏面按它汇总分档上色，不解析话术。
+	OnCheckUpdates func(targets map[string]string, report func(id, message, kind string))
 	// OnUpgradeHosted 是"一键升级"的批量位：dryRun=true 只出预览计划（一个字节不写），
 	// false 才真装（每家仍走完整装链，装配层不降校验）。report 每家完成调一次、
-	// done 整批收尾调一次，都带后端算好的成品文本，运行在 UI 线程。
-	OnUpgradeHosted func(targets map[string]string, dryRun bool, report func(message string), done func(summary string))
+	// done 整批收尾调一次；逐条是带调性的 BatchLine（调性由装配层从引擎状态映射，
+	// 屏面只按档取色、不自己算数），运行在 UI 线程。
+	OnUpgradeHosted func(targets map[string]string, dryRun bool, report func(BatchLine), done func(summary string))
 	// OnPruneHosted 是"清理旧版"的批量位：以生效版为保留锚，dryRun=true 只预览占用明细。
 	// 回调约定与 OnUpgradeHosted 相同（后端逐条报 + 汇总，UI 不认识引擎类型）。
-	OnPruneHosted                                         func(ids []string, dryRun bool, report func(message string), done func(summary string))
+	OnPruneHosted                                         func(ids []string, dryRun bool, report func(BatchLine), done func(summary string))
 	upgradeFlow                                           batchFlow
 	pruneFlow                                             batchFlow
+	batchPanel                                            string // "" / "upgrade" / "prune"：批量面板一次只看一条流
 	updateChecks                                          map[string]workbenchCheck
 	updatePending                                         int
 	workbenchQuery                                        string
@@ -200,7 +203,8 @@ func (m *Model) Hosted(c ui.C) {
 //
 // **读账失败不许折成空表**（红线 A2）：失败时表里是空，但界面明写失败原因。
 func NewModel() *Model {
-	m := &Model{}
+	// 默认落模块目录：打开归墟先看"能用什么"，软件管理是操作面。
+	m := &Model{moduleCatalogSelected: true}
 	m.reloadLedger()
 	return m
 }
