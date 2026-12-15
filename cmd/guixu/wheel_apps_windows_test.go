@@ -7,11 +7,71 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vivaui/viva/app"
 	"golang.org/x/sys/windows"
 	"guixu/internal/dataroot"
+	"guixu/internal/engine"
 	"guixu/internal/ledger"
 	"guixu/internal/spec"
 )
+
+// 判据：截图类软件（airsnip/sniplite）在轮盘/托盘里点击=直接触发截图，
+// 不再"先启动"；两家机制不同（WM_COMMAND / 命令行）但入口同一个。
+func TestWheelQuickTriggerScreenshotApps(t *testing.T) {
+	for _, tc := range []struct{ id, verb string }{{"airsnip", "shot"}, {"sniplite", "capture"}} {
+		s, ok := spec.Get(tc.id)
+		if !ok {
+			t.Fatalf("%s 没登记", tc.id)
+		}
+		if s.QuickVerb != tc.verb {
+			t.Errorf("%s 的快捷动作应为 %q，实际 %q", tc.id, tc.verb, s.QuickVerb)
+		}
+		if a, ok := engine.ActionByVerb(s, tc.verb); !ok || a.Label != "截图" {
+			t.Errorf("%s 缺少可上屏的截图动作：%+v", tc.id, a)
+		}
+	}
+	root := t.TempDir()
+	// sniplite 是命令行型：落了位就能直接发起，不需要在场实例。
+	s, _ := spec.Get("sniplite")
+	if a, _ := engine.ActionByVerb(s, "capture"); len(a.LaunchArgs) == 0 {
+		t.Fatal("sniplite 的截图动作应声明命令行参数（它不收 WM_COMMAND）")
+	}
+	dir := dataroot.VersionDirIn(root, s.ID, "1.0.0")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sys, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(sys, "whoami.exe")) // 无害替身：带参照跑、立刻退出
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, s.Process.Exe), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	book := ledger.NewOwnLedger(root)
+	book.RecordInstall(s.ID, "1.0.0", ledger.TakeoverRecord{})
+	if err := book.SetActive(s.ID, "1.0.0", "轮盘测试"); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.Write(root); err != nil {
+		t.Fatal(err)
+	}
+	w := newWheelPage(root, new(app.Invalidator))
+	defer w.close()
+	if err := launchWheelEntry(wheelEntry{Feature: "sniplite"}, w.apps); err != nil {
+		t.Fatalf("点击截图条目应直接发起： %v", err)
+	}
+	// 条目卡片必须说清"点了会截图"，不许还写"启动当前生效版本"。
+	if got := w.wheelDetail(wheelEntry{Label: "s", Feature: "sniplite"}); !strings.Contains(got, "点击直接截图") {
+		t.Errorf("条目说明不对：%q", got)
+	}
+	if got := w.wheelDetail(wheelEntry{Label: "a", Feature: "argus"}); !strings.Contains(got, "启动当前生效版本") {
+		t.Errorf("无快捷动作的条目仍应显示启动语义：%q", got)
+	}
+}
 
 func TestWheelLaunchManagedApplication(t *testing.T) {
 	root := t.TempDir()
@@ -35,6 +95,9 @@ func TestWheelLaunchManagedApplication(t *testing.T) {
 	}
 
 	// Use a harmless Windows executable in an isolated managed installation.
+	// argus 没有快捷动作（点=启动），airsnip/sniplite 走下面的快捷触发用例。
+	entry = wheelEntry{Feature: "argus"}
+	apps = wheelAppCatalog(root)
 	s, _ := spec.Get(entry.Feature)
 	dir := dataroot.VersionDirIn(root, s.ID, "1.0.0")
 	if err := os.MkdirAll(dir, 0755); err != nil {

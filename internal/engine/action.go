@@ -118,14 +118,20 @@ func RunAction(s spec.Spec, verb string, pid uint32) ActionResult {
 	return ActionResult{Outcome: ActionDelivered, Label: a.Label, Detail: detail}
 }
 
-// actionByVerb 从 spec 数据里查动作（纯查表，软件差异不进引擎）。
-func actionByVerb(s spec.Spec, verb string) (spec.Action, bool) {
+// ActionByVerb 从 spec 数据里查动作（纯查表，软件差异不进引擎）。
+// 导出给装配层（轮盘/托盘）复用，避免"引擎一套查法、界面另一套查法"。
+func ActionByVerb(s spec.Spec, verb string) (spec.Action, bool) {
 	for _, a := range s.Actions {
 		if strings.EqualFold(a.Verb, verb) {
 			return a, true
 		}
 	}
 	return spec.Action{}, false
+}
+
+// actionByVerb 是引擎内部的别名，保持既有调用点不变。
+func actionByVerb(s spec.Spec, verb string) (spec.Action, bool) {
+	return ActionByVerb(s, verb)
 }
 
 // SpecSupportsAction 判断某家是否声明了某动作（界面据此不画空钮）。

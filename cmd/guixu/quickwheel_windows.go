@@ -13,8 +13,10 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"guixu/internal/engine"
 	"guixu/internal/platform/windows/quickwheel"
 	"guixu/internal/platform/windows/workset"
+	"guixu/internal/spec"
 	gx "guixu/internal/ui"
 )
 
@@ -535,6 +537,11 @@ func (w *wheelPage) wheelDetail(a wheelEntry) string {
 		return fmt.Sprintf("%d / 16 项", len(a.Children))
 	case a.Feature != "":
 		if slices.ContainsFunc(w.apps, func(app wheelApp) bool { return app.ID == a.Feature }) {
+			if s, ok := spec.Get(a.Feature); ok && s.QuickVerb != "" {
+				if act, ok := engine.ActionByVerb(s, s.QuickVerb); ok {
+					return "归墟托管 · 点击直接" + act.Label
+				}
+			}
 			return "归墟托管 · 启动当前生效版本"
 		}
 		return "旧页面入口 · 无法启动，请改选归墟应用"

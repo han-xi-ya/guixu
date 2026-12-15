@@ -32,7 +32,21 @@ func wheelAppCatalog(root string) []wheelApp {
 		if s.Process.SessionOwned || s.Process.Exe == "" {
 			continue
 		}
-		apps = append(apps, wheelApp{s.ID, s.NameCN, func() error { return process.Start(s.ID, "") }})
+		id, quick := s.ID, s.QuickVerb
+		apps = append(apps, wheelApp{id, s.NameCN, func() error {
+			// 声明了快捷动作（如截图）：点击=直接触发，实例不在场先冷启动。
+			// 这类软件是"常驻后台 + 命令触发"，"启动"本身不是机主要结果，
+			// 且截图（含顺手拉起）已完全覆盖启动，故不再单列启动条目。
+			// pid=0：两家都是单实例锁，在场只可能有一个 daemon，不限属主
+			// 正好命中机主自己起的那份（ExternalInstances 语义）。
+			if quick != "" {
+				if r := process.Trigger(s, quick, 0); !r.OK() {
+					return fmt.Errorf("%s", r.String())
+				}
+				return nil
+			}
+			return process.Start(id, "")
+		}})
 	}
 	for _, s := range spec.InstalledElectronApps() {
 		apps = append(apps, wheelApp{s.ID, s.NameCN, func() error {

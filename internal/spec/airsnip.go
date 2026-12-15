@@ -145,6 +145,10 @@ var airsnip = Spec{
 			FocusProof: true,
 		},
 	},
+
+	// 轮盘/托盘点击 = 直接截图（投 40001），不再"先启动"：
+	// 截图条目已覆盖启动（不在场时引擎先冷启动再投递）。
+	QuickVerb: "shot",
 }
 
 // init 把这份 spec 登记到目录单源。

@@ -289,15 +289,23 @@ func runGUI() error {
 		if !ok {
 			return false, "软件未登记"
 		}
-		instances, err := (engine.LocalProcess{}).Instances(softwareID)
+		p := engine.LocalProcess{}
+		// 命令行型动作（如 sniplite 的 capture）不需要在场实例，也不该被
+		// "先找到消息窗"这道闸拦住 —— 它自己会转发/冷启动。
+		if a, ok := engine.ActionByVerb(s, verb); ok && len(a.LaunchArgs) != 0 {
+			r := p.Trigger(s, verb, 0)
+			return r.OK(), r.String()
+		}
+		instances, err := p.Instances(softwareID)
 		if err != nil {
 			return false, err.Error()
 		}
 		pid, err := actionTarget(instances, s.Quirks.ExternalInstances)
-		if err != nil {
-			return false, err.Error()
+		if err != nil && len(instances) != 0 {
+			return false, err.Error() // 身份不明/多个实例：如实报，不猜投递对象
 		}
-		r := engine.RunAction(s, verb, pid)
+		// 零实例 ⇒ pid=0，交给 Trigger 就地冷启动后再投（点了就要有结果）。
+		r := p.Trigger(s, verb, pid)
 		return r.OK(), r.String()
 	}
 	m.SetActionRunner(runAction)

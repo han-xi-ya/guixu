@@ -148,8 +148,13 @@ type Action struct {
 	Verb string `json:"verb"`
 	// Label 是界面按钮文字（表现层数据，界面不自己编）。
 	Label string `json:"label"`
-	// CommandID 是投递到隐藏消息窗的 WM_COMMAND wParam。
+	// CommandID 是投递到隐藏消息窗的 WM_COMMAND wParam（WM_COMMAND 型动作）。
 	CommandID uint32 `json:"commandId"`
+	// LaunchArgs 非空 ⇒ 这个动作靠"带这些参数启动本家 exe"完成（命令行型），
+	// 而不是往消息窗投 WM_COMMAND。实证：sniplite 的 daemon 不收 WM_COMMAND，
+	// 只认 `sniplite capture`（该命令自带冷启动——没在跑就先拉起来再转发）。
+	// 与 CommandID 二选一；填了 LaunchArgs 就忽略 CommandID。
+	LaunchArgs []string `json:"launchArgs,omitempty"`
 	// ProofClass 是"动作真的生效"的外部判据类名；空 = 无窗可对账，只能尽力投递。
 	ProofClass string `json:"proofClass,omitempty"`
 	// FocusProof 表示送达后把复探到的窗唤到前台（只对 settings 这类有可聚焦窗的动作有意义）。
@@ -189,6 +194,11 @@ type Spec struct {
 	// Actions 是本家声明给界面的动作清单。
 	// 空 = 这家没有可编程动作（界面不画任何按钮）。
 	Actions []Action `json:"actions,omitempty"`
+	// QuickVerb 指定"轮盘/托盘点这一家 = 直接触发哪个动作"（如截图），
+	// 实例不在场时先冷启动再触发。空 = 点击=启动（原行为）。
+	// 实证：机主要求截图软件全程不碰键盘——"启动"与"截图"二选一时，
+	// 截图（含顺手拉起）完全覆盖启动，单独的启动条目没有意义。
+	QuickVerb string `json:"quickVerb,omitempty"`
 }
 
 // CatalogEntry 是目录条目：**首页列表、搜索、导航元数据的单源**。
