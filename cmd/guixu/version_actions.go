@@ -29,6 +29,7 @@ func wireVersionActions(m *ui.Model, inv *app.Invalidator) {
 				}
 				if err == nil {
 					refreshHostedLink(id) // 装/卸动了版本树：桌面链跟生效版本
+					repointHostedMCP(id)  // 客户端 MCP 登记同步跟（话术随列表刷新自然更新）
 				}
 				inv.Post(func() { done(err) })
 			}()

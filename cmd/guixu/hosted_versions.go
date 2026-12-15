@@ -60,13 +60,15 @@ func wireHostedVersions(m *ui.Model, inv *app.Invalidator) {
 			slices.SortFunc(rows, compareLocalRows)
 			return rows, nil
 		},
-		Select: func(id, version string, done func(error)) {
+		Select: func(id, version string, done func(error, string)) {
 			go func() {
 				err := engine.SelectLocalVersion(root, id, version)
+				var note string
 				if err == nil {
-					refreshHostedLink(id) // 桌面链跟到新版真身
+					refreshHostedLink(id)       // 桌面链跟到新版真身
+					note = repointHostedMCP(id) // 客户端 MCP 登记同步跟
 				}
-				inv.Post(func() { done(err) })
+				inv.Post(func() { done(err, note) })
 			}()
 		},
 		OpenDirectory: func(id, version string) error {

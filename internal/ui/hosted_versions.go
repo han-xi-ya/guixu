@@ -15,8 +15,9 @@ type LocalVersionRow struct {
 }
 
 type HostedVersionPanel struct {
-	Load           func(string) ([]LocalVersionRow, error)
-	Select         func(string, string, func(error))
+	Load func(string) ([]LocalVersionRow, error)
+	// Select 切生效版；done 的第二参数是接线侧的附加话术（如 MCP 登记跟版），可空。
+	Select         func(string, string, func(error, string))
 	OpenDirectory  func(string, string) error
 	OpenRepository func(string) error
 
@@ -159,7 +160,7 @@ func (p *HostedVersionPanel) versionCard(c ui.C, id string, m *Model, r LocalVer
 					p.expanded = ""
 				}
 				p.message = "正在验证 " + r.Version
-				p.Select(id, r.Version, func(err error) {
+				p.Select(id, r.Version, func(err error, note string) {
 					m.versionBusy = false
 					m.RefreshHosted(id)
 					if p.feedbackEpoch == epoch && p.id == id {
@@ -167,6 +168,9 @@ func (p *HostedVersionPanel) versionCard(c ui.C, id string, m *Model, r LocalVer
 							p.message = "切换失败：" + err.Error()
 						} else {
 							p.message = "下次启动使用 " + r.Version + "；未更改运行中的进程。"
+							if note != "" {
+								p.message += "；" + note
+							}
 						}
 					}
 				})

@@ -78,6 +78,9 @@ func runUpgradeAll(args []string) error {
 		fmt.Println("  " + it.String())
 	})
 	fmt.Println(engine.UpgradeSummary(items))
+	for _, n := range repointUpgradedMCP(h.OwnRoot, items) {
+		fmt.Println("  " + n)
+	}
 	if _, _, _, _, failed := engine.UpgradeCounts(items); failed > 0 {
 		return fmt.Errorf("批量升级部分失败（%d/%d 家没成）—— 逐条原因见上", failed, len(items))
 	}

@@ -15,7 +15,7 @@ func TestLocalVersionPanelUsesLocalSelection(t *testing.T) {
 	t.Setenv("GUIXU_DATA_ROOT", filepath.Join(appdataDir, "guixu"))
 	const id, version, dir = "example", "imported-0123456789ab", "X:\\example\\portable"
 	m := &Model{}
-	var done func(error)
+	var done func(error, string)
 	selected := false
 	viewID := id
 	panel := HostedVersionPanel{
@@ -23,7 +23,7 @@ func TestLocalVersionPanelUsesLocalSelection(t *testing.T) {
 			return []LocalVersionRow{{Version: version, Directory: dir, Selected: selected},
 				{Version: "1.0", Problem: "缺少程序"}}, nil
 		},
-		Select: func(target, v string, cb func(error)) {
+		Select: func(target, v string, cb func(error, string)) {
 			if target != id || v != version {
 				t.Fatalf("unexpected selection %s@%s", target, v)
 			}
@@ -87,7 +87,7 @@ func TestLocalVersionPanelUsesLocalSelection(t *testing.T) {
 	hidden("正在验证 " + version)
 	viewID = id
 	click("打开官方仓库")
-	done(errors.New("过期请求"))
+	done(errors.New("过期请求"), "")
 	visualLabel(t, visualFrame(t, d), "打开官方仓库失败：浏览器不可用")
 	hidden("切换失败：过期请求")
 	done = nil
@@ -96,7 +96,7 @@ func TestLocalVersionPanelUsesLocalSelection(t *testing.T) {
 		t.Fatal("旧请求完成后未能再次切换")
 	}
 	selected = true
-	done(nil)
+	done(nil, "")
 	visualLabel(t, visualFrame(t, d), "当前")
 	visualLabel(t, visualFrame(t, d), "下次启动使用 "+version+"；未更改运行中的进程。")
 }

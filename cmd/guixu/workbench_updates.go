@@ -31,6 +31,9 @@ func wireWorkbenchUpdates(m *ui.Model, inv *app.Invalidator) {
 				inv.Post(func() { report(line) })
 			})
 			summary := engine.UpgradeSummary(items)
+			if notes := repointUpgradedMCP(h.OwnRoot, items); len(notes) > 0 {
+				summary += "\n" + strings.Join(notes, "\n")
+			}
 			inv.Post(func() { done(summary) })
 		}()
 	}

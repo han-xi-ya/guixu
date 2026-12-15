@@ -173,7 +173,7 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 	if wr.panel {
 		panel := product.HostedVersionPanel{
 			Load:   func(string) ([]product.LocalVersionRow, error) { return nil, nil },
-			Select: func(string, string, func(error)) {},
+			Select: func(string, string, func(error, string)) {},
 			OpenDirectory: func(id, version string) error {
 				spy.opens = append(spy.opens, "dir:"+id+"@"+version)
 				return nil

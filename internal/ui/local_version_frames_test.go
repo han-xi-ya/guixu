@@ -28,7 +28,7 @@ func TestLocalVersionInteractionFrames(t *testing.T) {
 			m.Select(id)
 			s.Select(id, PageHosted)
 			selected := current
-			var complete func(error)
+			var complete func(error, string)
 			p := HostedVersionPanel{
 				Load: func(string) ([]LocalVersionRow, error) {
 					return []LocalVersionRow{
@@ -36,7 +36,7 @@ func TestLocalVersionInteractionFrames(t *testing.T) {
 						{Version: other, Directory: `D:\Apps\AirSnip\1.0.0`, Selected: selected == other},
 					}, nil
 				},
-				Select: func(target, version string, done func(error)) {
+				Select: func(target, version string, done func(error, string)) {
 					if target != id || version != other {
 						t.Fatalf("切换目标为 %s@%s", target, version)
 					}
@@ -118,7 +118,7 @@ func TestLocalVersionInteractionFrames(t *testing.T) {
 				}
 			}
 			request()
-			complete(errors.New("缺少程序"))
+			complete(errors.New("缺少程序"), "")
 			frame = visualFrame(t, d)
 			visible("切换失败：缺少程序")
 			visible("当前")
@@ -132,7 +132,7 @@ func TestLocalVersionInteractionFrames(t *testing.T) {
 			if err := m.own.Write(root); err != nil {
 				t.Fatal(err)
 			}
-			complete(nil)
+			complete(nil, "")
 			frame = visualFrame(t, d)
 			if !first(current, other) {
 				t.Fatal("切换下次启动版本改变了卡片顺序")

@@ -709,6 +709,9 @@ func runInstall(args []string) error {
 			return err
 		}
 		fmt.Printf("  已认定生效：%s\n", plan.Version)
+		if n := repointHostedMCPAt(h.OwnRoot, id); n != "" {
+			fmt.Println("  " + n)
+		}
 	} else {
 		fmt.Println("  生效版本未认定 —— 装好不等于生效，要认定加 --set-active")
 	}
