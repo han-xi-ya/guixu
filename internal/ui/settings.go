@@ -338,22 +338,22 @@ type SettingsPanel struct {
 
 	// OnOpenDataDir 打开数据目录（界面不认识 shell/注册表，必须注入）。
 	// AI 接入分区状态：自身 exe 路径、portkill 授权回读、行尾话术。
-	exePath      string
-	aiPortkill   bool
-	aiServers    []mcpwizard.Server // 本机 MCP 服务台账（进分区扫一次，只读汇总）
-	aiTab        string             // AI 接入页签："客户端" / "技能库" / "工具与授权" / "台账与片段"
-	aiSkillRoots []mcpwizard.SkillRoot
+	exePath    string
+	aiPortkill bool
+	aiServers  []mcpwizard.Server // 本机 MCP 服务台账（进分区扫一次，只读汇总）
 	// aiClientServers 是"每家客户端接了哪些 MCP"的正向清单（按客户端 ID 缓存），
 	// 与 aiServers 同一次扫描装配，逐帧只查表不读档。
 	aiClientServers map[string][]mcpwizard.Server
-	aiSwitches    []mcp.ToolSwitch
-	aiLib         []libEntry // 内置技能库 × 客户端 的落地对账（进分区算一次）
-	aiScanned     bool       // 进分区扫一次；逐帧读客户端大档是性能地雷
-	aiPreviewKey  string     // 正在预览的技能（client/name 复合键；再点同一枚 = 收起）
-	aiPreviewText string
-	aiClients     []mcpwizard.Status
-	aiAccessErr   string
-	aiNote        string
+	aiTab           string // AI 接入页签："客户端" / "技能库" / "工具与授权" / "台账与片段"
+	aiSkillRoots    []mcpwizard.SkillRoot
+	aiSwitches      []mcp.ToolSwitch
+	aiLib           []libEntry // 内置技能库 × 客户端 的落地对账（进分区算一次）
+	aiScanned       bool       // 进分区扫一次；逐帧读客户端大档是性能地雷
+	aiPreviewKey    string     // 正在预览的技能（client/name 复合键；再点同一枚 = 收起）
+	aiPreviewText   string
+	aiClients       []mcpwizard.Status
+	aiAccessErr     string
+	aiNote          string
 
 	OnOpenDataDir func(root string) error
 	// 托盘菜单分区（tray_menu.go）：目录与选文件回调由装配层注入；
