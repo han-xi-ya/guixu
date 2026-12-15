@@ -159,3 +159,21 @@ func TestHostedPidDoesNotGuess(t *testing.T) {
 		t.Errorf("未知家应返回 (0,0)，实际 (%d,%d)", pid, n)
 	}
 }
+
+// 判据：无驻留形态（spec.Process.Headless）的 Start 必须**直接拒绝并说明原因**，
+// 不许空跑一次"起不来"——它的 exe 跑完即退，"启动"这个概念对它不成立。
+func TestStartRefusesHeadless(t *testing.T) {
+	s, ok := spec.Get("sculta")
+	if !ok || !s.Process.Headless {
+		t.Fatal("sculta 应登记为无驻留形态")
+	}
+	root := t.TempDir()
+	seedLanding(t, root, "sculta", "0.4.7") // 落位与生效版本都齐——唯独形态不允许起
+	err := LocalProcess{OwnRoot: root}.Start("sculta", "")
+	if err == nil {
+		t.Fatal("无驻留形态却把 Start 放行了")
+	}
+	if !strings.Contains(err.Error(), "无驻留") {
+		t.Errorf("报错要说明形态原因：%v", err)
+	}
+}
