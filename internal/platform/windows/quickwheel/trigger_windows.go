@@ -84,7 +84,37 @@ var (
 	diagReplays  atomic.Int64 // 交还宿主的次数（短按/拖拽）
 	diagLoop     atomic.Int64 // 1 = 钩子线程消息循环在跑
 	diagLoopExit atomic.Int64 // 0=正常停止 1=WM_QUIT -1=GetMessage 失败 -2=收尾超时
+
+	// 交还往返计时（定位"日常右键单击不顺畅"）：唤醒=回调投递→泵线程取出，
+	// 注入=SendInput 调用本身。两者都极小却仍卡 ⇒ 卡顿在宿主/下游，非本钩子。
+	diagPostAt    atomic.Int64 // 回调投递交还请求的时刻（unixnano）
+	diagWakeUs    atomic.Int64 // 最近一次唤醒延迟（微秒）
+	diagSendUs    atomic.Int64 // 最近一次注入耗时（微秒）
+	diagWakeMaxUs atomic.Int64
+	diagSendMaxUs atomic.Int64
 )
+
+// recordWake 记录"回调投递→泵线程取出"的唤醒延迟。
+func recordWake() {
+	at := diagPostAt.Swap(0)
+	if at == 0 {
+		return
+	}
+	us := time.Since(time.Unix(0, at)).Microseconds()
+	diagWakeUs.Store(us)
+	if us > diagWakeMaxUs.Load() {
+		diagWakeMaxUs.Store(us)
+	}
+}
+
+// recordSend 记录一次 SendInput 交还的耗时。
+func recordSend(from time.Time) {
+	us := time.Since(from).Microseconds()
+	diagSendUs.Store(us)
+	if us > diagSendMaxUs.Load() {
+		diagSendMaxUs.Store(us)
+	}
+}
 
 // Diag 返回钩子一行实况，轮盘页直接可见。
 func Diag() string {
@@ -103,8 +133,9 @@ func Diag() string {
 			exit = fmt.Sprintf("·退出原因:消息循环=%d", r)
 		}
 	}
-	return fmt.Sprintf("钩子按下 %d · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 循环 %s%s",
-		diagDowns.Load(), diagUps.Load(), diagFires.Load(), diagReplays.Load(), injectFail.Load(), live, exit)
+	return fmt.Sprintf("钩子按下 %d · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 交还往返 唤醒%dus/注入%dus 峰%d/%d · 循环 %s%s",
+		diagDowns.Load(), diagUps.Load(), diagFires.Load(), diagReplays.Load(), injectFail.Load(),
+		diagWakeUs.Load(), diagSendUs.Load(), diagWakeMaxUs.Load(), diagSendMaxUs.Load(), live, exit)
 }
 
 type triggerPoint struct{ x, y int32 }
@@ -298,7 +329,9 @@ var sendRight = func(flags ...uint32) {
 		inputs[i].flags = f
 		inputs[i].extra = injectTag
 	}
+	begin := time.Now() // 交还注入耗时：SendInput 走完整输入链到前台窗口的往返
 	r, _, _ := triggerSendInput.Call(uintptr(len(inputs)), uintptr(unsafe.Pointer(&inputs[0])), unsafe.Sizeof(inputs[0]))
+	recordSend(begin)
 	if r != uintptr(len(flags)) {
 		injectFail.Add(1)
 	} else {
@@ -397,6 +430,9 @@ func startTrigger(show func(x, y int), send func(flags ...uint32), install func(
 			dy:   max(int32(triggerMaxMove), int32(dy)),
 		}
 		g.post = func(req uintptr) {
+			if req == reqRightClick || req == reqRightDown {
+				diagPostAt.Store(time.Now().UnixNano()) // 交还请求：量回调→泵的唤醒延迟
+			}
 			if t := tid.Load(); t != 0 {
 				triggerPost.Call(uintptr(t), wmApp, req, 0)
 			}
@@ -433,6 +469,7 @@ func startTrigger(show func(x, y int), send func(flags ...uint32), install func(
 			// 线程消息（window=0）的 WM_APP：注入与阈值判定都在这里，回调里
 			// 一次都不做——否则重入输入链直接死锁。
 			if m.window == 0 && m.message == wmApp {
+				recordWake() // 取出交还请求：此刻算"回调投递→泵唤醒"的延迟
 				g.request(m.wParam)
 				if m.wParam == reqQuit {
 					return // 已把手上的按键交还，再退出循环
