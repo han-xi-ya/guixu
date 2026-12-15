@@ -495,10 +495,20 @@ func (s *Service) SendImage(accountID, toUserID, filePath string) error {
 	if err := client.SendImageMessage(ctx, acc.BotToken, acc.ContextToken, to, filePath); err != nil {
 		return err
 	}
-	s.appendChat(ChatEntry{
+	entry := ChatEntry{
 		AccountID: acc.ID, Outgoing: true, Type: 2,
 		FileName: filepath.Base(filePath), Time: nowStr(),
-	})
+	}
+	// 发成即把源文件登记为本地附件：会话流里的出站图片与入站同款卡片
+	// （缩略自动出、可复制/打开/定位），数据直接读本地盘，不回流 CDN。
+	if id, err := s.attachments.registerLocal(acc.ID, entry.FileName, filePath, kindImage); err == nil {
+		entry.AttachmentID = id
+		if info, statErr := os.Stat(filePath); statErr == nil {
+			entry.FileSize = info.Size()
+			entry.SizeText = ledger.SizeText(info.Size())
+		}
+	}
+	s.appendChat(entry)
 	s.notify()
 	return nil
 }
@@ -526,11 +536,15 @@ func (s *Service) SendFile(accountID, toUserID, filePath string) error {
 	if err := client.SendFileMessage(ctx, acc.BotToken, acc.ContextToken, to, filePath); err != nil {
 		return err
 	}
-	s.appendChat(ChatEntry{
+	entry := ChatEntry{
 		AccountID: acc.ID, Outgoing: true, Type: 4,
 		FileName: filepath.Base(filePath), FileSize: info.Size(),
 		SizeText: ledger.SizeText(info.Size()), Time: nowStr(),
-	})
+	}
+	if id, regErr := s.attachments.registerLocal(acc.ID, entry.FileName, filePath, kindFile); regErr == nil {
+		entry.AttachmentID = id
+	}
+	s.appendChat(entry)
 	s.notify()
 	return nil
 }
@@ -565,6 +579,16 @@ func (s *Service) PreviewInboundImage(attachmentID string) ([]byte, error) {
 	}
 	ctx, cancel := attachmentTimeout()
 	defer cancel()
+	if attachment.LocalPath != "" {
+		info, err := os.Stat(attachment.LocalPath)
+		if err != nil {
+			return nil, fmt.Errorf("本地文件已不在（%s）：%w", attachment.LocalPath, err)
+		}
+		if info.Size() > maxImagePreviewBytes {
+			return nil, fmt.Errorf("图片超过 %d MB，已跳过预览", maxImagePreviewBytes>>20)
+		}
+		return os.ReadFile(attachment.LocalPath)
+	}
 	data, err := s.clientForAttachment(attachment).DownloadInboundFile(ctx, attachment.Media, attachment.FileSize)
 	if err != nil {
 		return nil, err
@@ -592,6 +616,18 @@ func (s *Service) OpenInboundFile(attachmentID string) (string, error) {
 	}
 	ctx, cancel := attachmentTimeout()
 	defer cancel()
+	if attachment.LocalPath != "" {
+		if _, err := os.Stat(attachment.LocalPath); err != nil {
+			return "", fmt.Errorf("本地文件已不在（%s）：%w", attachment.LocalPath, err)
+		}
+		if s.OpenFile == nil {
+			return attachment.LocalPath, fmt.Errorf("打开能力未接线")
+		}
+		if err := s.OpenFile(attachment.LocalPath); err != nil {
+			return attachment.LocalPath, fmt.Errorf("打开失败: %w", err)
+		}
+		return attachment.LocalPath, nil
+	}
 	data, err := s.clientForAttachment(attachment).DownloadInboundFile(ctx, attachment.Media, attachment.FileSize)
 	if err != nil {
 		return "", err
@@ -624,7 +660,20 @@ func (s *Service) SaveInboundFile(attachmentID string) (string, error) {
 	}
 	ctx, cancel := attachmentTimeout()
 	defer cancel()
-	data, err := s.clientForAttachment(attachment).DownloadInboundFile(ctx, attachment.Media, attachment.FileSize)
+	var data []byte
+	var err error
+	if attachment.LocalPath != "" {
+		info, statErr := os.Stat(attachment.LocalPath)
+		if statErr != nil {
+			return "", fmt.Errorf("本地文件已不在（%s）：%w", attachment.LocalPath, statErr)
+		}
+		if info.Size() > maxInboundAttachmentSize {
+			return "", fmt.Errorf("文件超过大小限制")
+		}
+		data, err = os.ReadFile(attachment.LocalPath)
+	} else {
+		data, err = s.clientForAttachment(attachment).DownloadInboundFile(ctx, attachment.Media, attachment.FileSize)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -635,8 +684,17 @@ func (s *Service) SaveInboundFile(attachmentID string) (string, error) {
 	return target, nil
 }
 
-// RevealAttachment 在资源管理器定位已落盘的受管副本。
+// RevealAttachment 在资源管理器定位已落盘的受管副本；本机发出的附件定位源文件。
 func (s *Service) RevealAttachment(attachmentID string) error {
+	if att, ok := s.attachments.get(strings.TrimSpace(attachmentID)); ok && att.LocalPath != "" {
+		if s.RevealFile == nil {
+			return fmt.Errorf("定位能力未接线")
+		}
+		if _, err := os.Stat(att.LocalPath); err != nil {
+			return fmt.Errorf("本地文件已不在：%s", att.LocalPath)
+		}
+		return s.RevealFile(att.LocalPath)
+	}
 	path, ok := s.attachments.openedPath(strings.TrimSpace(attachmentID))
 	if !ok {
 		return fmt.Errorf("该附件还没有本地副本")

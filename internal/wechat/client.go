@@ -3,6 +3,7 @@ package wechat
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -82,13 +83,20 @@ func NewClient(baseURL string) *Client {
 		baseURL = defaultBaseURL
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
+	// 自定义网关语义：账号配了非官方 baseURL = 整套协议面（含 CDN c2c）都走该端点；
+	// 官方端点则维持 novac2c 直连。测试假网关据此吃下入站下载，杜绝真出网。
+	cdnBase := defaultCDNBase
+	if baseURL != defaultBaseURL {
+		cdnBase = baseURL + "/c2c"
+	}
 
 	transport := &http.Transport{
 		Proxy: nil, // N25 显式定调：腾讯国内端点恒定直连（此前为零值 Transport 的隐性直连）。
 		// 微信协议服务器按地区就近调度，走用户 Clash 式代理反而改出口触发风控/掉线，
 		// 与"浏览器同进退"的下载族诉求相反——收口时点名排除，防止后续公共件改造误伤。
 		DisableKeepAlives:   false,
-		DisableCompression:  true, // 腾讯 CDN 密文下载禁止 gzip 压缩导致字节数变异
+		DisableCompression:  true,                                                               // 腾讯 CDN 密文下载禁止 gzip 压缩导致字节数变异
+		TLSNextProto:        map[string]func(authority string, c *tls.Conn) http.RoundTripper{}, // CDN 口径 HTTP/1.1（下载走本客户端）
 		MaxIdleConns:        10,
 		IdleConnTimeout:     90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
@@ -96,7 +104,7 @@ func NewClient(baseURL string) *Client {
 
 	return &Client{
 		baseURL: baseURL,
-		cdnBase: defaultCDNBase,
+		cdnBase: cdnBase,
 		httpClient: &http.Client{
 			Transport: transport,
 			Timeout:   45 * time.Second,

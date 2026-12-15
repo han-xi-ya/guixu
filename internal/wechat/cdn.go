@@ -3,6 +3,7 @@ package wechat
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -114,11 +115,15 @@ func (c *Client) UploadMediaFile(ctx context.Context, botToken, toUserID, filePa
 	cdnReq.Header.Set("Content-Type", "application/octet-stream")
 	cdnReq.Header.Set("Content-Length", fmt.Sprintf("%d", len(cipherBytes)))
 
-	// CDN 必须使用强制 HTTP/1.1
+	// CDN 必须使用强制 HTTP/1.1：Go 的 Transport 在 TLSClientConfig==nil 时会经
+	// ALPN 自动升 h2——"必须 HTTP/1.1"的口径要靠清空 TLSNextProto 落实（官方插件
+	// 走 fetch 天然 h1）。h2 上传曾出现"200 + x-encrypted-param 正常回、CDN 端
+	// 密文却不可用"的图片不显示现象，字节级对齐官方口径。
 	cdnClient := &http.Client{
 		Transport: &http.Transport{
 			DisableKeepAlives:     true,
 			DisableCompression:    true,
+			TLSNextProto:          map[string]func(authority string, c *tls.Conn) http.RoundTripper{},
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 30 * time.Second,
 		},

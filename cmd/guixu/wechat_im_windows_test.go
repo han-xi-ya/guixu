@@ -447,7 +447,7 @@ func runIMWorkbench(t *testing.T, w, h int) {
 	f.wheel(-4000)
 	f.see("3 号机 CPU 过热")
 	f.shot("stream-up")
-	f.seeScrolled("图片：", 80)
+	f.seeScrolled("微信图片_", 80)
 	f.seeScrolled("月报.pdf", 80)
 	f.wheel(6000)
 

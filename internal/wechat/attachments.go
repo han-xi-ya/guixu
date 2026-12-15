@@ -35,11 +35,14 @@ const (
 )
 
 type inboundAttachment struct {
-	AccountID    string
-	FileName     string
-	FileSize     int64
-	Media        InboundMedia
-	Kind         string
+	AccountID string
+	FileName  string
+	FileSize  int64
+	Media     InboundMedia
+	Kind      string
+	// LocalPath 非空 = 本机发出附件的登记（图/文件发成后以源文件为实体）：
+	// 预览/复制直接读盘，不经 CDN 回捞；文件被移走时各动作如实报错。
+	LocalPath    string
 	registeredAt time.Time
 }
 
@@ -86,6 +89,38 @@ func (s *attachmentStore) register(accountID string, payload InboundFilePayload)
 // 统一使用调用方合成的命名并标记 kindImage。
 func (s *attachmentStore) registerImage(accountID, fileName string, media InboundMedia) (string, error) {
 	return s.registerMedia(accountID, fileName, 0, media, kindImage)
+}
+
+// registerLocal 登记本机发出的附件（以本地路径为实体）：与 CDN 注册项同表同 TTL，
+// 让出站消息在会话流里获得与入站一致的卡片能力（缩略、复制、打开、定位）。
+func (s *attachmentStore) registerLocal(accountID, fileName, path string, kind string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("本地附件不可读：%s", path)
+	}
+	idBytes := make([]byte, 16)
+	if _, err := rand.Read(idBytes); err != nil {
+		return "", fmt.Errorf("生成附件 ID 失败: %w", err)
+	}
+	id := hex.EncodeToString(idBytes)
+
+	now := s.now()
+	s.mu.Lock()
+	s.items[id] = inboundAttachment{
+		AccountID:    accountID,
+		FileName:     fileName,
+		FileSize:     info.Size(),
+		Kind:         kind,
+		LocalPath:    path,
+		registeredAt: now,
+	}
+	removals := s.pruneLocked(now)
+	s.mu.Unlock()
+	removeFiles(removals)
+	slog.Info("wechat local attachment registered",
+		"attachmentId", id, "accountId", accountID, "kind", kind,
+		"fileName", fileName, "fileSize", info.Size())
+	return id, nil
 }
 
 func (s *attachmentStore) registerMedia(accountID, fileName string, fileSize int64, media InboundMedia, kind string) (string, error) {

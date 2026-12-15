@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"image/gif"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -41,6 +43,23 @@ import (
 	gx "guixu/internal/ui"
 	wx "guixu/internal/wechat"
 )
+
+// wechatImageAsPNG 把入站图片字节转成剪贴板可收的 PNG：本来就是 PNG 原样直通；
+// jpeg/gif 解码后重编码（viva SetClipboardImage 只认 PNG 且有体量闸，超限如实报错）。
+func wechatImageAsPNG(data []byte) ([]byte, error) {
+	if len(data) >= 8 && bytes.Equal(data[:8], []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}) {
+		return data, nil
+	}
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("图片无法解码（复制支持 png/jpeg/gif）")
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, src); err != nil {
+		return nil, fmt.Errorf("转 PNG 失败: %w", err)
+	}
+	return buf.Bytes(), nil
+}
 
 // 版面尺寸单源：左栏宽、聊天头部高、宽窄分档（窗口宽）、二维码边长（宽档 260，
 // 窄档受 440 高视口限制收小到 180，两档同一枚常量口径）。
@@ -70,11 +89,21 @@ const (
 	wxQRWarnLeftSec = 30
 )
 
-// wechatPNGBitmap 把任意 PNG 字节解码成 viva 位图（BGRA 通道序，与软件 logo 同口径）。
-func wechatPNGBitmap(data []byte) (vivaui.Bitmap, error) {
-	src, err := png.Decode(bytes.NewReader(data))
+// wechatImageBitmap 把入站图片字节解码成 viva 位图（BGRA 通道序，与软件 logo 同口径）。
+// 微信入站图多为 JPEG（合成文件名即 .jpg），png/gif 一并支持；webp/bmp 标准库
+// 无解码器，如实报错不静默空白。
+func wechatImageBitmap(data []byte) (vivaui.Bitmap, error) {
+	var src image.Image
+	var err error
+	src, err = png.Decode(bytes.NewReader(data))
 	if err != nil {
-		return vivaui.Bitmap{}, err
+		src, err = jpeg.Decode(bytes.NewReader(data))
+	}
+	if err != nil {
+		src, err = gif.Decode(bytes.NewReader(data))
+	}
+	if err != nil {
+		return vivaui.Bitmap{}, fmt.Errorf("图片格式无法解码（png/jpeg/gif 之外如 webp/bmp 暂不支持预览）")
 	}
 	b := src.Bounds()
 	rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
@@ -193,9 +222,11 @@ func wechatIsImageName(name string) bool {
 
 // wxPreview 是入站图片预览的异步现场。
 type wxPreview struct {
-	bitmap vivaui.Bitmap
-	loaded bool
-	errMsg string
+	bitmap    vivaui.Bitmap
+	loaded    bool
+	fetching  bool // 在途闸：自动预览每帧都会敲，没有它协程风暴
+	attempted bool // 自动档只首发一次；失败后的再试必须走手动"重试预览"
+	errMsg    string
 }
 
 // wxSend 是页面侧的发送记录：服务只在发成后落账，「发送中…/失败原因」
@@ -481,31 +512,34 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 		startQR()
 	}
 
-	requestPreview := func(id string) {
+	requestPreview := func(id string, auto bool) {
 		pvMu.Lock()
 		pv, ok := previews[id]
 		if !ok {
 			pv = &wxPreview{}
 			previews[id] = pv
-		} else if pv.loaded || pv.bitmap.Width > 0 {
+		}
+		if pv.loaded || pv.bitmap.Width > 0 || pv.fetching {
 			pvMu.Unlock()
 			return
 		}
-		pending := pv.errMsg == "" && pv.bitmap.Width == 0 && !pv.loaded
-		pv.errMsg = ""
-		pvMu.Unlock()
-		if !pending {
+		// 自动档只认首次：失败后若继续自动重敲，就是每帧一个下载协程的死循环
+		// （屏面永远"加载中"）。重试是机主的决定，走手动闸。
+		if auto && pv.attempted {
+			pvMu.Unlock()
 			return
 		}
+		pv.fetching, pv.attempted, pv.errMsg = true, true, ""
+		pvMu.Unlock()
 		go func(id string) {
 			data, err := svc.PreviewInboundImage(id)
 			var bm vivaui.Bitmap
 			if err == nil {
-				bm, err = wechatPNGBitmap(data)
+				bm, err = wechatImageBitmap(data)
 			}
 			pvMu.Lock()
-			p := previews[id]
-			if p != nil {
+			if p := previews[id]; p != nil {
+				p.fetching = false
 				if err != nil {
 					p.errMsg = err.Error()
 				} else {
@@ -680,6 +714,11 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 		rows := make([]wxRow, 0, len(entries)+len(sends)+len(notes[acc]))
 		for _, e := range entries {
 			rows = append(rows, wxRow{Time: e.Time, Entry: e})
+			// 入站图片直接预览：进列即自动拉取解码（fetching 闸防每帧重发），
+			// 不再等机主逐条点「预览」。
+			if e.Type == 2 && e.AttachmentID != "" {
+				requestPreview(e.AttachmentID, true)
+			}
 		}
 		for _, s := range sends {
 			if s.Acc == acc {
@@ -1069,9 +1108,16 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 					vivaui.Text(key, head).Muted().FontSize(sz(11))
 					if e.Text != "" {
 						vivaui.Wrap(key, e.Text)
+						if gx.Button(key.Key("copy-text"), "复制文字", gx.ButtonInline).Ghost().Clicked() {
+							if err := vivaapp.SetClipboardText(e.Text); err != nil {
+								setNotice("err", "复制失败："+err.Error())
+							} else {
+								setNotice("ok", "文字已复制到剪贴板")
+							}
+						}
 					}
-					if e.FileName != "" {
-						line := map[int]string{2: "图片", 4: "文件"}[e.Type] + "：" + e.FileName
+					if e.FileName != "" && e.Type != 2 {
+						line := "文件：" + e.FileName
 						if e.SizeText != "" {
 							line += " · " + e.SizeText
 						}
@@ -1084,15 +1130,70 @@ func wechatPage(inv *vivaapp.Invalidator, svc *wx.Service) func(vivaui.C) {
 						pvMu.Lock()
 						pv := previews[e.AttachmentID]
 						pvMu.Unlock()
-						if pv != nil && pv.bitmap.Width > 0 {
-							vivaui.Image(key.Key("pv"), pv.bitmap).Size(160, 160).Shrink(0)
-						}
-						if pv != nil && pv.errMsg != "" {
-							vivaui.Wrap(key, "预览失败："+pv.errMsg).Color(theme.Danger)
+						if e.Type == 2 {
+							// 图片卡片：160×160 固定缩略位（加载/失败/成图同一格位，
+							// 列表不跳版），成图按原比例内接、圆角裁切；题注一行小字。
+							vivaui.Column(key.Key("imgcard")).Gap(4).Children(func() {
+								slot := vivaui.Row(key.Key("thumb")).Size(160, 160).Shrink(0).
+									Radius(8).Items(vivaui.Center).Justify(vivaui.Center)
+								switch {
+								case pv != nil && pv.bitmap.Width > 0:
+									w, h := float32(pv.bitmap.Width), float32(pv.bitmap.Height)
+									side := w
+									if h > side {
+										side = h
+									}
+									dw, dh := w, h
+									if side > 160 {
+										dw, dh = w*160/side, h*160/side
+									}
+									slot.Children(func() {
+										vivaui.Image(key.Key("pv"), pv.bitmap).Size(dw, dh).Radius(8).Shrink(0)
+									})
+								default:
+									slot = slot.Background(theme.Muted).Border(1, theme.Border)
+									slot.Children(func() {
+										vivaui.Column(key.Key("ph")).Gap(4).Items(vivaui.Center).Children(func() {
+											switch {
+											case pv == nil || pv.fetching:
+												vivaui.Text(key, "图片加载中…").Muted().FontSize(sz(11))
+											case pv.errMsg != "":
+												vivaui.Text(key, "预览失败").Color(theme.Danger).FontSize(sz(11))
+												if gx.Button(key.Key("retry"), "重试", gx.ButtonInline).Ghost().Clicked() {
+													requestPreview(e.AttachmentID, false)
+												}
+											default:
+												if gx.Button(key, "预览", gx.ButtonInline).Ghost().Clicked() {
+													requestPreview(e.AttachmentID, false)
+												}
+											}
+										})
+									})
+								}
+								cap := e.FileName
+								if e.SizeText != "" {
+									cap += " · " + e.SizeText
+								}
+								vivaui.Text(key, cap).Muted().FontSize(sz(11)).Width(160).Ellipsis()
+							})
 						}
 						vivaui.Flow(key.Key("ops")).Gap(6).Children(func() {
-							if e.Type == 2 && gx.Button(key, "预览", gx.ButtonInline).Ghost().Clicked() {
-								requestPreview(e.AttachmentID)
+							if e.Type == 2 && gx.Button(key.Key("copy-img"), "复制图片", gx.ButtonInline).Ghost().Disabled(busy != "").Clicked() {
+								id := e.AttachmentID
+								runBusy("复制图片（含下载）…", func() (string, string) {
+									data, err := svc.PreviewInboundImage(id)
+									if err != nil {
+										return "err", err.Error()
+									}
+									raw, err := wechatImageAsPNG(data)
+									if err != nil {
+										return "err", err.Error()
+									}
+									if err := vivaapp.SetClipboardImage(raw); err != nil {
+										return "err", err.Error()
+									}
+									return "ok", "图片已进剪贴板，任何应用 Ctrl+V 即用"
+								})
 							}
 							if gx.Button(key.Key("open"), "打开", gx.ButtonInline).Ghost().Disabled(busy != "").Clicked() {
 								id := e.AttachmentID

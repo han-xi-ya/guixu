@@ -43,6 +43,7 @@ type outboundMsg struct {
 	ClientID     string         `json:"client_id"`
 	MessageType  int            `json:"message_type"`
 	MessageState int            `json:"message_state"`
+	ContextToken string         `json:"context_token,omitempty"` // 官方形状在 msg 内（顶层冗余保留兼容）
 	ItemList     []outboundItem `json:"item_list"`
 }
 
@@ -85,6 +86,7 @@ func (c *Client) SendTextMessage(ctx context.Context, botToken, contextToken, to
 			ClientID:     generateClientID(),
 			MessageType:  2,
 			MessageState: 2,
+			ContextToken: contextToken,
 			ItemList: []outboundItem{
 				{
 					Type: 1,
@@ -158,6 +160,7 @@ func (c *Client) SendImageMessage(ctx context.Context, botToken, contextToken, t
 			ClientID:     generateClientID(),
 			MessageType:  2,
 			MessageState: 2,
+			ContextToken: contextToken,
 			ItemList: []outboundItem{
 				{
 					Type: 2,
@@ -217,6 +220,7 @@ func (c *Client) SendFileMessage(ctx context.Context, botToken, contextToken, to
 			ClientID:     generateClientID(),
 			MessageType:  2,
 			MessageState: 2,
+			ContextToken: contextToken,
 			ItemList: []outboundItem{
 				{
 					Type: 4,
