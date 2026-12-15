@@ -20,7 +20,7 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 | 页面 | 内容 |
 |---|---|
 | **工作台** | 托管软件状态总览 + 模块目录；「一键检测更新」逐项比对全部已托管家（只比版本，不安装） |
-| **桌面影音** | 快捷轮盘、任务栏透明（内置）、AirSnip 轻截、Keyviz、MarkerOn、QuickLook、Bili23 Downloader、果核看图、PicLite |
+| **桌面影音** | 快捷轮盘、任务栏透明（内置）、AirSnip 轻截、sniplite 截图贴图、Keyviz、MarkerOn、QuickLook、Arke 文件管理器、Bili23 Downloader、果核看图、PicLite |
 | **开发工具** | DBX、Motty、CC Switch、GoNavi、OpenIDEA、Paseo、环境体检 |
 | **投屏互联** | escrcpy（安卓）、iPhoneMirror、ZenLink、Piik 屏幕分享、CrossDesk |
 | **网络工具** | FlClash、frpc 管理、测网速、局域网设备发现、公网 IP、WLAN 已存网络、端口扫描、端口查杀、局域网快传、微信 ClawBot |
@@ -45,7 +45,7 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 
 ![设置](assets/screenshots/gx-settings.png)
 
-## 已登记托管（25 家）
+## 已登记托管（27 家）
 
 登记 ≠ 安装：不自动下载、启动或接管已在跑的实例。全量实况跑 `guixu spec`。
 
@@ -53,6 +53,7 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 |---|---|---|---|
 | AirSnip 轻截 | `airsnip` | 桌面 | bd-dxg/airsnip |
 | Argus 任务管理器 | `argus` | 系统 | Ray-lea/Argus |
+| Arke 文件管理器 | `arke` | 桌面 | Koimsurai/Arke |
 | BC 卸载工具 | `bcu` | 系统 | BCUninstaller/Bulk-Crap-Uninstaller |
 | Bili23 Downloader | `bili23` | 桌面 | ScottSloan/Bili23-Downloader |
 | CC Switch | `ccswitch` | 开发 | farion1231/cc-switch |
@@ -74,6 +75,7 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 | Piik 屏幕分享 | `piik` | 投屏 | TNTcraftHIM/Piik |
 | QuickLook | `quicklook` | 桌面 | QL-Win/QuickLook |
 | Rufus | `rufus` | 系统 | pbatard/rufus |
+| sniplite 截图贴图 | `sniplite` | 桌面 | MrTangLuyao/sniplite |
 | TranslucentTB | `translucenttb` | 桌面 | TranslucentTB/TranslucentTB |
 | ZenLink | `zenlink` | 投屏 | zenvyzenshiro/zenlink |
 

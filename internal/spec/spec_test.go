@@ -37,13 +37,13 @@ const (
 func TestOnlySpecPackageMentionsSoftwareNames(t *testing.T) {
 	// 这些名字是已知软件标识。规则：**引擎层与 UI 层不许硬编码它们**。
 	known := []string{
-		"airsnip", "bcu", "bili23", "ccswitch", "clipboard", "dbx", "ddnsgo",
+		"airsnip", "arke", "bcu", "bili23", "ccswitch", "clipboard", "dbx", "ddnsgo",
 		"douzy", "eartrumpet", "envcheck", "everything", "fileshare", "flclash",
 		"frpc", "gonavi", "guoheview", "heukms", "iphonemirror", "jsonfmt", "keyviz", "lan",
 		"litemonitor", "mangodisk", "markeron", "memo", "modpath", "msgboard",
 		"nanazip", "omp", "openidea", "papertodo", "paseo", "piclite", "piik",
 		"portkill", "portscan", "publicip", "quicklook", "quickmenu", "rammap",
-		"recordly", "rufus", "rustdesk", "snipaste", "softver", "sshkeys",
+		"recordly", "rufus", "rustdesk", "sniplite", "snipaste", "softver", "sshkeys",
 		"subnetdesk", "sysinfo", "terminal", "termora", "translucenttb",
 		"webapp", "wechat", "wifi", "windterm", "wsl",
 	}
