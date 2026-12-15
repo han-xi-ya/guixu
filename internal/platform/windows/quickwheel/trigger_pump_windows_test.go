@@ -1,6 +1,7 @@
 package quickwheel
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -311,6 +312,100 @@ func TestPumpRightClickWhileWheelOpenPassesThrough(t *testing.T) {
 	}
 	if p.g.armed || p.g.suppressed {
 		t.Fatal("a pass-through press must not arm a gesture")
+	}
+}
+
+// 注入必须离开调用线程（钩子/泵线程）：否则 SendInput 在钩子线程里等自己的
+// 回调派发，系统要等满 LowLevelHooksTimeout（实测 ~310ms）才放行 = 光标冻一下。
+// 不变式：注入被卡住时 submit 仍立即返回——证明注入不在调用线程上跑。
+func TestInjectorSubmitNeverBlocks(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	in := newInjector(func(flags ...uint32) {
+		if len(flags) > 0 && flags[0] == mouseEventfRightDown {
+			once.Do(func() { close(entered) })
+			<-release // 模拟 SendInput 在等回调派发
+		}
+	})
+	in.submit(mouseEventfRightDown, mouseEventfRightUp) // worker 取出后卡在这里
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("worker never started injecting")
+	}
+	// worker 正卡在第一批；第二次 submit 必须不阻塞（入队即返回）。
+	returned := make(chan struct{})
+	go func() {
+		in.submit(mouseEventfRightDown)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(200 * time.Millisecond):
+		close(release)
+		t.Fatal("submit blocked behind a stuck injection")
+	}
+	close(release)
+	in.close()
+}
+
+// 一批交还（DOWN+UP）必须连续、且多批严格 FIFO——注入线程上不能与其它交还
+// 交错，否则宿主先收到后一批的按下、再收到前一批的抬起，配对乱掉。
+func TestInjectorPreservesBatchOrder(t *testing.T) {
+	got := make(chan string, 8)
+	in := newInjector(func(flags ...uint32) {
+		var s string
+		for _, f := range flags {
+			if f == mouseEventfRightDown {
+				s += "D"
+			} else {
+				s += "U"
+			}
+		}
+		got <- s
+	})
+	in.submit(mouseEventfRightDown, mouseEventfRightUp) // 第一批：完整一对
+	in.submit(mouseEventfRightDown)                     // 第二批：只补按下（拖拽）
+	in.close()                                          // close 排空后再收 worker
+	var seq []string
+	for range 2 {
+		select {
+		case s := <-got:
+			seq = append(seq, s)
+		case <-time.After(time.Second):
+			t.Fatalf("missing batch, got %+v", seq)
+		}
+	}
+	if seq[0] != "DU" || seq[1] != "D" {
+		t.Fatalf("batches not FIFO/contiguous: %+v", seq)
+	}
+	select {
+	case s := <-got:
+		t.Fatalf("unexpected extra batch %q", s)
+	default:
+	}
+}
+
+// close 必须把已入队但尚未注入的交还排空——尤其关停时那一下按下，丢了宿主
+// 就停在按住态。
+func TestInjectorCloseDrainsPending(t *testing.T) {
+	gate := make(chan struct{})
+	var mu sync.Mutex
+	var injected [][]uint32
+	in := newInjector(func(flags ...uint32) {
+		<-gate
+		mu.Lock()
+		injected = append(injected, flags)
+		mu.Unlock()
+	})
+	in.submit(mouseEventfRightDown, mouseEventfRightUp)
+	in.submit(mouseEventfRightUp) // 关停交还，排在 worker 后面
+	close(gate)                   // 放行 worker
+	in.close()                    // 必须等这两批都注入完才返回
+	mu.Lock()
+	defer mu.Unlock()
+	if len(injected) != 2 {
+		t.Fatalf("close dropped pending injections: %+v", injected)
 	}
 }
 

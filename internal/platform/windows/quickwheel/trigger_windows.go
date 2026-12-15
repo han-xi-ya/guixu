@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -18,8 +19,11 @@ import (
 //
 // 三条铁律（违反任何一条都会把系统输入链搞死，归墟 2026-12-14 实测踩过）：
 //
-//  1. 钩子回调内绝不调用 SendInput——回调本身就是输入链的一环，重入即死锁。
-//     一切注入都转交消息泵线程（PostThreadMessage，回调与泵同线程）。
+//  1. 注入绝不能在"装钩子的那条线程"上做——低级钩子回调由系统发消息派发回
+//     装钩线程；若该线程正卡在 SendInput 里，回调无法执行，系统要等满
+//     LowLevelHooksTimeout（实测 ~310ms）才放行，期间物理移动全排队 = 光标
+//     冻一下（机主实测"抬手后移动卡一下"即此）。回调与泵线程只投递请求，
+//     真正的 SendInput 交给独立注入线程。
 //  2. 除"本次接管的那一下右键"外，任何事件都不吞、不排队：移动只比较坐标。
 //     吞移动 = 光标卡住；把左键按下排队、真实松开却先走 = 左键卡在按住态。
 //  3. 一次交还必须是**单次 SendInput 批量**发完 DOWN+UP，中间没有窗口可被插队。
@@ -77,13 +81,18 @@ var injectFail atomic.Int64
 
 // 钩子实况计数（诊断面）。
 var (
-	diagDowns    atomic.Int64
-	diagUps      atomic.Int64
-	diagFires    atomic.Int64
-	diagInjects  atomic.Int64
-	diagReplays  atomic.Int64 // 交还宿主的次数（短按/拖拽）
-	diagLoop     atomic.Int64 // 1 = 钩子线程消息循环在跑
-	diagLoopExit atomic.Int64 // 0=正常停止 1=WM_QUIT -1=GetMessage 失败 -2=收尾超时
+	diagDowns atomic.Int64
+	diagUps   atomic.Int64
+	// 按下来源（定位"每秒数千次按下"是物理、外部注入，还是自家 tag 失效自激）。
+	diagDownPhysical  atomic.Int64 // 无 LLMHF_INJECTED：真·物理右键
+	diagDownExternal  atomic.Int64 // 带 LLMHF_INJECTED 且非自家 tag：别的软件注入
+	diagDownSelf      atomic.Int64 // 带自家 tag：本应被跳过，暴增=tag 匹配失效
+	diagFires         atomic.Int64
+	diagInjects       atomic.Int64
+	diagReplays       atomic.Int64 // 交还宿主的次数（短按/拖拽）
+	diagReplayDropped atomic.Int64 // 注入队列满被丢弃的交还（罕见）
+	diagLoop          atomic.Int64 // 1 = 钩子线程消息循环在跑
+	diagLoopExit      atomic.Int64 // 0=正常停止 1=WM_QUIT -1=GetMessage 失败 -2=收尾超时
 
 	// 交还往返计时（定位"日常右键单击不顺畅"）：唤醒=回调投递→泵线程取出，
 	// 注入=SendInput 调用本身。两者都极小却仍卡 ⇒ 卡顿在宿主/下游，非本钩子。
@@ -133,9 +142,45 @@ func Diag() string {
 			exit = fmt.Sprintf("·退出原因:消息循环=%d", r)
 		}
 	}
-	return fmt.Sprintf("钩子按下 %d · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 交还往返 唤醒%dus/注入%dus 峰%d/%d · 循环 %s%s",
-		diagDowns.Load(), diagUps.Load(), diagFires.Load(), diagReplays.Load(), injectFail.Load(),
+	return fmt.Sprintf("按下 %d(物理%d/外部注入%d/自家%d) · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 往返 唤醒%d/注入%dus 峰%d/%d · 循环 %s%s",
+		diagDowns.Load(), diagDownPhysical.Load(), diagDownExternal.Load(), diagDownSelf.Load(),
+		diagUps.Load(), diagFires.Load(), diagReplays.Load(), injectFail.Load(),
 		diagWakeUs.Load(), diagSendUs.Load(), diagWakeMaxUs.Load(), diagSendMaxUs.Load(), live, exit)
+}
+
+// startDiagDump 临时诊断：交还往返延迟每次刷新时落盘一行（事件驱动，非钩子
+// 热路径），供机主复现后离线判读。定位完删除。返回停止函数。
+func startDiagDump() func() {
+	path := filepath.Join(os.TempDir(), "guixu-wheel-diag.log")
+	last := int64(-1)
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				n := diagDowns.Load()
+				if n == last {
+					continue // 没有新按下就不写，避免刷盘
+				}
+				last = n
+				line := fmt.Sprintf("%s 按下%d[物理%d 外部%d 自家%d] 交还%d 注入%dus(峰%d)\n",
+					time.Now().Format("15:04:05.000"), n,
+					diagDownPhysical.Load(), diagDownExternal.Load(), diagDownSelf.Load(),
+					diagReplays.Load(), diagSendUs.Load(), diagSendMaxUs.Load())
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+				if err != nil {
+					return
+				}
+				_, _ = f.WriteString(line)
+				_ = f.Close()
+			}
+		}
+	}()
+	return func() { close(done) }
 }
 
 type triggerPoint struct{ x, y int32 }
@@ -318,9 +363,47 @@ func abs32(v int32) int32 {
 	return v
 }
 
-// sendRight 注入右键事件（不带坐标 = 当前光标处；dwExtraInfo 盖自家暗号，
-// 回调据此放行，绝不二次进入长按判定）。
-var sendRight = func(flags ...uint32) {
+// injector 把真正的 SendInput 从"装钩子的那条线程"上摘下来，交给独立 worker。
+// 低级钩子回调由系统派发回装钩线程；若该线程正卡在 SendInput 里，回调无法
+// 执行，系统要等满 LowLevelHooksTimeout（实测 ~310ms）才放行，期间物理移动
+// 全排队 = 光标冻一下。泵线程只 submit 请求后立刻回到 GetMessage，注入在别的
+// goroutine 上完成。单个 worker + FIFO 保证一对 DOWN+UP 顺序、不与其他交还交错。
+type injector struct {
+	inject func(flags ...uint32)
+	q      chan []uint32
+	done   chan struct{}
+}
+
+func newInjector(inject func(flags ...uint32)) *injector {
+	in := &injector{inject: inject, q: make(chan []uint32, 32), done: make(chan struct{})}
+	go func() {
+		defer close(in.done)
+		for flags := range in.q {
+			in.inject(flags...)
+		}
+	}()
+	return in
+}
+
+// submit 非阻塞入队；worker 万一堵死（32 深积压），宁可让泵线程内联注入这一
+// 批（至少把键交还、不留按住态），也绝不丢弃一次交还。
+func (in *injector) submit(flags ...uint32) {
+	select {
+	case in.q <- flags:
+	default:
+		in.inject(flags...)
+	}
+}
+
+// close 在摘钩之后调用：排空已入队的交还（尤其关停时那一下按下），再收 worker。
+func (in *injector) close() {
+	close(in.q)
+	<-in.done
+}
+
+// injectRight 在注入线程上执行一次右键批量注入（不带坐标 = 当前光标处；
+// dwExtraInfo 盖自家暗号，回调据此放行，绝不二次进入长按判定）。
+func injectRight(flags ...uint32) {
 	if len(flags) == 0 {
 		return
 	}
@@ -329,7 +412,7 @@ var sendRight = func(flags ...uint32) {
 		inputs[i].flags = f
 		inputs[i].extra = injectTag
 	}
-	begin := time.Now() // 交还注入耗时：SendInput 走完整输入链到前台窗口的往返
+	begin := time.Now() // 注入耗时：SendInput 走完整输入链到前台窗口的往返
 	r, _, _ := triggerSendInput.Call(uintptr(len(inputs)), uintptr(unsafe.Pointer(&inputs[0])), unsafe.Sizeof(inputs[0]))
 	recordSend(begin)
 	if r != uintptr(len(flags)) {
@@ -371,12 +454,26 @@ func triggerHook(code int32, msg, param uintptr) uintptr {
 	if code >= 0 {
 		if g := triggerActive.Load(); g != nil {
 			m := *(**triggerMouseData)(unsafe.Pointer(&param))
-			if m.extra != injectTag && g.hook(msg, m.point, time.Now()) {
+			// 接管判据用 OS 强制的 LLMHF_*INJECTED 标志，而非自家 tag：任何注入
+			// 事件（自家或别的软件回放）都不再当物理手势吞掉——否则与对方钩子
+			// 形成跨进程反馈环（实测每秒数千次按下，淹没长按、刷掉托盘右键菜单）。
+			const injectedMask = 0x01 | 0x02 // LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED
+			injected := m.flags&injectedMask != 0
+			if msg == triggerDown {
+				switch {
+				case m.extra == injectTag:
+					diagDownSelf.Add(1)
+				case injected:
+					diagDownExternal.Add(1)
+				default:
+					diagDownPhysical.Add(1)
+				}
+			}
+			if !injected && g.hook(msg, m.point, time.Now()) {
 				return 1
 			}
 			// 轮盘已显示时，盘外左键按下：收起弹窗，但这一次点击仍交还宿主。
-			const lowerIntegrityInjected = 0x02 // LLMHF_LOWER_IL_INJECTED
-			if m.extra != injectTag && m.flags&lowerIntegrityInjected == 0 && msg == leftDown {
+			if !injected && msg == leftDown {
 				if target := activeWheel.Load(); target != nil {
 					x, y := int64(m.point.x-target.x), int64(m.point.y-target.y)
 					r := int64(target.size) / 2
@@ -394,7 +491,7 @@ func triggerHook(code int32, msg, param uintptr) uintptr {
 // Start installs a process-wide right-hold listener. show runs outside the
 // hook thread and receives physical screen coordinates (which can be negative).
 func Start(show func(x, y int)) (func(), error) {
-	return startTrigger(show, sendRight, func(*triggerGesture) (func(), error) { return installSystemHook() })
+	return startTrigger(show, injectRight, func(*triggerGesture) (func(), error) { return installSystemHook() })
 }
 
 // installSystemHook 在泵线程上装 WH_MOUSE_LL；低级钩子回调必须跑在安装它的
@@ -423,9 +520,11 @@ func startTrigger(show func(x, y int), send func(flags ...uint32), install func(
 
 		dx, _, _ := triggerMetric.Call(68) // SM_CXDRAG / SM_CYDRAG
 		dy, _, _ := triggerMetric.Call(69)
+		in := newInjector(send) // 注入挪出钩子线程，泵线程绝不在 SendInput 里等回调
+		defer in.close()        // 注册在 remove 之前：摘钩后才排空交还队列
 		g = &triggerGesture{
 			show: show,
-			send: send,
+			send: in.submit,
 			dx:   max(int32(triggerMaxMove), int32(dx)),
 			dy:   max(int32(triggerMaxMove), int32(dy)),
 		}
@@ -453,6 +552,8 @@ func startTrigger(show func(x, y int), send func(flags ...uint32), install func(
 		diagLoopExit.Store(0)
 		diagLoop.Store(1)
 		defer diagLoop.Store(0)
+		stopDiag := startDiagDump() // 临时：把交还往返延迟落盘，供离线判读
+		defer stopDiag()
 		ready <- nil
 
 		var m triggerMessage
