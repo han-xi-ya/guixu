@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -84,48 +83,18 @@ var (
 	diagDowns atomic.Int64
 	diagUps   atomic.Int64
 	// 按下来源（定位"每秒数千次按下"是物理、外部注入，还是自家 tag 失效自激）。
-	diagDownPhysical  atomic.Int64 // 无 LLMHF_INJECTED：真·物理右键
-	diagDownExternal  atomic.Int64 // 带 LLMHF_INJECTED 且非自家 tag：别的软件注入
-	diagDownSelf      atomic.Int64 // 带自家 tag：本应被跳过，暴增=tag 匹配失效
-	diagFires         atomic.Int64
-	diagInjects       atomic.Int64
-	diagReplays       atomic.Int64 // 交还宿主的次数（短按/拖拽）
-	diagReplayDropped atomic.Int64 // 注入队列满被丢弃的交还（罕见）
-	diagLoop          atomic.Int64 // 1 = 钩子线程消息循环在跑
-	diagLoopExit      atomic.Int64 // 0=正常停止 1=WM_QUIT -1=GetMessage 失败 -2=收尾超时
-
-	// 交还往返计时（定位"日常右键单击不顺畅"）：唤醒=回调投递→泵线程取出，
-	// 注入=SendInput 调用本身。两者都极小却仍卡 ⇒ 卡顿在宿主/下游，非本钩子。
-	diagPostAt    atomic.Int64 // 回调投递交还请求的时刻（unixnano）
-	diagWakeUs    atomic.Int64 // 最近一次唤醒延迟（微秒）
-	diagSendUs    atomic.Int64 // 最近一次注入耗时（微秒）
-	diagWakeMaxUs atomic.Int64
-	diagSendMaxUs atomic.Int64
+	diagDownPhysical atomic.Int64 // 无 LLMHF_INJECTED：真·物理右键
+	diagDownExternal atomic.Int64 // 带 LLMHF_INJECTED 且非自家 tag：别的软件注入
+	diagDownSelf     atomic.Int64 // 带自家 tag：本应被跳过，暴增=tag 匹配失效
+	diagFires        atomic.Int64
+	diagInjects      atomic.Int64
+	diagReplays      atomic.Int64 // 交还宿主的次数（短按/拖拽）
+	diagLoop         atomic.Int64 // 1 = 钩子线程消息循环在跑
+	diagLoopExit     atomic.Int64 // 0=正常停止 1=WM_QUIT -1=GetMessage 失败 -2=收尾超时
 )
 
-// recordWake 记录"回调投递→泵线程取出"的唤醒延迟。
-func recordWake() {
-	at := diagPostAt.Swap(0)
-	if at == 0 {
-		return
-	}
-	us := time.Since(time.Unix(0, at)).Microseconds()
-	diagWakeUs.Store(us)
-	if us > diagWakeMaxUs.Load() {
-		diagWakeMaxUs.Store(us)
-	}
-}
-
-// recordSend 记录一次 SendInput 交还的耗时。
-func recordSend(from time.Time) {
-	us := time.Since(from).Microseconds()
-	diagSendUs.Store(us)
-	if us > diagSendMaxUs.Load() {
-		diagSendMaxUs.Store(us)
-	}
-}
-
-// Diag 返回钩子一行实况，轮盘页直接可见。
+// Diag 返回钩子一行实况，轮盘页直接可见。按下来源用于现场自查是否有别的程序
+// 抢注右键（外部注入计数异常高 ⇒ 与 arke 之类共存）。
 func Diag() string {
 	live := "死"
 	if diagLoop.Load() == 1 {
@@ -142,45 +111,9 @@ func Diag() string {
 			exit = fmt.Sprintf("·退出原因:消息循环=%d", r)
 		}
 	}
-	return fmt.Sprintf("按下 %d(物理%d/外部注入%d/自家%d) · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 往返 唤醒%d/注入%dus 峰%d/%d · 循环 %s%s",
+	return fmt.Sprintf("按下 %d(物理%d/外部注入%d/自家%d) · 松开 %d · 触发 %d · 交还 %d · 注入失败 %d · 循环 %s%s",
 		diagDowns.Load(), diagDownPhysical.Load(), diagDownExternal.Load(), diagDownSelf.Load(),
-		diagUps.Load(), diagFires.Load(), diagReplays.Load(), injectFail.Load(),
-		diagWakeUs.Load(), diagSendUs.Load(), diagWakeMaxUs.Load(), diagSendMaxUs.Load(), live, exit)
-}
-
-// startDiagDump 临时诊断：交还往返延迟每次刷新时落盘一行（事件驱动，非钩子
-// 热路径），供机主复现后离线判读。定位完删除。返回停止函数。
-func startDiagDump() func() {
-	path := filepath.Join(os.TempDir(), "guixu-wheel-diag.log")
-	last := int64(-1)
-	done := make(chan struct{})
-	go func() {
-		t := time.NewTicker(500 * time.Millisecond)
-		defer t.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-t.C:
-				n := diagDowns.Load()
-				if n == last {
-					continue // 没有新按下就不写，避免刷盘
-				}
-				last = n
-				line := fmt.Sprintf("%s 按下%d[物理%d 外部%d 自家%d] 交还%d 注入%dus(峰%d)\n",
-					time.Now().Format("15:04:05.000"), n,
-					diagDownPhysical.Load(), diagDownExternal.Load(), diagDownSelf.Load(),
-					diagReplays.Load(), diagSendUs.Load(), diagSendMaxUs.Load())
-				f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-				if err != nil {
-					return
-				}
-				_, _ = f.WriteString(line)
-				_ = f.Close()
-			}
-		}
-	}()
-	return func() { close(done) }
+		diagUps.Load(), diagFires.Load(), diagReplays.Load(), injectFail.Load(), live, exit)
 }
 
 type triggerPoint struct{ x, y int32 }
@@ -243,7 +176,6 @@ func (g *triggerGesture) hook(msg uintptr, p triggerPoint, now time.Time) bool {
 		switch {
 		case g.suppressed:
 			g.stroke.input(wheelStrokeUp, p)
-			diagInjects.Add(0)
 			g.endGesture()
 			return true // 整次右键归轮盘消费：宿主没有配对消息，不弹菜单
 		case g.armed:
@@ -412,9 +344,7 @@ func injectRight(flags ...uint32) {
 		inputs[i].flags = f
 		inputs[i].extra = injectTag
 	}
-	begin := time.Now() // 注入耗时：SendInput 走完整输入链到前台窗口的往返
 	r, _, _ := triggerSendInput.Call(uintptr(len(inputs)), uintptr(unsafe.Pointer(&inputs[0])), unsafe.Sizeof(inputs[0]))
-	recordSend(begin)
 	if r != uintptr(len(flags)) {
 		injectFail.Add(1)
 	} else {
@@ -529,9 +459,6 @@ func startTrigger(show func(x, y int), send func(flags ...uint32), install func(
 			dy:   max(int32(triggerMaxMove), int32(dy)),
 		}
 		g.post = func(req uintptr) {
-			if req == reqRightClick || req == reqRightDown {
-				diagPostAt.Store(time.Now().UnixNano()) // 交还请求：量回调→泵的唤醒延迟
-			}
 			if t := tid.Load(); t != 0 {
 				triggerPost.Call(uintptr(t), wmApp, req, 0)
 			}
@@ -552,8 +479,6 @@ func startTrigger(show func(x, y int), send func(flags ...uint32), install func(
 		diagLoopExit.Store(0)
 		diagLoop.Store(1)
 		defer diagLoop.Store(0)
-		stopDiag := startDiagDump() // 临时：把交还往返延迟落盘，供离线判读
-		defer stopDiag()
 		ready <- nil
 
 		var m triggerMessage
@@ -570,7 +495,6 @@ func startTrigger(show func(x, y int), send func(flags ...uint32), install func(
 			// 线程消息（window=0）的 WM_APP：注入与阈值判定都在这里，回调里
 			// 一次都不做——否则重入输入链直接死锁。
 			if m.window == 0 && m.message == wmApp {
-				recordWake() // 取出交还请求：此刻算"回调投递→泵唤醒"的延迟
 				g.request(m.wParam)
 				if m.wParam == reqQuit {
 					return // 已把手上的按键交还，再退出循环
