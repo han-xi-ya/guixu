@@ -29,7 +29,8 @@ func wheelAppCatalog(root string) []wheelApp {
 	var apps []wheelApp
 	process := engine.LocalProcess{OwnRoot: root}
 	for _, s := range spec.All() {
-		if s.Process.SessionOwned || s.Process.Exe == "" {
+		// 无驻留形态与专属控制台形态同形：轮盘点击=启动，起不起来的东西不列。
+		if s.Process.SessionOwned || s.Process.Headless || s.Process.Exe == "" {
 			continue
 		}
 		id, quick := s.ID, s.QuickVerb

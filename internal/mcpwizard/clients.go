@@ -85,7 +85,7 @@ func Detect(exe string) []Status {
 		st.Found = err == nil && fi.IsDir()
 		if st.Found {
 			if data, err := os.ReadFile(path); err == nil {
-				st.Attached = attachedIn(c.Format, data, exe)
+				st.Attached = attachedIn(c.Format, data, guixuServer, exe)
 			}
 		}
 		out = append(out, st)
@@ -93,51 +93,52 @@ func Detect(exe string) []Status {
 	return out
 }
 
-// Detach 把 guixu 从指定客户端配置里摘干净（别人的条目原样不动），
-// 同样先备份；没接入过就说"本来未接入"，不装模作样改文件。
-func Detach(id, exe string) (string, error) {
-	home, _ := os.UserHomeDir()
-	for _, c := range clientSpecs {
-		if c.ID != id {
-			continue
-		}
-		dir, path := resolve(c, home, os.Getenv)
-		if dir == "" {
-			return "", errNoHome()
-		}
-		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-			return "", errNotDetected(c.Name)
-		}
-		switch c.Format {
-		case fmtJSON:
-			return detachJSON(path, exe)
-		case fmtTOML:
-			return detachTOML(path, exe)
-		}
-	}
-	return "", errUnknownClient(id)
+// ClientInfo 是一档建档客户端的现场（供任意托管软件的接入面板逐行呈现）。
+type ClientInfo struct {
+	ID, Name, Path string
+	Found          bool // 配置目录在 = 客户端有踪迹
 }
 
-// Attach 把 guixu 写进指定客户端配置，返回上屏话术。
-func Attach(id, exe string) (string, error) {
+// Clients 列全部建档客户端及其配置路径与存在性（不判某枚服务的接入状态）。
+func Clients() []ClientInfo {
+	home, _ := os.UserHomeDir()
+	out := make([]ClientInfo, 0, len(clientSpecs))
+	for _, c := range clientSpecs {
+		dir, path := resolve(c, home, os.Getenv)
+		fi, err := os.Stat(dir)
+		out = append(out, ClientInfo{ID: c.ID, Name: c.Name, Path: path, Found: err == nil && fi.IsDir()})
+	}
+	return out
+}
+
+// Inspect 查某客户端配置里 sv 这枚服务（按 command 定位）的现场：
+// 配置目录在不在、条目在不在、配置文件路径。fail-closed：目录不在只报 found=false。
+func Inspect(clientID string, sv ServerSpec, exe string) (found, attached bool, path string, err error) {
 	home, _ := os.UserHomeDir()
 	for _, c := range clientSpecs {
-		if c.ID != id {
+		if c.ID != clientID {
 			continue
 		}
-		dir, path := resolve(c, home, os.Getenv)
+		dir, p := resolve(c, home, os.Getenv)
 		if dir == "" {
-			return "", errNoHome()
+			return false, false, p, errNoHome()
 		}
-		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-			return "", errNotDetected(c.Name)
+		fi, serr := os.Stat(dir)
+		found = serr == nil && fi.IsDir()
+		path = p
+		if found {
+			if data, rerr := os.ReadFile(p); rerr == nil {
+				attached = attachedIn(c.Format, data, sv, exe)
+			}
 		}
-		switch c.Format {
-		case fmtJSON:
-			return attachJSON(path, exe)
-		case fmtTOML:
-			return attachTOML(path, exe)
-		}
+		return found, attached, path, nil
 	}
-	return "", errUnknownClient(id)
+	return false, false, "", errUnknownClient(clientID)
 }
+
+// Detach 把 guixu 从指定客户端配置里摘干净（别人的条目原样不动），
+// 同样先备份；没接入过就说"本来未接入"，不装模作样改文件。
+// 正文在 attach.go 的 DetachServer 包装。
+
+// Attach 把 guixu 写进指定客户端配置，返回上屏话术。
+// 正文在 attach.go 的 AttachServer 包装。

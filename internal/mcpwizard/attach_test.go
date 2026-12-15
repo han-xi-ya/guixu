@@ -100,7 +100,7 @@ func TestAttachTOMLSentinel(t *testing.T) {
 	}
 	data, _ := os.ReadFile(path)
 	text := string(data)
-	if !strings.Contains(text, "model = \"gpt\"") || !strings.Contains(text, tomlSentinelStart) || !strings.Contains(text, "[mcp_servers.guixu]") {
+	if !strings.Contains(text, "model = \"gpt\"") || !strings.Contains(text, sentinelStart(ServerName)) || !strings.Contains(text, "[mcp_servers.guixu]") {
 		t.Fatalf("哨兵块没追加对：\n%s", text)
 	}
 	// 幂等 + 更新：换 exe 后旧块被原地替换，不叠第二块。
@@ -111,7 +111,7 @@ func TestAttachTOMLSentinel(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(path)
-	if n := strings.Count(string(data), tomlSentinelStart); n != 1 {
+	if n := strings.Count(string(data), sentinelStart(ServerName)); n != 1 {
 		t.Fatalf("哨兵块出现 %d 次，应恰好 1 次", n)
 	}
 }
@@ -165,4 +165,108 @@ func TestSkillScanAndPreview(t *testing.T) {
 		return
 	}
 	t.Fatal("没扫到 claude 技能根")
+}
+
+// 泛化后的核心新行为：任意一枚服务（键名/参数由调用方给）都能挂/摘，
+// 且与 guixu 自家条目互不干扰（同档共存、幂等、按 command+args 判等价）。
+func TestAttachServerGeneric(t *testing.T) {
+	dir := t.TempDir()
+	tEnv(t, dir)
+	sv := ServerSpec{Name: "sculta", Args: []string{"mcp"}}
+	exe := `E:\data\versions\sculta\0.4.7\sculta-mcp.exe`
+
+	// JSON 档：与 guixu 同档共存。
+	cpath := filepath.Join(dir, ".claude.json")
+	if _, err := Attach("claude", `C:\g.exe`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AttachServer("claude", sv, exe); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(cpath)
+	var top map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		t.Fatalf("写坏 JSON：%v", err)
+	}
+	servers := top["mcpServers"]
+	if _, ok := servers["guixu"]; !ok {
+		t.Fatal("guixu 条目被弄丢")
+	}
+	if _, ok := servers["sculta"]; !ok {
+		t.Fatal("sculta 条目没写进去")
+	}
+	// 幂等 + 等价判据看 args：换参数必须更新而非报"无变化"。
+	if n, _ := AttachServer("claude", sv, exe); n != "已接入（无变化）" {
+		t.Fatalf("幂等失败：%s", n)
+	}
+	if n, _ := AttachServer("claude", ServerSpec{Name: "sculta"}, exe); n == "已接入（无变化）" {
+		t.Fatal("args 变了还判等价 = 等价判据没看 args")
+	}
+	// 摘 sculta，guixu 必须原样。
+	if n, _ := DetachServer("claude", sv, exe); n != "已取消接入（原文件已备份）" {
+		t.Fatalf("摘除话术不对：%s", n)
+	}
+	data, _ = os.ReadFile(cpath)
+	// 字节级铁证（不依赖 unmarshal 进复用 map 的语义）：摘净后文件里不该再有 sculta。
+	if strings.Contains(string(data), "sculta") {
+		t.Fatalf("claude 没摘净：\n%s", string(data))
+	}
+	var after map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(data, &after); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := after["mcpServers"]["guixu"]; !ok {
+		t.Fatal("摘 sculta 伤了 guixu")
+	}
+
+	// TOML 档：哨兵块按服务名分块，guixu 旧拼写不受影响。
+	tpath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(tpath, []byte("model = \"gpt\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Attach("codex", `C:\g.exe`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AttachServer("codex", sv, exe); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := os.ReadFile(tpath)
+	s := string(text)
+	if !strings.Contains(s, "[mcp_servers.sculta]") || !strings.Contains(s, sentinelStart("sculta")) {
+		t.Fatalf("sculta 哨兵块没写对：\n%s", s)
+	}
+	if !strings.Contains(s, "[mcp_servers.guixu]") || !strings.Contains(s, sentinelStart(ServerName)) {
+		t.Fatal("guixu 块被伤到")
+	}
+	if _, err := DetachServer("codex", sv, exe); err != nil {
+		t.Fatal(err)
+	}
+	text, _ = os.ReadFile(tpath)
+	if strings.Contains(string(text), "sculta") {
+		t.Fatal("TOML 没摘干净")
+	}
+	if !strings.Contains(string(text), "[mcp_servers.guixu]") {
+		t.Fatal("TOML 摘 sculta 伤了 guixu")
+	}
+}
+
+// Inspect 报某枚服务在各客户端的现场（托管页逐行呈现用）。
+func TestInspectGeneric(t *testing.T) {
+	dir := t.TempDir()
+	tEnv(t, dir)
+	sv := ServerSpec{Name: "sculta"}
+	exe := `E:\v\sculta-mcp.exe`
+	if _, err := AttachServer("claude", sv, exe); err != nil {
+		t.Fatal(err)
+	}
+	found, attached, path, err := Inspect("claude", sv, exe)
+	if err != nil || !found || !attached {
+		t.Fatalf("现场不对：%v %v %v %v", found, attached, path, err)
+	}
+	if _, attached2, _, _ := Inspect("codex", sv, exe); attached2 {
+		t.Fatal("codex 没接却报已接入")
+	}
+	if _, _, _, err := Inspect("nope", sv, exe); err == nil {
+		t.Fatal("未建档客户端必须报错")
+	}
 }

@@ -343,6 +343,9 @@ type SettingsPanel struct {
 	aiServers    []mcpwizard.Server // 本机 MCP 服务台账（进分区扫一次，只读汇总）
 	aiTab        string             // AI 接入页签："客户端" / "技能库" / "工具与授权" / "台账与片段"
 	aiSkillRoots []mcpwizard.SkillRoot
+	// aiClientServers 是"每家客户端接了哪些 MCP"的正向清单（按客户端 ID 缓存），
+	// 与 aiServers 同一次扫描装配，逐帧只查表不读档。
+	aiClientServers map[string][]mcpwizard.Server
 	aiSwitches    []mcp.ToolSwitch
 	aiLib         []libEntry // 内置技能库 × 客户端 的落地对账（进分区算一次）
 	aiScanned     bool       // 进分区扫一次；逐帧读客户端大档是性能地雷
@@ -450,6 +453,12 @@ func (p *SettingsPanel) Theme() string {
 	}
 	return ledger.NormalizeTheme(p.Prefs.Theme)
 }
+
+// Enter 是"刚从别的页切进设置页"的入口钩子（装配层页变时调一次）：
+// 作废 AI 接入现场快照——机主可能刚在托管页点了接入，客户端配置已变，
+// 旧台账继续上屏等于编事实（红线 A2）。分区钮内的重置只覆盖"页内切换"，
+// 覆盖不了"停在 AI 接入页直接离开再回来"这条路径。
+func (p *SettingsPanel) Enter() { p.aiScanned = false }
 
 // Page 是设置页的屏面。
 func (p *SettingsPanel) Page(c ui.C) {

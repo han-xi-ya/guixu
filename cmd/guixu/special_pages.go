@@ -74,8 +74,17 @@ func assembleSpecialPages(
 	pages = append(pages, windowsPackagePages(inv)...)
 	pages = append(pages, installerPages(inv)...)
 	pages = append(pages, archivePages(m, inv)...)
+	lastPage := ui.Page(-1) // 首帧必发页变沿，与"进页作废快照"同口径
 	body := func(c vivaui.C) {
 		current, id := shell.Selection()
+		if current != lastPage {
+			// 页变沿：进设置页作废 AI 现场快照（机主可能刚在托管页接入过），
+			// 只在变的那一帧做一次，不逐帧扫客户端大档。
+			if current == ui.PageSettings {
+				settings.Enter()
+			}
+			lastPage = current
+		}
 		if wifiCancel != nil && (current != ui.PageHosted || id != spec.FeatureWiFi) {
 			wifiCancel()
 			wifiCache, wifiCancel = nil, nil

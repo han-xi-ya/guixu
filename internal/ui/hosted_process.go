@@ -15,7 +15,9 @@ type ProcessRow struct {
 type ProcessView struct {
 	Active       string
 	StartBlocked string
-	Start        ProcessCommand
+	// Headless = 无驻留形态（spec.Process.Headless）：不画启动钮，一行说明代替。
+	Headless bool
+	Start    ProcessCommand
 	// AskKill 是装配层的"结束进程前先确认"开关：每次动作前回真值；
 	// nil 或真走确认闸，假才直接强杀。界面不认识设置存储本身。
 	AskKill func() bool
@@ -95,7 +97,9 @@ func (p *ProcessPanel) View(c ui.C) {
 		ui.Wrap(c, p.note)
 	}
 	if p.busy {
-		button(c.Key("process-start"), "启动当前版", buttonToolbar).Disabled(true).Clicked()
+		if !p.view.Headless {
+			button(c.Key("process-start"), "启动当前版", buttonToolbar).Disabled(true).Clicked()
+		}
 		ui.Wrap(c, "正在读取或更新在场状态…").Muted()
 		return
 	}
@@ -108,16 +112,22 @@ func (p *ProcessPanel) View(c ui.C) {
 		// 有实例行时刷新挪进每行，与运行时长同一行。
 		ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
 			chooseVersion := p.openVersions != nil && p.view.Active == ""
-			// 已在跑就别再画"启动当前版"：起第二份没意义，按钮只会被禁用占位。
-			if button(c.Key("process-start"), "启动当前版", buttonToolbar).Disabled((!chooseVersion && p.view.Start == nil) || p.readErr != "").Clicked() {
-				if chooseVersion {
-					p.openVersions()
-				} else {
-					p.run("启动", p.view.Start)
+			switch {
+			case p.view.Headless:
+				// 无驻留形态：没有"启动"这回事，一行说明代替按钮（引擎同口径拒 Start）。
+				ui.Text(c, "无驻留形态：由命令行或智能体按需调用，归墟只管版本与落位").Muted().Grow(1)
+			default:
+				// 已在跑就别再画"启动当前版"：起第二份没意义，按钮只会被禁用占位。
+				if button(c.Key("process-start"), "启动当前版", buttonToolbar).Disabled((!chooseVersion && p.view.Start == nil) || p.readErr != "").Clicked() {
+					if chooseVersion {
+						p.openVersions()
+					} else {
+						p.run("启动", p.view.Start)
+					}
+					return
 				}
-				return
+				ui.Row(c).Grow(1)
 			}
-			ui.Row(c).Grow(1)
 			if button(c.Key("process-refresh"), "刷新", buttonToolbar).Outline().Clicked() {
 				p.refresh()
 			}

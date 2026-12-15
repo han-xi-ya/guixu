@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -16,41 +17,69 @@ func errNotDetected(name string) error {
 }
 func errUnknownClient(id string) error { return fmt.Errorf("未建档的客户端：%s", id) }
 
-// serverEntry 是写进 mcpServers 的形状（stdio，绝对路径正斜杠——
-// JSON 里反斜杠要转义，正斜杠各家客户端通吃）。
-func serverEntry(exe string) map[string]any {
-	return map[string]any{"command": filepath.ToSlash(exe), "args": []string{"mcp"}}
+// ServerSpec 是一枚要写进客户端 mcpServers 的服务条目：键名 + 启动参数。
+// 可执行文件路径随每次调用传入（托管软件的落位路径由上层解析，本层不认识具体软件）。
+type ServerSpec struct {
+	Name string   // mcpServers 里的键名
+	Args []string // 启动参数（空 = 无参）
 }
 
-// attachedIn 判断现有文件里是否已有指向该 exe 的 guixu 条目。
-func attachedIn(format string, data []byte, exe string) bool {
-	want := filepath.ToSlash(exe)
+// guixuServer 是归墟自家的条目（历史形状：args=["mcp"]），Attach/Detach 用它。
+var guixuServer = ServerSpec{Name: ServerName, Args: []string{"mcp"}}
+
+// serverEntry 是写进 mcpServers 的形状（stdio，绝对路径正斜杠——
+// JSON 里反斜杠要转义，正斜杠各家客户端通吃）。
+func serverEntry(exe string, sv ServerSpec) map[string]any {
+	args := sv.Args
+	if args == nil {
+		args = []string{}
+	}
+	return map[string]any{"command": filepath.ToSlash(exe), "args": args}
+}
+
+// attachedIn 判断现有文件里是否已有等价的 sv 条目（command 与 args 都对上才算）。
+func attachedIn(format string, data []byte, sv ServerSpec, exe string) bool {
 	switch format {
 	case fmtJSON:
 		var top map[string]json.RawMessage
 		if err := json.Unmarshal(stripBOM(data), &top); err != nil {
 			return false
 		}
-		entry, ok := serverOf(top)
-		return ok && entryCommand(entry) == want
+		entry, ok := serverOf(top, sv.Name)
+		return ok && entryMatches(entry, sv, exe)
 	case fmtTOML:
-		i := bytes.Index(data, []byte(tomlSentinelStart))
-		j := bytes.Index(data, []byte(tomlSentinelEnd))
-		return i >= 0 && j > i && bytes.Contains(data[i:j], []byte(want))
+		i := bytes.Index(data, []byte(sentinelStart(sv.Name)))
+		j := bytes.Index(data, []byte(sentinelEnd(sv.Name)))
+		return i >= 0 && j > i && bytes.Contains(data[i:j], []byte(filepath.ToSlash(exe)))
 	}
 	return false
 }
 
-func serverOf(top map[string]json.RawMessage) (json.RawMessage, bool) {
+func serverOf(top map[string]json.RawMessage, name string) (json.RawMessage, bool) {
 	var servers map[string]json.RawMessage
 	if raw, ok := top["mcpServers"]; ok {
 		if err := json.Unmarshal(raw, &servers); err != nil {
 			return nil, false
 		}
-		entry, ok := servers[ServerName]
+		entry, ok := servers[name]
 		return entry, ok
 	}
 	return nil, false
+}
+
+// entryMatches 比对一枚条目的 command 与 args 是否等价于 (exe, sv)。
+func entryMatches(raw json.RawMessage, sv ServerSpec, exe string) bool {
+	var e struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	}
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return false
+	}
+	if e.Command != filepath.ToSlash(exe) {
+		return false
+	}
+	return slices.Equal(e.Args, sv.Args) || (len(e.Args) == 0 && len(sv.Args) == 0)
 }
 
 func entryCommand(raw json.RawMessage) string {
@@ -66,8 +95,8 @@ func entryCommand(raw json.RawMessage) string {
 func stripBOM(data []byte) []byte { return bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}) }
 
 // attachJSON 是外科合并：顶层键与 mcpServers 里别人的条目原样保留，
-// 只增/换 guixu 一枚；缩进沿用原档；读不懂就拒写（红线 2）。
-func attachJSON(path, exe string) (string, error) {
+// 只增/换 sv 一枚；缩进沿用原档；读不懂就拒写（红线 2）。
+func attachJSON(path, exe string, sv ServerSpec) (string, error) {
 	var top map[string]json.RawMessage
 	indent := "  "
 	bom := false
@@ -95,14 +124,14 @@ func attachJSON(path, exe string) (string, error) {
 	} else {
 		servers = map[string]json.RawMessage{}
 	}
-	if old, ok := servers[ServerName]; ok && entryCommand(old) == filepath.ToSlash(exe) {
+	if old, ok := servers[sv.Name]; ok && entryMatches(old, sv, exe) {
 		return "已接入（无变化）", nil
 	}
-	entry, err := json.Marshal(serverEntry(exe))
+	entry, err := json.Marshal(serverEntry(exe, sv))
 	if err != nil {
 		return "", err
 	}
-	servers[ServerName] = entry
+	servers[sv.Name] = entry
 	rawServers, err := json.MarshalIndent(servers, "", indent)
 	if err != nil {
 		return "", err
@@ -176,13 +205,37 @@ func writeBack(path string, out []byte) error {
 	return nil
 }
 
-// TOML 哨兵区块：Codex 的档是人手维护的，只在自己的哨兵块里动笔。
-const (
-	tomlSentinelStart = "# guixu:mcp:start"
-	tomlSentinelEnd   = "# guixu:mcp:end"
-)
+// TOML 哨兵区块：客户端的档是人手维护的，只在各自的哨兵块里动笔。
+// guixu 保留历史拼写（无名字段），其余按服务名分块，互不干扰。
+func sentinelStart(name string) string {
+	if name == ServerName {
+		return "# guixu:mcp:start"
+	}
+	return "# guixu:mcp:" + name + ":start"
+}
 
-func attachTOML(path, exe string) (string, error) {
+func sentinelEnd(name string) string {
+	if name == ServerName {
+		return "# guixu:mcp:end"
+	}
+	return "# guixu:mcp:" + name + ":end"
+}
+
+func tomlBlock(sv ServerSpec, exe string) string {
+	args := sv.Args
+	if args == nil {
+		args = []string{}
+	}
+	parts := make([]string, 0, len(args))
+	for _, a := range args {
+		parts = append(parts, `"`+a+`"`)
+	}
+	return sentinelStart(sv.Name) + "\n[mcp_servers." + sv.Name + "]\ncommand = \"" +
+		strings.ReplaceAll(filepath.ToSlash(exe), `\`, `/`) + "\"\nargs = [" +
+		strings.Join(parts, ", ") + "]\n" + sentinelEnd(sv.Name) + "\n"
+}
+
+func attachTOML(path, exe string, sv ServerSpec) (string, error) {
 	var data []byte
 	created := true
 	if raw, err := os.ReadFile(path); err == nil {
@@ -190,24 +243,22 @@ func attachTOML(path, exe string) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("读配置失败：%w", err)
 	}
-	want := filepath.ToSlash(exe)
-	// 区块里的路径也统一正斜杠（TOML 字面量串不转义，正斜杠免歧义）。
-	block := tomlSentinelStart + "\n[mcp_servers." + ServerName + "]\ncommand = \"" +
-		strings.ReplaceAll(want, `\`, `/`) + "\"\nargs = [\"mcp\"]\n" + tomlSentinelEnd + "\n"
-	i := bytes.Index(data, []byte(tomlSentinelStart))
-	j := bytes.Index(data, []byte(tomlSentinelEnd))
+	block := tomlBlock(sv, exe)
+	start, end := sentinelStart(sv.Name), sentinelEnd(sv.Name)
+	i := bytes.Index(data, []byte(start))
+	j := bytes.Index(data, []byte(end))
 	if i >= 0 && j > i {
-		if bytes.Contains(data[i:j], []byte(want)) {
+		if bytes.Contains(data[i:j], []byte(filepath.ToSlash(exe))) {
 			return "已接入（无变化）", nil
 		}
-		out := append(append([]byte{}, data[:i]...), append([]byte(block), data[j+len(tomlSentinelEnd):]...)...)
+		out := append(append([]byte{}, data[:i]...), append([]byte(block), data[j+len(end):]...)...)
 		if err := writeBack(path, out); err != nil {
 			return "", err
 		}
 		return "已接入（哨兵块已更新，原文件已备份）", nil
 	}
 	if i >= 0 || j >= 0 {
-		return "", fmt.Errorf("%s 的 guixu 哨兵块残缺（只有单边）——不敢猜，请人工核对", path)
+		return "", fmt.Errorf("%s 的 %s 哨兵块残缺（只有单边）——不敢猜，请人工核对", path, sv.Name)
 	}
 	out := data
 	if len(out) > 0 && !bytes.HasSuffix(out, []byte("\n")) {
@@ -223,9 +274,9 @@ func attachTOML(path, exe string) (string, error) {
 	return "已接入（追加哨兵块，原文件已备份）", nil
 }
 
-// detachJSON 摘掉 mcpServers.guixu 一枚，其余键（含空 mcpServers 本身）
+// detachJSON 摘掉 mcpServers.<sv.Name> 一枚，其余键（含空 mcpServers 本身）
 // 原样保留——那是客户端的地盘，我们只撤自己钉的钉子。
-func detachJSON(path, exe string) (string, error) {
+func detachJSON(path string, sv ServerSpec) (string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "本来未接入（无变化）", nil
@@ -236,7 +287,7 @@ func detachJSON(path, exe string) (string, error) {
 	bom := !bytes.Equal(data, stripBOM(data))
 	var top map[string]json.RawMessage
 	if jsonHasComments(data) {
-		return "", fmt.Errorf("%s 含注释，机器摘除会糟蹋它——请手动删除 guixu 条目", path)
+		return "", fmt.Errorf("%s 含注释，机器摘除会糟蹋它——请手动删除 %s 条目", path, sv.Name)
 	}
 	if err := json.Unmarshal(stripBOM(data), &top); err != nil {
 		return "", fmt.Errorf("%s 不是可读的 JSON（%v）——拒写", path, err)
@@ -246,12 +297,10 @@ func detachJSON(path, exe string) (string, error) {
 	if !ok || json.Unmarshal(raw, &servers) != nil {
 		return "本来未接入（无变化）", nil
 	}
-	old, ok := servers[ServerName]
-	if !ok {
+	if _, ok := servers[sv.Name]; !ok {
 		return "本来未接入（无变化）", nil
 	}
-	_ = old
-	delete(servers, ServerName)
+	delete(servers, sv.Name)
 	rawServers, err := json.MarshalIndent(servers, "", detectIndent(stripBOM(data)))
 	if err != nil {
 		return "", err
@@ -271,8 +320,8 @@ func detachJSON(path, exe string) (string, error) {
 	return "已取消接入（原文件已备份）", nil
 }
 
-// detachTOML 整段摘掉自己的哨兵块（含前后空行归位）。
-func detachTOML(path, exe string) (string, error) {
+// detachTOML 整段摘掉自己那枚服务的哨兵块（含前后空行归位）。
+func detachTOML(path string, sv ServerSpec) (string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "本来未接入（无变化）", nil
@@ -280,15 +329,16 @@ func detachTOML(path, exe string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读配置失败：%w", err)
 	}
-	i := bytes.Index(data, []byte(tomlSentinelStart))
-	j := bytes.Index(data, []byte(tomlSentinelEnd))
+	start, end := sentinelStart(sv.Name), sentinelEnd(sv.Name)
+	i := bytes.Index(data, []byte(start))
+	j := bytes.Index(data, []byte(end))
 	if i < 0 && j < 0 {
 		return "本来未接入（无变化）", nil
 	}
 	if i < 0 || j <= i {
-		return "", fmt.Errorf("%s 的 guixu 哨兵块残缺（只有单边）——不敢猜，请人工核对", path)
+		return "", fmt.Errorf("%s 的 %s 哨兵块残缺（只有单边）——不敢猜，请人工核对", path, sv.Name)
 	}
-	out := append(append([]byte{}, data[:i]...), data[j+len(tomlSentinelEnd):]...)
+	out := append(append([]byte{}, data[:i]...), data[j+len(end):]...)
 	out = bytes.TrimLeft(out, "\n")
 	if len(data[:i]) > 0 {
 		head := bytes.TrimRight(data[:i], "\n")
@@ -298,4 +348,59 @@ func detachTOML(path, exe string) (string, error) {
 		return "", err
 	}
 	return "已取消接入（哨兵块已摘除，原文件已备份）", nil
+}
+
+// Attach 把 guixu 写进指定客户端配置，返回上屏话术。
+func Attach(id, exe string) (string, error) { return AttachServer(id, guixuServer, exe) }
+
+// Detach 把 guixu 从指定客户端配置里摘干净。
+func Detach(id, exe string) (string, error) { return DetachServer(id, guixuServer, exe) }
+
+// AttachServer 把任意一枚 MCP 服务（如托管软件自带的 sculta-mcp）写进指定客户端配置。
+// 路径由调用方解析并传入；本层只认客户端建档形状，不认识具体软件（红线 F7）。
+func AttachServer(clientID string, sv ServerSpec, exe string) (string, error) {
+	home, _ := os.UserHomeDir()
+	for _, c := range clientSpecs {
+		if c.ID != clientID {
+			continue
+		}
+		dir, path := resolve(c, home, os.Getenv)
+		if dir == "" {
+			return "", errNoHome()
+		}
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+			return "", errNotDetected(c.Name)
+		}
+		switch c.Format {
+		case fmtJSON:
+			return attachJSON(path, exe, sv)
+		case fmtTOML:
+			return attachTOML(path, exe, sv)
+		}
+	}
+	return "", errUnknownClient(clientID)
+}
+
+// DetachServer 把任意一枚 MCP 服务从指定客户端配置里摘干净（别人的条目原样不动）。
+func DetachServer(clientID string, sv ServerSpec, exe string) (string, error) {
+	home, _ := os.UserHomeDir()
+	for _, c := range clientSpecs {
+		if c.ID != clientID {
+			continue
+		}
+		dir, path := resolve(c, home, os.Getenv)
+		if dir == "" {
+			return "", errNoHome()
+		}
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+			return "", errNotDetected(c.Name)
+		}
+		switch c.Format {
+		case fmtJSON:
+			return detachJSON(path, sv)
+		case fmtTOML:
+			return detachTOML(path, sv)
+		}
+	}
+	return "", errUnknownClient(clientID)
 }

@@ -37,33 +37,64 @@ func ScanServers() []Server {
 	return scanServers(home)
 }
 
+// clientServers 扫一档客户端配置里的全部 MCP 条目（单源解析，台账与逐家清单共用）。
+// 读不到档/读不懂 = 空表，不报错——展示面尽力而为。
+func clientServers(c clientSpec, home string) []rawServer {
+	_, path := resolve(c, home, os.Getenv)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	switch c.Format {
+	case fmtJSON:
+		return parseServersJSON(data)
+	case fmtTOML:
+		return parseServersTOML(data)
+	}
+	return nil
+}
+
+// ClientServers 一遍扫全部建档客户端，返回"客户端 ID → 它登记的 MCP 条目清单"
+// （按名排序）——"每家接了哪些"的正向问法，与台账（按服务列登记方）互为转置，
+// 同一份解析口径。设置页逐帧只查这张表，不逐帧读客户端大档。
+func ClientServers() map[string][]Server {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	return clientServersAt(home)
+}
+
+func clientServersAt(home string) map[string][]Server {
+	out := make(map[string][]Server, len(clientSpecs))
+	for _, c := range clientSpecs {
+		rows := make([]Server, 0, 8)
+		for _, r := range clientServers(c, home) {
+			rows = append(rows, entryServer(r, []string{c.Name}))
+		}
+		sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+		out[c.ID] = rows
+	}
+	return out
+}
+
+func entryServer(r rawServer, clients []string) Server {
+	return Server{
+		Name: r.Name, Command: r.Command, Args: r.Args, URL: r.URL, HasEnv: r.HasEnv,
+		Found:   r.URL == "" && commandFound(r.Command),
+		Clients: clients,
+	}
+}
+
 // scanServers 按给定 home 扫描（测试注入临时 home，不碰真机配置）。
 func scanServers(home string) []Server {
 	byName := map[string]*Server{}
 	for _, c := range clientSpecs {
-		_, path := resolve(c, home, os.Getenv)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var raws []rawServer
-		switch c.Format {
-		case fmtJSON:
-			raws = parseServersJSON(data)
-		case fmtTOML:
-			raws = parseServersTOML(data)
-		}
-		for _, r := range raws {
+		for _, r := range clientServers(c, home) {
 			s, ok := byName[r.Name]
 			if !ok {
-				s = &Server{
-					Name:    r.Name,
-					Command: r.Command,
-					Args:    r.Args,
-					URL:     r.URL,
-					HasEnv:  r.HasEnv,
-					Found:   r.URL == "" && commandFound(r.Command),
-				}
+				fresh := entryServer(r, nil)
+				s = &fresh
 				byName[r.Name] = s
 			}
 			s.Clients = append(s.Clients, c.Name)

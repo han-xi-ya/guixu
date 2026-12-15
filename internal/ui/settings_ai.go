@@ -132,6 +132,32 @@ func (p *SettingsPanel) aiClientsSection(c ui.C) {
 					}
 				})
 			}
+			// 已接服务清单：这家客户端配置里登记的全部 MCP（台账的正向转置，
+			// 逐帧只查 aiRefresh 缓存的表）。未检测到配置目录就不猜，整行不画。
+			if cd.hasSt && cd.st.Found {
+				rows := p.aiClientServers[cd.id]
+				ui.Row(g.Key("sv")).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
+					ui.Text(g, fmt.Sprintf("已接 %d 枚", len(rows))).Muted().Width(72)
+					if len(rows) == 0 {
+						ui.Text(g, "配置里没登记任何 MCP 服务").Muted().Grow(1).Ellipsis()
+						return
+					}
+					ui.Flow(g).Grow(1).Gap(space4).Items(ui.Center).Children(func() {
+						for _, sv := range rows {
+							tone := BadgeAccent
+							switch {
+							case sv.URL != "":
+								tone = BadgeNeutral // 远程型不判本机程序
+							case !sv.Found:
+								tone = BadgeDanger
+							case sv.HasEnv:
+								tone = BadgeWarning
+							}
+							Badge(g.Key("sv-"+sv.Name), sv.Name, tone)
+						}
+					})
+				})
+			}
 			// 技能目录行：路径（推导位标注）+ 打开。
 			if cd.hasRoot {
 				ui.Row(g.Key("root")).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
@@ -482,6 +508,7 @@ func (p *SettingsPanel) aiRefresh() {
 	p.aiClients = mcpwizard.Detect(p.exePath)
 	p.aiSkillRoots = mcpwizard.ScanSkills()
 	p.aiServers = mcpwizard.ScanServers()
+	p.aiClientServers = mcpwizard.ClientServers()
 	p.aiSwitches = mcp.ToolSwitches(p.Root())
 	p.aiLib = nil
 	for _, sk := range skilllib.List() {

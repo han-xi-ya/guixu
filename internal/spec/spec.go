@@ -77,6 +77,11 @@ type ProcessRule struct {
 	DataRelocate string `json:"dataRelocate,omitempty"`
 	// SessionOwned requires the launching controller to retain the child and its control channel.
 	SessionOwned bool `json:"sessionOwned,omitempty"`
+	// Headless 表示**这家没有常驻进程形态**：它的 exe 跑完即退（CLI）或由智能体
+	// 按需挂为子进程（MCP），归墟"启动/停止/唤窗"对它都不成立。
+	// 实证：sculta.exe 无参打印用法即退，点"启动当前版"必然起不来。
+	// 置位后引擎 Start 直接拒（如实报错，不空跑），进程面板不画启动钮。
+	Headless bool `json:"headless,omitempty"`
 }
 
 // UpdateRule 说清"怎么查更新"。
@@ -161,6 +166,16 @@ type Action struct {
 	FocusProof bool `json:"focusProof,omitempty"`
 }
 
+// MCPRule 是"这一家自带 MCP 服务"的数据声明（差异面，引擎不认识具体软件）。
+type MCPRule struct {
+	// Exe 是 MCP 服务可执行文件相对安装目录的名字（如 sculta-mcp.exe）。
+	Exe string `json:"exe"`
+	// Name 是写进客户端 mcpServers 的键名（如 sculta）。
+	Name string `json:"name"`
+	// Args 是启动参数（stdio MCP 服务通常为空）。
+	Args []string `json:"args,omitempty"`
+}
+
 // Spec 是**一家软件的全部差异面**。
 //
 // 这就是旧家规格 的 Go 对应物：纯数据，无逻辑。
@@ -194,6 +209,10 @@ type Spec struct {
 	// Actions 是本家声明给界面的动作清单。
 	// 空 = 这家没有可编程动作（界面不画任何按钮）。
 	Actions []Action `json:"actions,omitempty"`
+	// MCP 声明"这家自带 MCP 服务形态"：界面据此在托管页给出"一键接入 agent"，
+	// 装配层把落位里的 Exe 写进各 AI 客户端的 mcpServers（键名 Name，参数 Args）。
+	// 空 = 这家没有 MCP 形态（绝大多数），界面不画接入卡。
+	MCP *MCPRule `json:"mcp,omitempty"`
 	// QuickVerb 指定"轮盘/托盘点这一家 = 直接触发哪个动作"（如截图），
 	// 实例不在场时先冷启动再触发。空 = 点击=启动（原行为）。
 	// 实证：机主要求截图软件全程不碰键盘——"启动"与"截图"二选一时，

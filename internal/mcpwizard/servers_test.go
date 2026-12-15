@@ -112,3 +112,58 @@ func TestCommandFound(t *testing.T) {
 		t.Error("空 command 不算存在")
 	}
 }
+
+// ClientServers 是台账的正向转置：按客户端列它登记的条目，
+// 与 ScanServers（按服务列登记方）同一份解析、同一份 found 判定。
+func TestClientServersTranspose(t *testing.T) {
+	home := t.TempDir()
+	write := func(rel, data string) {
+		path := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".claude.json", `{"mcpServers":{"guixu":{"command":"x","args":["mcp"]},"ghost":{"command":"E:/no/such.exe"}}}`)
+	write(".codex/config.toml", "[mcp_servers.guixu]\ncommand = \"x\"\nargs = [\"mcp\"]\n[mcp_servers.remote]\nurl = \"https://example/mcp\"\n")
+
+	byClient := clientServersAt(home)
+	claude, codex := byClient["claude"], byClient["codex"]
+	if len(claude) != 2 || claude[0].Name != "ghost" || claude[1].Name != "guixu" {
+		t.Fatalf("claude 清单不对（要按名排序）：%+v", claude)
+	}
+	if claude[0].Found {
+		t.Error("不存在的 command 必须 found=false")
+	}
+	if len(codex) != 2 {
+		t.Fatalf("codex 清单不对：%+v", codex)
+	}
+	for _, s := range codex {
+		if s.URL != "" && s.Found {
+			t.Error("远程型不判本机程序")
+		}
+		if len(s.Clients) != 1 || s.Clients[0] != "Codex" {
+			t.Errorf("登记方只该有本客户端自己：%+v", s.Clients)
+		}
+	}
+	// 未建档客户端 = 空表，不 panic。
+	if got := byClient["nope"]; got != nil {
+		t.Errorf("未建档客户端应空：%v", got)
+	}
+	// 转置一致性：台账里 guixu 的登记方数 = 列出 guixu 的客户端数。
+	var n int
+	for _, rows := range byClient {
+		for _, s := range rows {
+			if s.Name == "guixu" {
+				n++
+			}
+		}
+	}
+	for _, s := range scanServers(home) {
+		if s.Name == "guixu" && len(s.Clients) != n {
+			t.Fatalf("转置对不上：台账 %v 家，逐家清单 %d 处", s.Clients, n)
+		}
+	}
+}

@@ -544,6 +544,9 @@ func (w *wheelPage) wheelDetail(a wheelEntry) string {
 			}
 			return "归墟托管 · 启动当前生效版本"
 		}
+		if s, ok := spec.Get(a.Feature); ok && s.Process.Headless {
+			return "归墟托管 · 无驻留形态，由命令行/智能体按需调用"
+		}
 		return "旧页面入口 · 无法启动，请改选归墟应用"
 	default:
 		return a.Path

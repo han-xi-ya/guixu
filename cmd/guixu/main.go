@@ -189,6 +189,10 @@ func printSpec(s spec.Spec) {
 		s.Layout.TreePrefix, s.Layout.Anchor, s.Layout.AnchorAtRoot)
 	fmt.Printf("  进程     exe=%s 窗口类=%s 信使=%s\n",
 		s.Process.Exe, s.Process.WindowClass, s.Process.Messenger)
+	if s.MCP != nil {
+		fmt.Printf("  MCP      服务=%s 键名=%s 参数=%s\n",
+			s.MCP.Exe, s.MCP.Name, strings.Join(s.MCP.Args, " "))
+	}
 	if s.Process.DataRelocate != "" {
 		fmt.Printf("           配置=%s\n", s.Process.DataRelocate)
 	}
@@ -346,6 +350,13 @@ func runGUI() error {
 	m.SetApplicationConsole(spec.AppPiik, piikConsole(appLife, invalidator))
 	m.AddConsolePanel("crossdesk", crossdeskControls(appLife, invalidator))
 	m.AddConsolePanel(spec.AppMarkeron, markeronControls(appLife, invalidator))
+	// 自带 MCP 服务形态的家（spec.MCP 非空）统一挂"接入 AI 客户端"卡——
+	// 接线表只读数据，不写死软件名（红线 F7）。
+	for _, hs := range spec.All() {
+		if hs.MCP != nil {
+			m.AddConsolePanel(hs.ID, mcpAttachControls(hs))
+		}
+	}
 	wheel := newWheelPage(dataroot.Root(), invalidator)
 	wheel.dark = shell.Dark
 	defer wheel.close()

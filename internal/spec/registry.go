@@ -50,7 +50,17 @@ func Validate(s Spec) error {
 		if err := require("layout.anchor", s.Layout.Anchor); err != nil {
 			return err
 		}
-		return require("process.exe", s.Process.Exe)
+		if err := require("process.exe", s.Process.Exe); err != nil {
+			return err
+		}
+	}
+	if s.MCP != nil {
+		if err := require("mcp.exe", s.MCP.Exe); err != nil {
+			return err
+		}
+		if err := require("mcp.name", s.MCP.Name); err != nil {
+			return err
+		}
 	}
 	return nil
 }

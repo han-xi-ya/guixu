@@ -158,6 +158,9 @@ func (p LocalProcess) Start(id string, version string) error {
 	if err != nil {
 		return err
 	}
+	if s.Process.Headless {
+		return fmt.Errorf("%s 是无驻留形态（命令行/智能体按需调用），没有\"启动\"这回事——归墟只管它的版本与落位", s.NameCN)
+	}
 	v := strings.TrimSpace(version)
 	if v == "" {
 		v, err = p.ActiveVersion(id)
