@@ -243,6 +243,51 @@ func TestClosePopupTerminatesLoop(t *testing.T) {
 	}
 }
 
+// 轮盘开着时再按右键（机主实测"微卡"）：钩子吞掉物理事件后交还的一对注入
+// 右键会落到这个持捕获的弹窗。弹窗必须把它们吞净——既不销毁窗口，也不让
+// DefWindowProc 在 WM_RBUTTONUP 里 ReleaseCapture 拆掉悬停跟踪的鼠标捕获。
+func TestPopupSwallowsSecondRightClick(t *testing.T) {
+	items := []Item{{Label: "A"}, {Label: "B"}}
+	done := make(chan error, 1)
+	go func() { done <- Show(-30000, -30000, items) }()
+	// 同步收尾：关弹窗并等它的消息线程真正退干净，否则残留会污染后续用例
+	// （TestClosePopupDuringCreation 依赖 popSessions 起始为空）。
+	t.Cleanup(func() {
+		ClosePopup()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("popup thread did not finish after ClosePopup")
+		}
+	})
+	h := msgwin.WaitForClass("Guixu.QuickWheel.Popup", uint32(os.Getpid()), 3*time.Second)
+	if h == 0 {
+		t.Fatal("popup not found")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if v, _, _ := popUser.NewProc("IsWindowVisible").Call(h); v != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("popup not visible")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// SendMessage 同步处理：返回即弹窗线程已跑完这条消息。右键对被弹窗吞掉，
+	// 既不销毁窗口、也不关闭（关闭只认左键/Esc/失焦）。
+	popUser.NewProc("SendMessageW").Call(h, 0x0204, 0, 140|140<<16) // WM_RBUTTONDOWN
+	popUser.NewProc("SendMessageW").Call(h, 0x0205, 0, 140|140<<16) // WM_RBUTTONUP
+	if alive, _, _ := popUser.NewProc("IsWindow").Call(h); alive == 0 {
+		t.Fatal("a second right click destroyed the popup")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("second right click closed the popup: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
 func TestClosePopupDuringCreation(t *testing.T) {
 	finished := make(chan error, 1)
 	go func() { finished <- Show(-30000, -30000, []Item{{Label: "A"}}) }()

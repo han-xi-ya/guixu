@@ -502,6 +502,12 @@ func popProc(h, msg, w, l uintptr) uintptr {
 			popUser.NewProc("SetCapture").Call(h)
 			popSetCursor.Call(popArrow)
 			return 0
+		case 0x0204, 0x0205: // WM_RBUTTONDOWN/UP
+			// 轮盘开着时再按右键：钩子已吞掉物理事件、交还一对注入右键。这对
+			// 注入因本窗持有鼠标捕获而落到这里。若放任 DefWindowProc，它会在
+			// WM_RBUTTONUP 里 ReleaseCapture（拆掉悬停跟踪赖以工作的捕获）并走
+			// 一遍上下文菜单往返——表现为"再单击右键微卡"。直接吞掉。
+			return 0
 		case 0x0202:
 			i, j, _ := p.hit(int(int16(l)), int(int16(l>>16)))
 			if j > 0 {
