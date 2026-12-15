@@ -14,8 +14,8 @@ import (
 func u16le(s string) []byte { return encodeINI(s, encUTF16LE)[2:] }
 
 // realSampleUTF16 把机主实测的 TaskbarTB.ini 样本（ini_template.txt 即其全文，
-// 仅 WhiteTextOriginal 拨回出厂的 -1）编成软件真实落盘的 UTF-16 LE + BOM + CRLF 形状。
-// 断言的键位与取值逐字对照 1.52 写出的文件。
+// 仅 WhiteTextOriginal 拨回出厂的 -1、HideTrayIcon 拨成归墟默认的 1）编成软件真实落盘的
+// UTF-16 LE + BOM + CRLF 形状。断言的键位与取值逐字对照 1.52 写出的文件。
 func realSampleUTF16(t *testing.T) []byte {
 	t.Helper()
 	s := strings.ReplaceAll(string(iniTemplate), "\n", "\r\n")
@@ -41,7 +41,7 @@ func TestParseRealSample(t *testing.T) {
 		{"traymode", "-1"}, {"trayopacity", "0"}, {"traycolor", "#000000"},
 		{"taskbaroverflowfollow", "1"}, {"quicksettingsfollow", "0"},
 		{"quicksettingswhitetext", "0"}, {"paneloverwindow", "1"},
-		{"log", "1"}, {"hidetrayicon", "0"}, {"startmenunormal", "0"},
+		{"log", "1"}, {"hidetrayicon", "1"}, {"startmenunormal", "0"},
 	} {
 		if got, ok := d.keyValue[kv.key]; !ok || got != kv.raw {
 			t.Fatalf("样本键位对不上：%s got %q(ok=%v) want %q", kv.key, got, ok, kv.raw)

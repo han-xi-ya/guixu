@@ -7,7 +7,8 @@ package taskbartb
 // 格式口径全部以机主实测样本为准（build/guixudata/taskbartb/TaskbarTB.ini，
 // 由 TaskbarTB 1.52 自己写出）：UTF-16 LE + BOM、CRLF 换行、`[Settings]` 段内
 // `Key=Value` 全为紧凑写法（等号两侧无空格），`#` 开头是整行注释。
-// ini_template.txt 就是那份样本（只把 WhiteTextOriginal 拨回"未改动"的 -1），
+// ini_template.txt 就是那份样本（只把 WhiteTextOriginal 拨回"未改动"的 -1、
+// HideTrayIcon 拨成 1——归墟默认藏自身托盘图标），
 // 新建配置文件以它为底，保证生成的文件与软件自产的同形。
 //
 // 读写纪律：
@@ -64,7 +65,9 @@ type Config struct {
 	StartMenuNormal        bool   // 仅 Win10：打开开始菜单等时任务栏暂复系统外观
 }
 
-// DefaultConfig 是"软件刚出厂"的一档：与实测样本（1.52 新建时自写的默认值）逐项一致。
+// DefaultConfig 是"归墟出厂"的一档：与实测样本（1.52 新建时自写的默认值）逐项一致，
+// 唯二有意偏离：WhiteTextOriginal=-1（不带实测机的内部状态）、HideTrayIcon=true
+// （归墟托管场景默认藏掉 TaskbarTB 自身托盘图标，机主可在设置面板开关拨回）。
 func DefaultConfig() Config {
 	return Config{
 		Mode:                   0,
@@ -86,7 +89,7 @@ func DefaultConfig() Config {
 		QuickSettingsWhiteText: false,
 		PanelOverWindow:        1,
 		Log:                    true,
-		HideTrayIcon:           false,
+		HideTrayIcon:           true,
 		StartMenuNormal:        false,
 	}
 }
