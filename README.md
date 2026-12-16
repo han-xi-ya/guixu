@@ -35,18 +35,6 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 
 ![工作台 模块目录](assets/screenshots/gx-workbench.png)
 
-**版本管理** —— 已装与上游版本同页并列，不可装的版本如实标原因：
-
-![版本管理](assets/screenshots/gx-hosted.png)
-
-**网络工具** —— 局域网发现、端口探测/查杀、Wi-Fi 与公网 IP：
-
-![网络工具](assets/screenshots/gx-network.png)
-
-**设置** —— 偏好、外观与数据目录树（各级大小、文件数、用途）：
-
-![设置](assets/screenshots/gx-settings.png)
-
 ## 已登记托管（27 家）
 
 登记 ≠ 安装：不自动下载、启动或接管已在跑的实例。全量实况跑 `guixu spec`。
