@@ -233,7 +233,6 @@ var storageDirs = [...]struct{ name, intent string }{
 	{spec.AppPiik, "Piik 本机服务的配置与日志"},
 	{spec.FeatureWechat, "微信 ClawBot 的账号账与受管附件明文（打开过的入站文件）"},
 	{spec.FeatureFileshare, "局域网快传的分享根目录与收件夹（inbox）；删了会丢访客投来的文件"},
-	{"taskbartb", "内置任务栏透明的工作副本"},
 	{"backups", "export-ledger 导出的账本快照（防丢）"},
 	{"logs", "归墟运行日志，一天一份"},
 	{"runtime", "单实例锁等现场；运行期间别动"},

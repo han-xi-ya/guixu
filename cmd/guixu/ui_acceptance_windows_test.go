@@ -245,6 +245,9 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 	})
 	nav := make([]product.NavItem, 0, len(spec.All())+len(assembly.pages))
 	for _, s := range spec.All() {
+		if s.Hidden {
+			continue // 与 runGUI 同口径：Hidden 的家不上导航
+		}
 		nav = append(nav, product.NavItem{ID: s.ID, Label: s.NameCN, Category: s.Category})
 	}
 	for _, p := range assembly.pages {
@@ -630,7 +633,7 @@ func acceptanceEnterLabels(id string) []string {
 	case "home":
 		return []string{"软件管理", "模块目录"}
 	}
-	if _, ok := spec.Get(id); ok {
+	if s, ok := spec.Get(id); ok && !s.Hidden {
 		return []string{"控制台", "版本管理"}
 	}
 	return nil

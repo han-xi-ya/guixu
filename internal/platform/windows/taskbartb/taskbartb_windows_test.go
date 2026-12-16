@@ -29,7 +29,7 @@ func TestExtractIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("首次释放失败：%v", err)
 	}
-	if want := filepath.Join(root, "taskbartb", "TaskbarTB.exe"); path != want {
+	if want := filepath.Join(root, "versions", "taskbartb", "1.52.0.0", "TaskbarTB.exe"); path != want {
 		t.Fatalf("落点不对：got %s want %s", path, want)
 	}
 	got, err := os.ReadFile(path)

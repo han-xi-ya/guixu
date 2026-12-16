@@ -4,7 +4,8 @@ package taskbartb
 
 // ———— TaskbarTB.ini 的解析与序列化（方案 B：配置写回已生效）————
 //
-// 格式口径全部以机主实测样本为准（build/guixudata/taskbartb/TaskbarTB.ini，
+// 格式口径全部以机主实测样本为准（机主旧释放位 build/guixudata/taskbartb/TaskbarTB.ini，
+// 现为 versions/taskbartb/<版本>/ 下同名单一文件，
 // 由 TaskbarTB 1.52 自己写出）：UTF-16 LE + BOM、CRLF 换行、`[Settings]` 段内
 // `Key=Value` 全为紧凑写法（等号两侧无空格），`#` 开头是整行注释。
 // ini_template.txt 就是那份样本（只把 WhiteTextOriginal 拨回"未改动"的 -1、

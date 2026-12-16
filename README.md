@@ -107,9 +107,10 @@ guixudata\
 ├── logs\       运行日志，一天一份
 ├── runtime\    单实例锁等现场
 ├── piik\       Piik 本机服务的配置与日志
-├── wechat\     微信 ClawBot 受管附件明文（账号账在 state/wechat.json）
-└── taskbartb\  内置任务栏透明的工作副本
+└── wechat\     微信 ClawBot 受管附件明文（账号账在 state/wechat.json）
 ```
+
+（内置的 TaskbarTB 也在 versions\ 里：versions\taskbartb\<版本>\，字节随归墟产物嵌入、释放后按路径托管启停。）
 
 默认在 exe 同级；设置 → 存储目录可改绑新目录（只改下次启动位置，不搬文件），目录树实时显示各级大小、文件数与用途。
 

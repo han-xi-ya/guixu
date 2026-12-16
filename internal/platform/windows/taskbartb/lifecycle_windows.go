@@ -93,6 +93,9 @@ func (m *Manager) Start() (Status, error) {
 	if err != nil {
 		return Status{Note: "释放失败：" + err.Error()}, err
 	}
+	if err := RecordPlacement(m.Root); err != nil {
+		return Status{Note: "落位记账失败：" + err.Error()}, err
+	}
 	if err := m.ensureINI(); err != nil {
 		return Status{Note: "配置文件备置失败：" + err.Error()}, err
 	}
@@ -141,6 +144,15 @@ func (m *Manager) ReadConfig() (Config, error) {
 func (m *Manager) WriteConfig(c Config) error {
 	c = c.normalize()
 	if err := Validate(c); err != nil {
+		return err
+	}
+	// 落位树里的目录必须"有锚点、账里有名"才合契约（own-layout /
+	// own-ledger-truth）。写 INI 会建目录，所以先把 exe 落位并记账——
+	// 不然机主只改设置没启动过，versions/ 下就多出一个空壳目录（判据红）。
+	if _, err := Extract(m.Root); err != nil {
+		return err
+	}
+	if err := RecordPlacement(m.Root); err != nil {
 		return err
 	}
 	path := IniPath(m.Root)

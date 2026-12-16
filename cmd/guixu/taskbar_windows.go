@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +41,31 @@ type taskbarController interface {
 
 func newTaskbarView(root string, inv *vivaapp.Invalidator) func(vivaui.C) {
 	return taskbarView(taskbartb.New(root), inv)
+}
+
+// taskbarPlacementStartup 是 GUI 启动时的内置副本搬家接线（2026-12-16 裁定：
+// 释放位从数据根 taskbartb\ 迁进落位树 versions\taskbartb\<版本>\）。
+// 幂等：老位置不存在直接过去。结果只按封闭词表记行日志（红线：日志不写
+// 路径与诊断原文），失败另打 stderr——专属页后续动作还会如实再报一次。
+func taskbarPlacementStartup(root string) {
+	mg, err := taskbartb.New(root).Migrate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "guixu: taskbartb 落位搬家未完成：", err)
+		recordPlacementEvent(root, windowTaskbarMigrateFailed)
+		return
+	}
+	if !mg.Empty() {
+		recordPlacementEvent(root, windowTaskbarMigrated)
+	}
+}
+
+func recordPlacementEvent(root string, event windowEvent) {
+	logs, err := os.OpenRoot(filepath.Join(root, "logs"))
+	if err != nil {
+		return // 日志目录都开不出来，搬家结果不是能拦启动的事
+	}
+	defer logs.Close()
+	_ = writeWindowEvent(logs, time.Now(), event)
 }
 
 func taskbarView(mgr taskbarController, inv *vivaapp.Invalidator) func(vivaui.C) {
@@ -419,7 +446,7 @@ func taskbarView(mgr taskbarController, inv *vivaapp.Invalidator) func(vivaui.C)
 					aboutOpen = !aboutOpen
 				}
 				if aboutOpen {
-					vivaui.Wrap(c, "内置副本由机主提供（文件版本 1.52.0.0，字节原样嵌入），首次启动时释放到数据根 taskbartb\\TaskbarTB.exe，此后归墟按这条路径认进程、做启停。").FillWidth().Muted()
+					vivaui.Wrap(c, "内置副本由机主提供（文件版本 1.52.0.0，字节原样嵌入），释放到数据根 "+taskbartb.RelDir()+"\\TaskbarTB.exe，与托管软件同一棵落位树、同一本账；归墟按这条路径认进程、做启停。").FillWidth().Muted()
 					vivaui.Wrap(c, "本页摆全 21 个设置项，改动停手约半秒自动改写释放目录的 TaskbarTB.ini（软件自产的未知键与注释原样保留）；正在运行时静默重启生效，未在运行则下次启动生效。它托盘菜单里的开关（如开机自启）仍归它自己管。").FillWidth().Muted()
 					vivaui.Wrap(c, fmt.Sprintf("随附字节 %d KiB（SHA-256 前 8 位 %s），由内置功能页体积闸兜底。",
 						taskbartb.EmbeddedBytes()/1024, taskbartb.EmbeddedSHA256()[:8])).FillWidth().Muted()

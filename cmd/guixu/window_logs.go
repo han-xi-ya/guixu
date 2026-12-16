@@ -23,6 +23,8 @@ const (
 	windowTrayMenuStopped
 	windowLoopReturned
 	windowLoopFailed
+	windowTaskbarMigrated
+	windowTaskbarMigrateFailed
 )
 
 func writeWindowEvent(root *os.Root, now time.Time, event windowEvent) error {
@@ -36,7 +38,10 @@ func writeWindowEvent(root *os.Root, now time.Time, event windowEvent) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(f, now.Format(time.RFC3339), [...]string{"opened", "hidden", "restored", "closed", "quit_requested", "tray_menu_stopped", "loop_returned", "loop_failed"}[event])
+	_, err = fmt.Fprintln(f, now.Format(time.RFC3339), [...]string{
+		"opened", "hidden", "restored", "closed", "quit_requested", "tray_menu_stopped",
+		"loop_returned", "loop_failed", "taskbartb_migrated", "taskbartb_migrate_failed",
+	}[event])
 	return errors.Join(err, f.Close())
 }
 

@@ -25,7 +25,7 @@ func (m *Model) moduleGroups() []NavGroup {
 	}
 	for _, s := range spec.All() {
 		if s.Hidden {
-			seen[s.ID] = true
+			// 不上目录；同 id 的自研功能页（装配层注入）照常上，否则专属页在目录里消失。
 			continue
 		}
 		add(NavItem{ID: s.ID, Label: s.NameCN, Category: s.Category})

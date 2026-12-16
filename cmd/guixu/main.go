@@ -287,6 +287,10 @@ func runGUI() error {
 	defer lock.Release()
 
 	m := ui.NewModel()
+	// 内置 TaskbarTB 的落位搬家（2026-12-16 裁定）：老释放位挪进落位树。
+	// 结果按封闭词表记行日志（不写路径与诊断原文），失败另打 stderr，
+	// 专属页的后续动作会再把同一件事如实报给机主。
+	taskbarPlacementStartup(dataroot.Root())
 	// **装配层注入动作执行器**：UI 不 import engine（依赖方向判据）。
 	runAction := func(softwareID, verb string) (bool, string) {
 		s, ok := spec.Get(softwareID)
@@ -343,6 +347,9 @@ func runGUI() error {
 	shell := ui.NewShell()
 	nav := make([]ui.NavItem, 0, len(spec.All()))
 	for _, s := range spec.All() {
+		if s.Hidden {
+			continue // 不上屏的家（如内置 TaskbarTB 的落位登记）不占侧栏，页面由功能页名录给
+		}
 		nav = append(nav, ui.NavItem{ID: s.ID, Label: s.NameCN, Category: s.Category})
 	}
 	appLife, stopTools := context.WithCancel(context.Background())

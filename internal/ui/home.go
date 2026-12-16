@@ -246,6 +246,9 @@ func (m *Model) buildRows() {
 
 	for _, s := range spec.All() {
 		seen[s.ID] = true
+		if s.Hidden {
+			continue // 账里有它的落位，但不上软件管理表（内置副本走专属页）
+		}
 		e := m.own.Entries[s.ID]
 		pairs = append(pairs, rowPair{id: s.ID, row: []string{
 			s.NameCN, statusOf(e), activeOf(e), hostedOf(e), flagsOf(s.ID, e, m.drift),

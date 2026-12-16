@@ -30,7 +30,9 @@ func wheelAppCatalog(root string) []wheelApp {
 	process := engine.LocalProcess{OwnRoot: root}
 	for _, s := range spec.All() {
 		// 无驻留形态与专属控制台形态同形：轮盘点击=启动，起不起来的东西不列。
-		if s.Process.SessionOwned || s.Process.Headless || s.Process.Exe == "" {
+		// Hidden 的家（内置副本的落位登记）也不列——它的操作面在专属功能页，
+		// 条目由 featurePages 名录给，轮盘里不许出现第二个入口。
+		if s.Hidden || s.Process.SessionOwned || s.Process.Headless || s.Process.Exe == "" {
 			continue
 		}
 		id, quick := s.ID, s.QuickVerb
