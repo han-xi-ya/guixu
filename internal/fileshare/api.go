@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -74,31 +75,37 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusBadRequest, "非法路径")
 		return
 	}
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() {
-		reject(w, http.StatusNotFound, "目录不存在")
-		return
-	}
-	list, err := os.ReadDir(dir)
+	root, err := os.OpenRoot(cfg.ShareDir)
 	if err != nil {
-		reject(w, http.StatusInternalServerError, "读取目录失败")
+		reject(w, http.StatusNotFound, "分享目录不可用")
 		return
 	}
-	base := filepath.ToSlash(dir)
-	rootBase := filepath.ToSlash(filepath.Clean(cfg.ShareDir))
-	rel := strings.TrimPrefix(base, rootBase)
-	rel = strings.TrimPrefix(rel, "/")
+	defer root.Close()
+	relPath, err := filepath.Rel(cfg.ShareDir, dir)
+	if err != nil {
+		reject(w, http.StatusBadRequest, "非法路径")
+		return
+	}
+	list, err := fs.ReadDir(root.FS(), filepath.ToSlash(relPath))
+	if err != nil {
+		reject(w, http.StatusNotFound, "目录不可用")
+		return
+	}
+	rel := filepath.ToSlash(relPath)
+	if rel == "." {
+		rel = ""
+	}
 	entries := make([]entry, 0, len(list))
 	for _, it := range list {
 		if strings.HasPrefix(it.Name(), ".") {
 			continue // 隐藏点开头文件，少暴露内部账
 		}
 		fi, err := it.Info()
-		size := int64(0)
-		mod := fi.ModTime()
+		var size int64
 		if err != nil {
 			continue // 半路消失的条目跳过，不让一个坏条目毁掉整页
 		}
+		mod := fi.ModTime()
 		if !it.IsDir() {
 			size = fi.Size()
 		}
@@ -131,29 +138,71 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusBadRequest, "非法路径")
 		return
 	}
-	f, err := os.Open(p)
+	root, err := os.OpenRoot(cfg.ShareDir)
+	if err != nil {
+		reject(w, http.StatusNotFound, "分享目录不可用")
+		return
+	}
+	defer root.Close()
+	rel, err := filepath.Rel(cfg.ShareDir, p)
+	if err != nil {
+		reject(w, http.StatusBadRequest, "非法路径")
+		return
+	}
+	f, err := root.Open(rel)
 	if err != nil {
 		reject(w, http.StatusNotFound, "文件不存在")
 		return
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	if err != nil || fi.IsDir() {
+	if err != nil || !fi.Mode().IsRegular() {
 		reject(w, http.StatusNotFound, "文件不存在")
+		return
+	}
+	if r.URL.Query().Get("preview") == "1" {
+		serveImagePreview(w, r, f, fi)
 		return
 	}
 	w.Header().Set("Content-Disposition", contentDisposition(fi.Name()))
 	cw := &countWriter{ResponseWriter: w}
 	http.ServeContent(cw, r, fi.Name(), fi.ModTime(), f)
-	s.record("down", 1, cw.n)
-	s.emit(Event{Kind: "download", Text: fmt.Sprintf("下载 %s · %s · 来自 %s",
-		fi.Name(), humanBytes(cw.n), clientIP(r.RemoteAddr))})
+	if r.Method == http.MethodGet && (cw.status == http.StatusOK || cw.status == http.StatusPartialContent) {
+		s.record("down", 1, cw.n)
+		s.emit(Event{Kind: "download", Text: fmt.Sprintf("下载 %s · %s · 来自 %s",
+			fi.Name(), humanBytes(cw.n), clientIP(r.RemoteAddr))})
+	}
 }
 
-// countWriter 只为一件事：把真实写出字节数记进账本（Range 断点续传不虚报全量）。
+// serveImagePreview only renders known raster formats inline, never active content.
+func serveImagePreview(w http.ResponseWriter, r *http.Request, f *os.File, fi os.FileInfo) {
+	var head [512]byte
+	n, err := f.ReadAt(head[:], 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		reject(w, http.StatusInternalServerError, "读取图片失败")
+		return
+	}
+	contentType := http.DetectContentType(head[:n])
+	switch contentType {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp":
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
+	default:
+		reject(w, http.StatusUnsupportedMediaType, "该文件不支持图片预览")
+	}
+}
+
+// countWriter records the response status and bytes written, including partial downloads.
 type countWriter struct {
 	http.ResponseWriter
-	n int64
+	n      int64
+	status int
+}
+
+func (c *countWriter) WriteHeader(status int) {
+	c.status = status
+	c.ResponseWriter.WriteHeader(status)
 }
 
 func (c *countWriter) Write(p []byte) (int, error) {
@@ -218,6 +267,13 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		Size int64  `json:"size"`
 	}
 	var done []saved
+	fail := func(code int, msg string) {
+		if len(done) == 0 {
+			reject(w, code, msg)
+			return
+		}
+		writeJSON(w, code, map[string]any{"saved": done, "error": msg})
+	}
 	from := clientIP(r.RemoteAddr)
 	for {
 		part, err := mr.NextPart()
@@ -228,44 +284,32 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, http.ErrMissingFile) {
 				continue
 			}
-			// MaxBytesReader 掐断或流损坏：如实报错，不假装已收全。
-			msg := "上传中断：请求体超限或格式错误"
-			if len(done) == 0 {
-				reject(w, http.StatusRequestEntityTooLarge, msg)
-				return
-			}
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
-				"saved": done, "error": msg})
+			fail(http.StatusRequestEntityTooLarge, "上传中断：请求体超限或格式错误")
 			return
 		}
 		if part.FileName() == "" {
 			continue // 纯表单字段忽略
 		}
 		name := trimBaseName(part.FileName())
-		dst, err := uniquePath(cfg.InboxDir, name)
+		f, err := createInboxFile(cfg.InboxDir, name)
 		if err != nil {
-			reject(w, http.StatusInternalServerError, "收件夹不可写")
+			fail(http.StatusInternalServerError, "收件夹不可写")
 			return
 		}
-		f, err := os.Create(dst)
-		if err != nil {
-			reject(w, http.StatusInternalServerError, "收件夹不可写")
-			return
-		}
+		dst := f.Name()
 		// 有界读取：上限+1 字节，落进来超了就是超限。
 		n, err := io.Copy(f, io.LimitReader(part, cfg.MaxUploadBytes+1))
 		closeErr := f.Close()
-		_ = part.Close()
 		if err != nil || closeErr != nil {
 			_ = os.Remove(dst)
-			reject(w, http.StatusInternalServerError, "写入失败")
+			fail(http.StatusInternalServerError, "写入失败")
 			return
 		}
 		if n > cfg.MaxUploadBytes {
 			_ = os.Remove(dst)
 			s.emit(Event{Kind: "reject", Text: fmt.Sprintf("拒绝上传 %s · 超过单文件上限 %s · 来自 %s",
 				name, humanBytes(cfg.MaxUploadBytes), from)})
-			reject(w, http.StatusRequestEntityTooLarge,
+			fail(http.StatusRequestEntityTooLarge,
 				fmt.Sprintf("单个文件不得超过 %s", humanBytes(cfg.MaxUploadBytes)))
 			return
 		}
@@ -281,10 +325,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"saved": done})
 }
 
-// uniquePath 收件夹内防撞名：name → name-1.ext → name-2.ext…
-func uniquePath(dir, name string) (string, error) {
+// createInboxFile claims a unique name without replacing files from concurrent uploads.
+func createInboxFile(dir, name string) (*os.File, error) {
 	if err := mkdirAll(dir); err != nil {
-		return "", err
+		return nil, err
 	}
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
@@ -294,11 +338,12 @@ func uniquePath(dir, name string) (string, error) {
 			cand = fmt.Sprintf("%s-%d%s", stem, i, ext)
 		}
 		p := filepath.Join(dir, cand)
-		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-			return p, nil
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+		if !errors.Is(err, os.ErrExist) {
+			return f, err
 		}
 	}
-	return "", errors.New("同名文件过多")
+	return nil, errors.New("同名文件过多")
 }
 
 // handleNote 文本便签：POST 小 JSON（有界读取），入内存环形账并广播事件。

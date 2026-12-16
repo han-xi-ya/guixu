@@ -64,6 +64,16 @@ func TestStatusURLsAssembledByBackend(t *testing.T) {
 	}
 }
 
+func TestDefaultHTTPPortDoesNotNeedATypedPort(t *testing.T) {
+	s := New(Config{})
+	if got := s.Config().Port; got != 80 {
+		t.Fatalf("默认监听端口 = %d，要 80", got)
+	}
+	if got := accessURL("192.168.1.9", s.Config().Port); got != "http://192.168.1.9/" {
+		t.Fatalf("默认端口的扫码地址 = %q", got)
+	}
+}
+
 func TestStatusWithoutHostHintsFallsBackLocal(t *testing.T) {
 	s := New(Config{Port: -1, ShareDir: t.TempDir()})
 	if err := s.Start(); err != nil {

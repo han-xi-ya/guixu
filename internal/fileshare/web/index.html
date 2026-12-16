@@ -6,326 +6,534 @@
 <title>局域网快传</title>
 <style>
 :root{
-  --bg:#f4f5f7; --card:#ffffff; --ink:#1c1e21; --muted:#6b7280; --line:#e5e7eb;
-  --pri:#2563eb; --pri-ink:#ffffff; --ok:#16a34a; --bad:#dc2626; --soft:#eef2ff;
+  color-scheme:light dark;
+  --bg:#f4f6fa; --card:#fff; --ink:#182237; --muted:#536176; --line:#dce3ee;
+  --pri:#2155be; --button:#2457c5; --pri-ink:#fff; --ok:#176b46; --bad:#a62b24; --soft:#eef3ff;
 }
-@media (prefers-color-scheme: dark){
+@media (prefers-color-scheme:dark){
   :root{
-    --bg:#17181c; --card:#212329; --ink:#e6e7ea; --muted:#9aa0aa; --line:#31343b;
-    --pri:#3b82f6; --pri-ink:#ffffff; --ok:#22c55e; --bad:#ef4444; --soft:#232839;
+    --bg:#141820; --card:#1c222d; --ink:#edf2fa; --muted:#a9b6c8; --line:#364153;
+    --pri:#9bbcfc; --button:#285cc7; --ok:#83ddb0; --bad:#ffaca7; --soft:#24334d;
   }
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);
   font:15px/1.55 system-ui,"Segoe UI","Microsoft YaHei",sans-serif}
-main{max-width:760px;margin:0 auto;padding:14px}
-h1{font-size:19px;margin:6px 2px 14px}
-h1 small{font-weight:400;color:var(--muted);font-size:12px;margin-left:8px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;
-  padding:14px;margin-bottom:14px}
-.card h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:600}
-.crumb{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:13px;margin-bottom:8px}
-.crumb a{color:var(--pri);text-decoration:none}
-.crumb span.sep{color:var(--muted)}
-.rows{display:flex;flex-direction:column}
-.row{display:flex;align-items:center;gap:10px;padding:9px 4px;border-bottom:1px solid var(--line);
-  text-decoration:none;color:inherit}
-.row:last-child{border-bottom:none}
-.row:link:hover,.row:hover{background:var(--soft)}
-.row .nm{flex:1;min-width:0;overflow-wrap:anywhere}
-.row .dir{font-weight:600}
-.row .meta{color:var(--muted);font-size:12px;white-space:nowrap;text-align:right}
-.row .thumb{flex:none;height:44px;width:44px;object-fit:cover;border-radius:8px;
-  background:var(--soft);cursor:zoom-in}
-button{font:inherit;border:none;border-radius:9px;padding:9px 16px;background:var(--pri);
-  color:var(--pri-ink);cursor:pointer}
-button:disabled{opacity:.5;cursor:default}
-button.ghost{background:transparent;color:var(--pri);border:1px solid var(--line)}
-textarea{width:100%;min-height:88px;font:inherit;border:1px solid var(--line);border-radius:9px;
-  padding:10px;background:var(--bg);color:var(--ink);resize:vertical}
-.note{background:var(--soft);border-radius:9px;padding:10px;margin-top:8px;white-space:pre-wrap;
-  overflow-wrap:anywhere}
-.note .tag{display:block;font-size:12px;color:var(--muted);margin-top:6px}
-.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:10px}
-.bar i{display:block;height:100%;width:0;background:var(--pri);transition:width .2s}
-.hint{font-size:12px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
-.msg{font-size:13px;margin-top:8px}
-.msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)}
-.empty{color:var(--muted);font-size:13px;padding:14px 4px}
-input[type=file]{display:none}
-.filelabel{display:inline-block;margin-top:10px}
-.donecard{margin-top:10px;border:1px solid var(--ok);border-radius:9px;padding:10px 12px;
-  background:var(--soft)}
-.donecard .okline{color:var(--ok);font-size:13px;overflow-wrap:anywhere}
-.donecard button{margin-top:8px}
-.toast{position:fixed;top:10px;left:50%;transform:translateX(-50%);max-width:92%;z-index:60;
-  background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 14px;
-  font-size:13px;animation:tin .35s ease}
-.toast b{color:var(--ok);font-weight:600;margin-right:6px}
-@keyframes tin{from{opacity:0;transform:translate(-50%,-10px)}to{opacity:1;transform:translate(-50%,0)}}
-.lightbox{position:fixed;top:0;left:0;right:0;bottom:0;z-index:50;display:none;padding:12px;
-  background:rgba(0,0,0,.88);align-items:center;justify-content:center;cursor:zoom-out}
-.lightbox.show{display:flex}
-.lightbox img{max-width:100%;max-height:100%;border-radius:8px}
-@media (max-width:520px){
-  main{padding:10px;display:flex;flex-direction:column}
-  .row .meta{max-width:42%}
-  #upCard{order:9}
-  #upCard .filelabel, #upCard .filelabel button{display:block;width:100%}
-  #again, #noteSend{display:block;width:100%}
+main{max-width:800px;margin:auto;padding:24px 16px 36px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(24px,5vw,32px);line-height:1.25}
+h2{font-size:21px;line-height:1.35}
+h3{font-size:15px}
+.sub{margin-top:6px;color:var(--muted);overflow-wrap:anywhere}
+.tabs{position:sticky;top:0;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;margin:12px 0 4px;padding:8px 0;background:var(--bg)}
+button,.action{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;
+  padding:8px 12px;border:1px solid transparent;border-radius:9px;font:inherit;font-weight:600;
+  color:var(--pri-ink);background:var(--button);text-decoration:none;text-align:center;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible,.action:focus-visible,textarea:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+.ghost,.tabs button{color:var(--pri);background:var(--card);border-color:var(--line)}
+.ghost:hover:not(:disabled),.tabs button:hover{background:var(--soft)}
+.tabs button{color:var(--muted);padding:8px 3px}
+.tabs button[aria-selected=true]{color:var(--pri-ink);background:var(--button);border-color:var(--button)}
+.card{padding:clamp(14px,4vw,24px);background:var(--card);border:1px solid var(--line);border-radius:14px}
+.crumb{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-height:44px;margin-top:10px;
+  color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.crumb button{max-width:100%;background:transparent;color:var(--pri);padding-inline:8px;overflow-wrap:anywhere}
+.crumb button:hover{background:var(--soft)}
+.rows{margin-top:8px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;
+  padding:10px 0;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.row:last-child{border-bottom:0;padding-bottom:0}
+.row.dir{background:transparent;color:var(--ink);text-align:start;justify-content:flex-start;padding:8px 4px}
+.row.dir:last-child{padding-bottom:8px}
+.row.dir:hover{background:var(--soft)}
+.details{flex:1;min-width:0}
+.name,.msg{overflow-wrap:anywhere}
+.name{font-weight:600}
+.meta,.hint,.empty{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.meta{display:block;margin-top:3px}
+.dir .meta{flex:none;margin:0 0 0 auto}
+.actions,.row-actions{display:flex;align-items:center;gap:8px}
+.actions{flex-wrap:wrap;margin-top:14px}
+.row-actions{flex:none;gap:6px}
+.row-actions .action,.row-actions button{padding-inline:9px}
+.hint{margin-top:8px}
+.empty{padding:10px 0}
+.msg:not(:empty){margin-top:10px;white-space:pre-wrap}
+.msg.ok{color:var(--ok)}
+.msg.bad{color:var(--bad)}
+progress{display:block;width:100%;height:12px;margin-top:6px;accent-color:var(--pri)}
+.upload-progress{margin-top:14px}
+label{display:block;margin:16px 0 6px;font-weight:600}
+textarea{display:block;width:100%;min-height:108px;padding:10px;border:1px solid var(--line);
+  border-radius:9px;background:var(--bg);color:var(--ink);font:inherit;resize:vertical}
+.notes{margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+.note{margin-top:8px;padding:10px 12px;background:var(--soft);border-radius:9px}
+.note-text{white-space:pre-wrap;overflow-wrap:anywhere}
+dialog{width:min(880px,calc(100% - 24px));max-height:calc(100% - 24px);padding:14px;
+  border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.75)}
+.preview-head{display:flex;align-items:center;justify-content:space-between;gap:10px;overflow-wrap:anywhere}
+.preview-head h2{min-width:0}
+.preview-head button{flex:none}
+dialog img{display:block;max-width:100%;max-height:70vh;margin:10px auto 0;object-fit:contain}
+@media (max-width:480px){
+  main{padding:16px 12px 24px}
+  #pick,#noteSend{flex:1}
 }
 </style>
 </head>
 <body>
 <main>
-  <h1>局域网快传<small id="share"></small></h1>
+  <header>
+    <h1>局域网快传</h1>
+    <p class="sub" id="share">与同一局域网内的电脑传输文件和文本。</p>
+  </header>
+  <div class="tabs" role="tablist" aria-label="传输方式">
+    <button type="button" role="tab" id="browseTab" aria-controls="browse" aria-selected="true">从电脑下载</button>
+    <button type="button" role="tab" id="uploadTab" aria-controls="upCard" aria-selected="false" tabindex="-1">发送到电脑</button>
+    <button type="button" role="tab" id="notesTab" aria-controls="noteCard" aria-selected="false" tabindex="-1">文本便签</button>
+  </div>
 
-  <section class="card" id="browse">
-    <h2>文件</h2>
-    <div class="crumb" id="crumb"></div>
-    <div class="rows" id="list"><div class="empty">正在读取目录…</div></div>
+  <section class="card" id="browse" role="tabpanel" aria-labelledby="browseTab">
+    <h2>共享文件</h2>
+    <p class="sub">打开文件夹浏览，或点「下载」保存文件。</p>
+    <nav class="crumb" id="crumb" aria-label="当前目录"></nav>
+    <p class="msg" id="listMsg" role="status"></p>
+    <div class="rows" id="list"></div>
   </section>
 
-  <section class="card" id="upCard" hidden>
-    <h2>发送到本机</h2>
-    <input type="file" id="files" multiple>
-    <div id="upIdle">
-      <label class="filelabel"><button type="button" id="pick">选择文件</button></label>
+  <section class="card" id="upCard" role="tabpanel" aria-labelledby="uploadTab" hidden>
+    <h2>发送文件</h2>
+    <p class="sub">文件将保存在电脑的收件夹。</p>
+    <p class="hint" id="upHint" role="status">正在读取发送设置…</p>
+    <input type="file" id="files" aria-label="选择要发送的文件" multiple hidden>
+    <div class="actions" id="uploadActions" hidden>
+      <button type="button" id="pick">选择文件</button>
+      <button type="button" class="ghost" id="upCancel" hidden>取消发送</button>
     </div>
-    <div class="hint" id="upHint"></div>
-    <div class="bar" id="bar" hidden><i id="bari"></i></div>
-    <div class="msg" id="upMsg"></div>
-    <div class="donecard" id="upDone" hidden>
-      <div class="okline" id="upDoneText"></div>
-      <button type="button" id="again">继续发送</button>
+    <div class="upload-progress" id="upProgress" hidden>
+      <p class="hint" id="upProgressText"></p>
+      <progress id="bar" max="100" value="0" aria-label="本批文件发送进度"></progress>
     </div>
+    <p class="msg" id="upMsg" role="status"></p>
   </section>
 
-  <section class="card" id="noteCard" hidden>
-    <h2>文本便签 · 贴过来即互传</h2>
-    <textarea id="noteText" placeholder="粘贴或输入文本，发送到本机剪贴板流"></textarea>
-    <div style="margin-top:10px"><button id="noteSend">发送</button></div>
-    <div class="msg" id="noteMsg"></div>
-    <div id="notes"></div>
+  <section class="card" id="noteCard" role="tabpanel" aria-labelledby="notesTab" hidden>
+    <h2>文本便签</h2>
+    <p class="sub">发送文本，不用存成文件。各设备都能在此传输页查看便签。</p>
+    <p class="hint" id="noteAvailability" role="status">正在读取便签设置…</p>
+    <form id="noteForm" hidden>
+      <label for="noteText">要发送的文本</label>
+      <textarea id="noteText" placeholder="粘贴或输入文本"></textarea>
+      <div class="actions"><button type="submit" id="noteSend">发送便签</button></div>
+      <p class="msg" id="noteMsg" role="status"></p>
+    </form>
+    <section class="notes" id="noteHistory" aria-labelledby="recentNotesTitle" hidden>
+      <h3 id="recentNotesTitle">最近便签</h3>
+      <p class="msg" id="notesMsg" role="status">正在读取便签…</p>
+      <div id="notes"></div>
+    </section>
   </section>
 </main>
-<div class="toast" id="toast" hidden><b>✓</b>目录已更新</div>
-<div class="lightbox" id="lightbox"><img id="lightboxImg" alt=""></div>
+<dialog id="lightbox" aria-labelledby="previewTitle">
+  <div class="preview-head">
+    <h2 id="previewTitle">图片预览</h2>
+    <form method="dialog"><button class="ghost" autofocus>关闭预览</button></form>
+  </div>
+  <p class="msg" id="previewMsg" role="status"></p>
+  <img id="lightboxImg" alt="" hidden>
+</dialog>
 <script>
 "use strict";
+const byId = id => document.getElementById(id);
+const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+const list = byId("list"), listMsg = byId("listMsg"), crumb = byId("crumb");
+const filesInput = byId("files"), pick = byId("pick"), upCancel = byId("upCancel");
+const upProgress = byId("upProgress"), upProgressText = byId("upProgressText"), bar = byId("bar");
+const upMsg = byId("upMsg"), upHint = byId("upHint");
+const noteText = byId("noteText"), noteSend = byId("noteSend"), noteMsg = byId("noteMsg");
+const notes = byId("notes"), notesMsg = byId("notesMsg");
+const lightbox = byId("lightbox"), previewImage = byId("lightboxImg"), previewMsg = byId("previewMsg");
+const imageName = /\.(jpe?g|png|gif|webp|bmp)$/i;
+let activeTab = tabs[0];
+let curDir = "", listRequest, listSig;
+let noteOn = false, notesRequest, notesSig;
+let uploadOn = false, maxUpload, maxUploadText, batch;
+
 function api(path, params){
-  var u = new URL(path, location.origin);
-  if (params) for (var k in params) u.searchParams.set(k, params[k]);
-  return u;
+  const url = new URL("/api/" + path, location.origin);
+  for (const key in params) url.searchParams.set(key, params[key]);
+  return url;
 }
-function esc(t){ var d = document.createElement("div"); d.textContent = t; return d.innerHTML; }
-function fmt(n){
-  if (n < 1000) return n + " B";
-  var u = ["KB","MB","GB","TB"], i = -1;
-  while (n >= 1000 && i < u.length-1){ n /= 1000; i++; }
-  return n.toFixed(1) + " " + u[i];
+function element(tag, className, text){
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  if (tag === "button") node.type = "button";
+  return node;
 }
-var IMG_EXT = /\.(jpe?g|png|gif|webp|bmp)$/i;
-function entriesSig(d){
-  return (d.entries || []).map(function(it){
-    return it.path + "@" + (it.dir ? "d" : it.size);
-  }).join(";");
+function message(el, text, kind = ""){
+  el.className = kind ? "msg " + kind : "msg";
+  if (el.textContent !== text) el.textContent = text;
 }
-
-var cur = "";
-var listReady = false, listSig = "";
-function loadList(dir){
-  cur = dir || "";
-  fetch(api("api/list", {dir: cur})).then(function(r){
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return r.json();
-  }).then(function(d){ render(d); }).catch(function(e){ fail(e); });
+function parseJSON(text){
+  try { return JSON.parse(text); } catch { return null; }
 }
-function fail(e){
-  document.getElementById("list").innerHTML =
-    <div class="empty">读取失败：' + esc(String(e.message || e)) + '。传输站可能已停止，请确认对方开着页面。</div>';
+function responseError(status, text, data){
+  return data?.error || text.trim() || "服务器响应异常（HTTP " + status + "）";
 }
-function crumb(dir){
-  var el = document.getElementById("crumb");
-  el.innerHTML = "";
-  var root = document.createElement("a"); root.textContent = "根目录";
-  root.href = "javascript:void 0"; root.onclick = function(){ loadList(""); };
-  el.appendChild(root);
-  if (!dir) return;
-  var acc = [];
-  dir.split("/").forEach(function(seg){
-    acc.push(seg);
-    el.appendChild(Object.assign(document.createElement("span"), {className:"sep", textContent:"/"}));
-    var a = document.createElement("a"); a.textContent = seg; a.href = "javascript:void 0";
-    var p = acc.join("/"); a.onclick = function(){ loadList(p); };
-    el.appendChild(a);
-  });
-}
-function render(d){
-  crumb(d.dir);
-  var box = document.getElementById("list");
-  listReady = true;
-  listSig = entriesSig(d);
-  if (!d.entries.length){ box.innerHTML = '<div class="empty">这个目录还是空的。</div>'; return; }
-  var rows = d.entries.map(function(it){
-    var href = it.dir ? "javascript:void 0" : api("api/download", {path: it.path}).href;
-    var meta = it.dir ? "目录" : fmt(it.size) + "<br>" + it.timeText;
-    var thumb = (!it.dir && IMG_EXT.test(it.name))
-      ? '<img class="thumb" loading="lazy" alt="" src="' + href + '">' : "";
-    return '<a class="row" href="' + href + '"' + (it.dir ? ' data-dir="' + esc(it.path) + '"' : "") + '>' +
-      thumb +
-      '<span class="nm' + (it.dir ? " dir" : "") + '">' + (it.dir ? "📁 " : "") + esc(it.name) + "</span>" +
-      '<span class="meta">' + meta + "</span></a>";
-  });
-  box.innerHTML = rows.join("");
-  box.querySelectorAll("[data-dir]").forEach(function(a){
-    a.onclick = function(){ loadList(a.getAttribute("data-dir")); };
-  });
-  box.querySelectorAll(".thumb").forEach(function(img){
-    img.onclick = function(e){ e.preventDefault(); openBox(img.getAttribute("src")); };
-  });
-}
-
-var toastTimer = null;
-function flashUpdated(){
-  var t = document.getElementById("toast");
-  t.hidden = false;
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(function(){ t.hidden = true; toastTimer = null; }, 2600);
-}
-setInterval(function(){
-  if (document.hidden || !listReady) return;
-  fetch(api("api/list", {dir: cur})).then(function(r){
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return r.json();
-  }).then(function(d){
-    if (entriesSig(d) !== listSig){ render(d); flashUpdated(); }
-  }).catch(function(){});
-}, 5000);
-
-function openBox(src){
-  document.getElementById("lightboxImg").src = src;
-  document.getElementById("lightbox").classList.add("show");
-}
-function closeBox(){
-  document.getElementById("lightbox").classList.remove("show");
-  document.getElementById("lightboxImg").removeAttribute("src");
-}
-document.getElementById("lightbox").onclick = closeBox;
-document.addEventListener("keydown", function(e){ if (e.key === "Escape") closeBox(); });
-
-var uploadOn = false, uploading = false;
-var maxText = "", idleHint = "";
-function setUpHint(t){ document.getElementById("upHint").textContent = t; }
-function resumeIdle(){
-  uploading = false;
-  document.getElementById("upIdle").hidden = false;
-  document.getElementById("pick").disabled = false;
-  if (idleHint) setUpHint(idleHint);
-}
-function startUpload(files){
-  if (uploading || !files.length) return;
-  uploading = true;
-  var i, total = 0;
-  for (i = 0; i < files.length; i++) total += files[i].size;
-  document.getElementById("upIdle").hidden = true;
-  document.getElementById("upDone").hidden = true;
-  var msg = document.getElementById("upMsg"); msg.className = "msg"; msg.textContent = "";
-  var bar = document.getElementById("bar"), bi = document.getElementById("bari");
-  bar.hidden = false; bi.style.width = "0%";
-  setUpHint("正在上传 " + files.length + " 个文件 · 共 " + fmt(total) + " · 单文件上限 " + maxText);
-  var fd = new FormData();
-  for (i = 0; i < files.length; i++) fd.append("file", files[i], files[i].name || ("粘贴文件" + (i + 1)));
-  var xhr = new XMLHttpRequest();
-  xhr.open("POST", api("api/upload").href);
-  xhr.upload.onprogress = function(e){ if (e.lengthComputable) bi.style.width = (e.loaded * 100 / e.total).toFixed(1) + "%"; };
-  xhr.onload = function(){
-    bar.hidden = true;
-    var body = {};
-    try { body = JSON.parse(xhr.responseText); } catch (e) { body = {error: xhr.responseText}; }
-    if (xhr.status === 200 && body.saved){
-      document.getElementById("files").value = "";
-      document.getElementById("upDoneText").textContent =
-        "已收到 " + body.saved.length + " 个文件：" + body.saved.map(function(f){ return f.name; }).join("、");
-      document.getElementById("upDone").hidden = false;
-      document.getElementById("pick").textContent = "再选一批";
-      resumeIdle();
-      loadList(cur);
-    } else {
-      var extra = body.saved && body.saved.length ? "（已先收到 " + body.saved.length + " 个）" : "";
-      msg.className = "msg bad";
-      msg.textContent = "上传失败：" + (body.error || xhr.responseText || ("HTTP " + xhr.status)) + extra;
-      resumeIdle();
-    }
-  };
-  xhr.onerror = function(){
-    bar.hidden = true;
-    msg.className = "msg bad";
-    msg.textContent = "上传中断：网络错误";
-    resumeIdle();
-  };
-  xhr.send(fd);
-}
-document.getElementById("pick").onclick = function(){ document.getElementById("files").click(); };
-document.getElementById("again").onclick = function(){
-  document.getElementById("upDone").hidden = true;
-  document.getElementById("files").click();
-};
-document.getElementById("files").onchange = function(){
-  var fs = this.files, arr = [], i;
-  for (i = 0; i < fs.length; i++) arr.push(fs[i]);
-  startUpload(arr);
-};
-document.addEventListener("paste", function(e){
-  if (!uploadOn) return;
-  var fl = e.clipboardData && e.clipboardData.files;
-  if (!fl || !fl.length) return;
-  e.preventDefault();
-  if (uploading){ setUpHint("正在上传，请稍候再粘贴。"); return; }
-  var arr = [], i;
-  for (i = 0; i < fl.length; i++) arr.push(fl[i]);
-  startUpload(arr);
-});
-function loadNotes(){
-  fetch(api("api/notes")).then(function(r){ return r.json(); }).then(function(d){
-    var box = document.getElementById("notes");
-    box.innerHTML = (d.notes || []).map(function(n){
-      return '<div class="note">' + esc(n.text) +
-        '<span class="tag">' + esc(n.from) + " · " + esc(n.timeText) + "</span></div>";
-    }).join("");
-  }).catch(function(){});
-}
-document.getElementById("noteSend").onclick = function(){
-  var t = document.getElementById("noteText").value.trim();
-  var msg = document.getElementById("noteMsg");
-  if (!t){ msg.className = "msg bad"; msg.textContent = "先写点什么再发送。"; return; }
-  this.disabled = true; msg.textContent = "";
-  fetch(api("api/note"), {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({text: t})}).then(function(r){
-      return r.text().then(function(b){ return {ok: r.ok, code: r.status, body: b}; });
-    }).then(function(x){
-      if (x.ok){ document.getElementById("noteText").value = ""; msg.className = "msg ok";
-        msg.textContent = "已发送。"; loadNotes(); }
-      else { msg.className = "msg bad"; msg.textContent = "发送失败：" + x.body; }
-    }).catch(function(e){ msg.className = "msg bad"; msg.textContent = "发送中断：" + e; })
-    .finally(function(){ document.getElementById("noteSend").disabled = false; });
-};
-var noteOn = false;
-setInterval(function(){ if (!document.hidden && noteOn) loadNotes(); }, 5000);
-fetch(api("api/info")).then(function(r){
-  return r.json();
-}).then(function(d){
-  document.getElementById("share").textContent = "分享 · " + d.shareName;
-  maxText = d.maxUploadText;
-  if (d.upload){
-    document.getElementById("upCard").hidden = false;
-    uploadOn = true;
-    idleHint = "选完自动开始上传 · 也可以直接粘贴图片 / 截图 / 文件 · 单文件上限 " + maxText;
-    setUpHint(idleHint);
+async function request(url, options){
+  let response;
+  try { response = await fetch(url, {cache:"no-store", ...options}); }
+  catch { throw new Error("网络连接失败，请确认电脑上的传输站仍在运行。"); }
+  if (!response.ok){
+    const text = await response.text().catch(() => "");
+    throw new Error(responseError(response.status, text, parseJSON(text)));
   }
-  if (d.note){ document.getElementById("noteCard").hidden = false; noteOn = true; loadNotes(); }
-  loadList("");
-}).catch(function(e){ fail(e); });
+  try { return await response.json(); }
+  catch { throw new Error("无法读取电脑返回的数据。"); }
+}
+function showTab(tab){
+  if (tab === activeTab) return;
+  activeTab.setAttribute("aria-selected", "false");
+  activeTab.tabIndex = -1;
+  byId(activeTab.getAttribute("aria-controls")).hidden = true;
+  activeTab = tab;
+  tab.setAttribute("aria-selected", "true");
+  tab.tabIndex = 0;
+  byId(tab.getAttribute("aria-controls")).hidden = false;
+  window.scrollTo(0, 0);
+  stopList();
+  stopNotes();
+  refresh();
+}
+for (const [index, tab] of tabs.entries()){
+  tab.onclick = () => showTab(tab);
+  tab.onkeydown = e => {
+    let next;
+    if (e.key === "ArrowLeft") next = (index + tabs.length - 1) % tabs.length;
+    else if (e.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    else return;
+    e.preventDefault();
+    showTab(tabs[next]);
+    tabs[next].focus();
+  };
+}
+
+function renderPath(){
+  const segments = curDir ? ["根目录", ...curDir.split("/")] : ["根目录"];
+  crumb.replaceChildren();
+  for (const [i, segment] of segments.entries()){
+    if (i) crumb.append(element("span", "", "/"));
+    if (i === segments.length - 1){
+      const current = element("span", "", segment);
+      current.setAttribute("aria-current", "location");
+      crumb.append(current);
+    } else {
+      const link = element("button", "", segment);
+      link.onclick = () => openDir(segments.slice(1, i + 1).join("/"));
+      crumb.append(link);
+    }
+  }
+}
+function renderList(entries){
+  if (!entries.length){
+    list.replaceChildren(element("p", "empty", "这个目录还是空的。"));
+    return;
+  }
+  const rows = document.createDocumentFragment();
+  for (const [i, entry] of entries.entries()){
+    const name = element("span", "name", entry.name);
+    if (entry.dir){
+      const folder = element("button", "row dir");
+      folder.onclick = () => openDir(entry.path);
+      folder.append(name, element("span", "meta", "文件夹 ›"));
+      rows.append(folder);
+      continue;
+    }
+    name.id = "file-name-" + i;
+    const row = element("div", "row"), details = element("div", "details");
+    const actions = element("div", "row-actions"), download = element("a", "action", "下载");
+    const sizeAndTime = [entry.sizeText, entry.timeText].filter(Boolean).join(" · ");
+    details.append(name, element("span", "meta", sizeAndTime));
+    if (imageName.test(entry.name)){
+      const preview = element("button", "ghost", "预览");
+      preview.setAttribute("aria-describedby", name.id);
+      preview.onclick = () => openPreview(entry);
+      actions.append(preview);
+    }
+    download.href = api("download", {path:entry.path});
+    download.download = entry.name;
+    download.setAttribute("aria-describedby", name.id);
+    actions.append(download);
+    row.append(details, actions);
+    rows.append(row);
+  }
+  list.replaceChildren(rows);
+}
+function stopList(){
+  listRequest?.abort();
+  listRequest = undefined;
+}
+function openDir(dir){
+  stopList();
+  curDir = dir;
+  listSig = undefined;
+  list.replaceChildren();
+  message(listMsg, "正在读取目录…");
+  renderPath();
+  loadList();
+}
+async function loadList(){
+  if (listRequest || document.hidden || activeTab.id !== "browseTab") return;
+  const pending = listRequest = new AbortController();
+  try {
+    const data = await request(api("list", {dir:curDir}), {signal:pending.signal});
+    if (listRequest !== pending) return;
+    const sig = JSON.stringify(data.entries);
+    if (data.dir !== curDir){
+      curDir = data.dir;
+      renderPath();
+    }
+    if (sig !== listSig){
+      const updated = listSig !== undefined;
+      renderList(data.entries);
+      listSig = sig;
+      message(listMsg, updated ? "目录已更新。" : "");
+    } else if (listMsg.classList.contains("bad")){
+      message(listMsg, "");
+    }
+  } catch (error){
+    if (listRequest === pending) message(listMsg, "读取目录失败：" + error.message, "bad");
+  } finally {
+    if (listRequest === pending) listRequest = undefined;
+  }
+}
+
+function openPreview(entry){
+  byId("previewTitle").textContent = entry.name;
+  previewImage.alt = entry.name;
+  previewImage.hidden = true;
+  message(previewMsg, "正在读取图片…");
+  lightbox.showModal();
+  previewImage.src = api("download", {path:entry.path, preview:"1"});
+}
+previewImage.onload = () => {
+  if (!lightbox.open) return;
+  previewImage.hidden = false;
+  message(previewMsg, "");
+};
+previewImage.onerror = () => {
+  if (lightbox.open) message(previewMsg, "无法预览此图片，请关闭预览后尝试下载。", "bad");
+};
+lightbox.onclose = () => {
+  if (lightbox.open) return;
+  previewImage.hidden = true;
+  previewImage.removeAttribute("src");
+};
+
+function showUploadProgress(percent, label){
+  if (bar.value !== percent) bar.value = percent;
+  const text = label + " · " + percent + "%";
+  if (upProgressText.textContent !== text) upProgressText.textContent = text;
+}
+function sendFile(file, name, onProgress){
+  return new Promise((resolve, reject) => {
+    // 每个请求都有体积上限；同批文件逐个发送，分别确认是否保存。
+    const form = new FormData(), xhr = new XMLHttpRequest();
+    form.append("file", file, name);
+    batch.xhr = xhr;
+    xhr.open("POST", api("upload"));
+    xhr.upload.onprogress = e => { if (e.lengthComputable && e.total) onProgress(e.loaded / e.total); };
+    xhr.upload.onload = () => onProgress(1);
+    xhr.onload = () => {
+      const data = parseJSON(xhr.responseText);
+      const saved = data?.saved || [];
+      if (xhr.status !== 200){
+        resolve({saved, error:responseError(xhr.status, xhr.responseText, data)});
+      } else if (!saved.length){
+        resolve({saved, error:"电脑未确认收到文件。", uncertain:true});
+      } else {
+        resolve({saved});
+      }
+    };
+    xhr.onerror = () => resolve({saved:[], error:"网络连接中断。", uncertain:true});
+    xhr.onabort = () => resolve({saved:[], cancelled:true, uncertain:true});
+    try { xhr.send(form); } catch { reject(new Error("无法发送上传请求。")); }
+  });
+}
+async function startUpload(files){
+  if (!uploadOn || batch || !files.length) return;
+  let total = 0;
+  for (const [i, file] of files.entries()){
+    const size = file.size;
+    if (maxUpload !== undefined && Number.isSafeInteger(size) && size > maxUpload){
+      upProgress.hidden = true;
+      pick.textContent = "重新选择文件";
+      message(upMsg, "未开始发送：「" + (file.name || "粘贴文件" + (i + 1)) + "」超过单文件上限（" + maxUploadText + "）。请重新选择。", "bad");
+      return;
+    }
+    total += size;
+  }
+  batch = {};
+  pick.disabled = true;
+  upCancel.hidden = false;
+  upCancel.disabled = false;
+  upProgress.hidden = false;
+  message(upMsg, "");
+  const saved = [];
+  let sentBytes = 0, percent = 0;
+  let kind = "ok", result = "";
+  try {
+    for (const [i, file] of files.entries()){
+      const current = i + 1, name = file.name || "粘贴文件" + current;
+      const progress = fraction => {
+        const done = total ? (sentBytes + file.size * fraction) / total : (i + fraction) / files.length;
+        percent = Math.min(99, Math.floor(done * 100));
+        const stage = fraction >= 1 ? "等待电脑确认第 " : "正在发送第 ";
+        showUploadProgress(percent, stage + current + " / " + files.length + " 个文件");
+      };
+      progress(0);
+      const outcome = await sendFile(file, name, progress);
+      saved.push(...outcome.saved);
+      if (outcome.cancelled || outcome.error){
+        kind = outcome.cancelled ? "" : "bad";
+        result = outcome.cancelled ? "已取消发送。" : "发送失败：「" + name + "」\n" + outcome.error;
+        if (outcome.uncertain) result += "\n电脑可能已保存当前文件，请先核对再重试。";
+        if (current < files.length) result += "\n还有 " + (files.length - current) + " 个文件未发送。";
+        break;
+      }
+      sentBytes += file.size;
+    }
+    if (kind === "ok") percent = 100;
+  } catch (error){
+    kind = "bad";
+    result = "发送失败：" + error.message;
+  } finally {
+    if (saved.length){
+      const confirmation = "已收到 " + saved.length + " 个文件：" + saved.map(file => file.name).join("、");
+      result = result ? result + "\n" + confirmation : confirmation;
+    }
+    showUploadProgress(percent, "本批共 " + files.length + " 个文件");
+    batch = undefined;
+    pick.disabled = false;
+    pick.textContent = kind === "ok" ? "再选一批文件" : "重新选择文件";
+    upCancel.hidden = true;
+    message(upMsg, result, kind);
+  }
+}
+pick.onclick = () => filesInput.click();
+upCancel.onclick = () => {
+  upCancel.disabled = true;
+  batch.xhr.abort();
+};
+filesInput.onchange = () => {
+  const files = Array.from(filesInput.files);
+  filesInput.value = "";
+  startUpload(files);
+};
+document.addEventListener("paste", e => {
+  if (!uploadOn || activeTab.id !== "uploadTab") return;
+  const files = e.clipboardData?.files;
+  if (!files?.length) return;
+  e.preventDefault();
+  if (!batch) startUpload(Array.from(files));
+});
+
+function stopNotes(){
+  notesRequest?.abort();
+  notesRequest = undefined;
+}
+async function loadNotes(){
+  if (notesRequest || !noteOn || document.hidden || activeTab.id !== "notesTab") return;
+  const pending = notesRequest = new AbortController();
+  try {
+    const data = await request(api("notes"), {signal:pending.signal});
+    if (notesRequest !== pending) return;
+    const sig = JSON.stringify(data.notes);
+    if (sig !== notesSig){
+      const rows = document.createDocumentFragment();
+      for (const note of data.notes || []){
+        const row = element("article", "note");
+        row.append(element("p", "note-text", note.text), element("p", "meta", note.from + " · " + note.timeText));
+        rows.append(row);
+      }
+      if (!rows.childNodes.length) rows.append(element("p", "empty", "还没有便签。"));
+      notes.replaceChildren(rows);
+      notesSig = sig;
+    }
+    message(notesMsg, "");
+  } catch (error){
+    if (notesRequest === pending) message(notesMsg, "读取便签失败：" + error.message, "bad");
+  } finally {
+    if (notesRequest === pending) notesRequest = undefined;
+  }
+}
+byId("noteForm").onsubmit = async e => {
+  e.preventDefault();
+  if (noteSend.disabled) return;
+  const draft = noteText.value, text = draft.trim();
+  if (!text){
+    message(noteMsg, "先写点什么再发送。", "bad");
+    return;
+  }
+  noteSend.disabled = true;
+  message(noteMsg, "正在发送…");
+  try {
+    const response = await request(api("note"), {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text})});
+    if (!response?.ok) throw new Error("电脑未确认收到便签。");
+    if (noteText.value === draft) noteText.value = "";
+    message(noteMsg, "便签已发送。", "ok");
+    stopNotes();
+    loadNotes();
+  } catch (error){
+    message(noteMsg, "便签发送失败：" + error.message, "bad");
+  } finally {
+    noteSend.disabled = false;
+  }
+};
+
+function refresh(){
+  if (activeTab.id === "browseTab") loadList();
+  else if (activeTab.id === "notesTab") loadNotes();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden){
+    stopList();
+    stopNotes();
+  } else refresh();
+});
+async function loadInfo(){
+  const noteAvailability = byId("noteAvailability");
+  try {
+    const data = await request(api("info"));
+    byId("share").textContent = "电脑共享：" + data.shareName;
+    uploadOn = data.upload;
+    noteOn = data.note;
+    if (Number.isSafeInteger(data.maxUpload) && data.maxUpload > 0) maxUpload = data.maxUpload;
+    maxUploadText = data.maxUploadText || (maxUpload === undefined ? "" : maxUpload + " 字节");
+    const limit = maxUploadText ? "单文件上限 " + maxUploadText + "。" : "";
+    upHint.textContent = uploadOn ? "支持多选，选完自动发送；也可以直接在此页粘贴图片、截图或文件。" + limit : "电脑未开启文件接收。";
+    byId("uploadActions").hidden = !uploadOn;
+    noteAvailability.textContent = "电脑未开启文本便签。";
+    noteAvailability.hidden = noteOn;
+    byId("noteForm").hidden = !noteOn;
+    byId("noteHistory").hidden = !noteOn;
+    loadNotes();
+  } catch (error){
+    upHint.textContent = "无法读取发送设置：" + error.message + " 请刷新页面后重试。";
+    noteAvailability.textContent = "无法读取便签设置：" + error.message + " 请刷新页面后重试。";
+  }
+}
+openDir("");
+loadInfo();
+setInterval(refresh, 5000);
 </script>
 </body>
 </html>

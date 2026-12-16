@@ -1,15 +1,15 @@
 package main
 
-// fileshare_im_windows_test.go 夹具驱动「局域网快传」工作台全流程出图与断言：
-// 未启动 → 高级设置展开 → 已启动(码+地址+徽章) → 扔文件成功(含重名递增/目录拒绝)
-// → 扔文件失败 → 日志滚动(真 HTTP 造 下载/上传/便签/拒绝/未授权 事件) → 运行中禁用态
-// → 已停止，两档宽度 × ≥8 态存 artifacts/speedtest（GUIXU_FRAME_DIR 门控出图，断言常跑）。
-// 传输站绑随机高位端口只走回环，零真出网；「打开分享文件夹」(真 ShellExecute) 只验存在不点。
+// 夹具驱动快传工作台的两档宽度：连接、地址切换、文件发送/接收和高级设置/日志。
+// HTTP 请求只走回环；收件夹操作记录交给资源管理器的路径，不启动本机程序。
+// 设置 GUIXU_FRAME_DIR 可保存各状态的 PNG，未设置时只跑断言。
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"mime/multipart"
 	"net"
@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -233,7 +234,12 @@ func TestFileshareEventBadge(t *testing.T) {
 // ---------- 工作台夹具出图 ----------
 
 // fsFrame 包一层 imFrame：复用画框助手，另加「滚到词再点」与 P-fileshare 命名出图。
-type fsFrame struct{ *imFrame }
+type fsFrame struct {
+	*imFrame
+	hosts   []string
+	hostErr error
+	opened  chan string
+}
 
 func (f *fsFrame) shot(state string) {
 	f.t.Helper()
@@ -244,7 +250,6 @@ func (f *fsFrame) shot(state string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		f.t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
 	f.pump()
 	name := fmt.Sprintf("P-fileshare-%s-%d.png", state, f.w)
 	if err := f.s.Screenshot(filepath.Join(dir, name)); err != nil {
@@ -252,56 +257,41 @@ func (f *fsFrame) shot(state string) {
 	}
 }
 
-// seekTop 把各路滚动区送回顶部：先顶后翻，免得 seek 只向下够不到顶部控件。
+// seekTop 将工作台滚回顶部。
 func (f *fsFrame) seekTop() {
-	f.t.Helper()
-	for range 12 {
-		x, y := float32(f.w)*0.5, float32(f.h)*0.6
-		if err := f.d.Move(x, y); err != nil {
-			f.t.Fatal(err)
-		}
-		if err := f.d.Scroll(gfx.ScrollEvent{X: x, Y: y, DeltaY: -4000, Precise: true}); err != nil {
-			f.t.Fatal(err)
-		}
-	}
-	f.pump()
+	f.scroll(-4000)
 }
 
-// seek 小步双向扫滚动区直到标签上屏：每轮只推 140px 并复查，向下走完自动回扫向上，
-// 窄档页底/页中控件在 440 视口里全靠它找位。
+// seek 从工作台顶部小步向下滚动，直到标签可见。
 func (f *fsFrame) seek(word string) {
 	f.t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	x, y := float32(f.w)*0.5, float32(f.h)*0.6
-	for rounds := 0; ; rounds++ {
+	f.seekTop()
+	for range 20 {
 		snap := f.pump()
 		for _, l := range snap.Labels {
 			if strings.Contains(l.Value, word) {
 				return
 			}
 		}
-		if time.Now().After(deadline) {
-			var all []string
-			for _, l := range snap.Labels {
-				all = append(all, l.Value)
-			}
-			f.t.Fatalf("滚遍也找不到「%s」（宽 %d）：\n%s", word, f.w, strings.Join(all, "\n"))
-		}
-		if err := f.d.Move(x, y); err != nil {
-			f.t.Fatal(err)
-		}
-		dy := float32(140)
-		if rounds%24 >= 12 {
-			dy = -140
-		}
-		if err := f.d.Scroll(gfx.ScrollEvent{X: x, Y: y, DeltaY: dy, Precise: true}); err != nil {
-			f.t.Fatal(err)
-		}
+		f.scroll(100)
 	}
+	f.t.Fatalf("滚遍也找不到「%s」（宽 %d）：\n%s", word, f.w, strings.Join(labelValues(f.pump()), "\n"))
 }
 
-// openFileshareFixture 起一页快传工作台：假数据根 + 随机高位端口 + 回环网卡提示，
-// 返回页面框、传输站与分享根目录。
+func (f *fsFrame) scroll(dy float32) {
+	f.t.Helper()
+	// 从卡片左侧边缘滚动整页，不把滚轮送给内层的日志列表。
+	x, y := float32(16), float32(f.h)*0.5
+	if err := f.d.Move(x, y); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.d.Scroll(gfx.ScrollEvent{X: x, Y: y, DeltaY: dy, Precise: true}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.pump()
+}
+
+// openFileshareFixture 隔离数据根、端口、网卡枚举和资源管理器。
 func openFileshareFixture(t *testing.T, w, h int) (*fsFrame, *fsx.Server, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -332,7 +322,11 @@ func openFileshareFixture(t *testing.T, w, h int) (*fsFrame, *fsx.Server, string
 	srv.SetConfig(fsx.Config{Port: port, ShareDir: share, InboxDir: inbox, MaxUploadBytes: 16})
 
 	inv := new(app.Invalidator)
-	view := newFileshareView(inv)
+	f := &fsFrame{hosts: []string{"192.168.80.20", "192.168.80.30"}, opened: make(chan string, 1)}
+	view := fileshareView(srv, inv, func() ([]string, error) { return f.hosts, f.hostErr }, func(dir string) error {
+		f.opened <- dir
+		return nil
+	})
 	page := ui.NewPage(ui.PageConfig{Invalidator: inv, View: func(c ui.C) {
 		ui.Column(c).Fill().Pad(12).Background(c.Theme().Background).Children(func() { view(c) })
 	}})
@@ -348,7 +342,8 @@ func openFileshareFixture(t *testing.T, w, h int) (*fsFrame, *fsx.Server, string
 		fileshareSrv = nil
 		fileshareMu.Unlock()
 	})
-	return &fsFrame{&imFrame{t: t, s: s, d: s.Driver(), w: w, h: h}}, srv, share
+	f.imFrame = &imFrame{t: t, s: s, d: s.Driver(), w: w, h: h}
+	return f, srv, share
 }
 
 func filesharePut(t *testing.T, path, content string) {
@@ -358,7 +353,7 @@ func filesharePut(t *testing.T, path, content string) {
 	}
 }
 
-// fileshareHTTP 用页面同款访问 URL 造真实事件（下载/便签/上传/未授权），断言状态码。
+// fileshareHTTP 用真实回环请求生成传输日志。
 func fileshareHTTP(t *testing.T, method, raw string, body []byte, contentType string) int {
 	t.Helper()
 	req, err := http.NewRequest(method, raw, bytes.NewReader(body))
@@ -406,43 +401,108 @@ func TestFileshareWorkbenchStates(t *testing.T) {
 func runFileshareStates(t *testing.T, w, h int) {
 	f, srv, share := openFileshareFixture(t, w, h)
 
-	// ① 未启动：大钮 + 默认端口一行；右侧分享/日志空态。
+	// ① 初屏三项动作均可见，收件入口在启动前就能使用。
+	f.see("连接设备")
 	f.see("启动传输站")
-	f.see("默认端口 18080")
-	f.seek("选择文件扔进分享区…")
-	f.see("扔进来的文件，手机扫码即可下载")
-	f.seek("打开分享文件夹")
-	f.seek("暂无传输动静")
-	f.seek("▸ 高级设置")
+	f.see("从电脑发送")
+	f.see("选择文件…")
+	f.see("打开分享文件夹")
+	f.see("接收到电脑")
+	f.see("已收到 0 件")
+	f.see("打开收件夹")
+	inbox := srv.Config().InboxDir
+	f.expectFolder("打开收件夹", inbox)
 	f.seekTop()
 	f.shot("idle")
+	chosenShare := filepath.Join(t.TempDir(), "要分享的目录")
+	if err := os.MkdirAll(filepath.Join(chosenShare, "子目录"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	filesharePut(t, filepath.Join(chosenShare, "子目录", "说明.txt"), "共享现有文件，无需复制")
+	filesharePut(t, filepath.Join(share, "old-root.txt"), "旧目录不再分享")
+	if err := f.d.QueueOpenDirectory("", app.ErrCanceled); err != nil {
+		t.Fatal(err)
+	}
+	f.click("选择分享目录…")
+	f.expectFolder("打开分享文件夹", share)
+	if err := f.d.QueueOpenDirectory(chosenShare, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.click("选择分享目录…")
+	f.see("分享目录：要分享的目录")
+	f.expectFolder("打开分享文件夹", chosenShare)
+	f.shot("directory-selected")
+	share = chosenShare
 
-	// ② 高级设置折叠卡展开：端口/两目录+浏览/安全一句话。
+	// ② 高级设置只保留端口与收件夹。
 	f.seek("▸ 高级设置")
 	f.click("▸ 高级设置")
 	f.seek("监听端口")
-	f.see("分享根目录 · 访客可见的全部文件")
-	f.seek("浏览…")
-	f.see("收件夹 · 访客上传的落盘处")
-	f.seek("只分享这一个目录")
-	f.see("地址外泄=钥匙外泄")
+	f.seek("收件夹 · 保存访客上传的文件")
+	f.seek("若收件夹也在其中")
+	f.seek("监听端口")
 	f.shot("advanced")
 
-	// ③ 已启动（夹具直启，随机高位端口只走回环）：大码 + 地址逐条复制 + 运行徽章。
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
+	// ③ 点击启动并切换接入地址：链接、二维码与复制值一起更新。
+	f.seekTop()
+	f.click("启动传输站")
+	f.see("运行中 · 端口")
+	address := func(host string) string { return fmt.Sprintf("http://%s:%d/", host, srv.Status().Port) }
+	first := address("192.168.80.20")
+	second := address("192.168.80.30")
+	qr := f.expectAddress(first, true)
+	f.clickSelect("选择访问地址")
+	f.click(second)
+	selectedQR := f.expectAddress(second, true)
+	if selectedQR == qr {
+		t.Fatal("切换地址后二维码未更新")
 	}
-	f.seekTop()
-	f.seek("运行中 · 端口")
-	f.see("传进0 传出0")
-	f.see("复制")
-	f.seek("停止传输站")
-	f.seek("刷新网卡")
-	f.seek("传输站已启动")
-	f.seekTop()
+	f.expectFirstScreenActions()
 	f.shot("running")
 
-	// ④ 扔文件：两件成功 + 目录被拒；第二轮同文件触发重名递增。
+	f.hosts = []string{"192.168.80.10", "192.168.80.30"}
+	f.click("刷新地址")
+	if got := f.expectAddress(second, true); got != selectedQR {
+		t.Fatal("仍可用的地址应保留，二维码不应重建")
+	}
+	f.hostErr = errors.New("夹具网卡枚举失败")
+	f.click("刷新地址")
+	f.see("读取网卡失败，访问地址未更新")
+	f.expectAddress(second, true)
+	f.hostErr = nil
+	f.hosts = []string{"192.168.80.10", "192.168.80.20"}
+	f.click("刷新地址")
+	f.expectAddress(address("192.168.80.10"), true)
+	f.hosts = nil
+	f.click("刷新地址")
+	f.see("未找到可用的私网 IPv4 地址")
+	base := strings.TrimSuffix(address("127.0.0.1"), "/")
+	f.expectAddress(base+"/", false)
+	f.shot("local-only")
+	config := srv.Config()
+	if config.ShareDir != chosenShare || config.InboxDir != inbox {
+		t.Fatalf("选目录后应只切换分享根：%+v", config)
+	}
+	resp, err := http.Get(base + "/api/download?path=" + url.QueryEscape("子目录/说明.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || string(file) != "共享现有文件，无需复制" {
+		t.Fatalf("选中的目录应直接提供子目录文件：%d %q %v", resp.StatusCode, file, err)
+	}
+	if code := fileshareHTTP(t, "GET", base+"/api/download?path=old-root.txt", nil, ""); code != http.StatusNotFound {
+		t.Fatalf("旧目录仍可下载：%d", code)
+	}
+	f.seek("选择分享目录…")
+	if !slices.ContainsFunc(f.pump().Hits, func(hit gfx.Hit) bool {
+		return hit.Role == gfx.RoleButton && hit.Label == "选择分享目录…" && hit.Disabled
+	}) {
+		t.Fatal("正在共享时应显示但禁用目录切换")
+	}
+
+	// ④ 添加分享文件：两件成功 + 目录被拒；第二轮同名文件递增。
 	src := filepath.Join(t.TempDir(), "src")
 	if err := os.MkdirAll(filepath.Join(src, "dropdir"), 0o755); err != nil {
 		t.Fatal(err)
@@ -451,14 +511,13 @@ func runFileshareStates(t *testing.T, w, h int) {
 	filesharePut(t, filepath.Join(src, "dropfix.txt"), "hello fileshare")
 	f.seekTop()
 	queueDrop(t, f, src, "dropfix.zip", "dropfix.txt", "dropdir")
-	f.seek("选择文件扔进分享区…")
-	f.click("选择文件扔进分享区…")
+	f.seek("选择文件…")
+	f.click("选择文件…")
 	f.see("2 件成功、1 件失败")
-	f.seek("本次已扔 · 2 件")
 	f.seek("「dropdir」不是普通文件")
 	for _, name := range []string{"dropfix.zip", "dropfix.txt"} {
 		if _, err := os.Stat(filepath.Join(share, name)); err != nil {
-			t.Fatalf("扔进来的 %s 没落进分享根目录：%v", name, err)
+			t.Fatalf("添加的 %s 没复制到分享根目录：%v", name, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(share, "dropdir")); !os.IsNotExist(err) {
@@ -466,40 +525,65 @@ func runFileshareStates(t *testing.T, w, h int) {
 	}
 	f.seekTop()
 	queueDrop(t, f, src, "dropfix.zip", "dropfix.txt")
-	f.seek("选择文件扔进分享区…")
-	f.click("选择文件扔进分享区…")
-	f.see("2 件成功、1 件失败")
+	f.seek("选择文件…")
+	f.click("选择文件…")
+	f.see("已添加 2 件分享文件")
 	f.seek("本机放入 dropfix (2).zip")
 	if _, err := os.Stat(filepath.Join(share, "dropfix (2).zip")); err != nil {
 		t.Fatalf("重名递增没落出 (2)：%v", err)
 	}
 	f.seekTop()
-	f.seek("本次已扔 · 4 件")
 	f.shot("drop-ok")
 
-	// ⑤ 扔失败：源文件没了，逐件如实报，不折整体成功。
+	// ⑤ 源文件已不存在时，逐件如实记录失败。
 	f.seekTop()
 	queueDrop(t, f, src, "drop-gone.bin")
-	f.seek("选择文件扔进分享区…")
-	f.click("选择文件扔进分享区…")
+	f.seek("选择文件…")
+	f.click("选择文件…")
 	f.see("1 件全部失败")
 	f.seek("放入「drop-gone.bin」失败：读取源文件失败")
 	f.shot("drop-fail")
 
 	// ⑥ 日志滚动：真 HTTP 造 下载/便签/拒绝(超限)/上传 事件，徽章逐类上屏。
-	u, err := url.Parse(srv.Status().URLs[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := u.Scheme + "://" + u.Host
 	filesharePut(t, filepath.Join(share, "sharefix.zip"), strings.Repeat("d", 5000))
 	if code := fileshareHTTP(t, "GET", base+"/api/download?path=sharefix.zip", nil, ""); code != 200 {
 		t.Fatalf("下载应 200，实得 %d", code)
 	}
-	noteBody, _ := json.Marshal(map[string]string{"text": "夹具便签一条"})
+	noteText := "夹具便签一条\n第二行原样保留"
+	noteBody, _ := json.Marshal(map[string]string{"text": noteText})
 	if code := fileshareHTTP(t, "POST", base+"/api/note", noteBody, "application/json"); code != 200 {
 		t.Fatalf("便签应 200，实得 %d", code)
 	}
+	f.seek("文本便签 · 1")
+	f.click("文本便签 · 1")
+	f.seek("夹具便签一条")
+	f.seek("第二行原样保留")
+	f.seek("复制文本")
+	f.click("复制文本")
+	if got := f.d.Clipboard(); got != noteText {
+		t.Fatalf("复制的不是完整便签：%q", got)
+	}
+	f.shot("notes")
+	if code := fileshareHTTP(t, "POST", base+"/api/note", []byte(`{"text":"第二条便签"}`), "application/json"); code != 200 {
+		t.Fatalf("第二条便签应 200，实得 %d", code)
+	}
+	f.seek("复制文本")
+	f.click("复制文本")
+	if got := f.d.Clipboard(); got != "第二条便签" {
+		t.Fatalf("打开便签时没有跟随最新一条：%q", got)
+	}
+	older := srv.RecentNotes()[1]
+	f.seek("第二条便签")
+	f.clickSelect("选择收到的文本便签")
+	f.click(older.TimeText + " · 夹具便签一条")
+	f.seek("第二行原样保留")
+	f.seek("复制文本")
+	f.click("复制文本")
+	if got := f.d.Clipboard(); got != noteText {
+		t.Fatalf("选中旧便签后复制文本错误：%q", got)
+	}
+	f.seek("收起便签")
+	f.click("收起便签")
 	// 上限 16 字节先撞拒绝，再热调大上限走成功上传。
 	big, bigCT := fileshareUploadBody(t, "over-quota.bin", bytes.Repeat([]byte("x"), 100))
 	if code := fileshareHTTP(t, "POST", base+"/api/upload", big, bigCT); code != http.StatusRequestEntityTooLarge {
@@ -515,17 +599,24 @@ func runFileshareStates(t *testing.T, w, h int) {
 	if code := fileshareHTTP(t, "GET", base+"/api/info", nil, ""); code != http.StatusOK {
 		t.Fatalf("去令牌后裸访问应 200，实得 %d", code)
 	}
+	if payload, err := os.ReadFile(filepath.Join(inbox, "tiny.bin")); err != nil || string(payload) != "up!" {
+		t.Fatalf("上传文件没落到收件夹：内容 %q，错误 %v", payload, err)
+	}
+	f.seek("已收到 1 件")
+	f.expectFolder("打开收件夹", inbox)
+	f.shot("received")
 	f.seek("下载 sharefix.zip")
 	f.seek("收到文本")
 	f.seek("拒绝上传 over-quota.bin")
 	f.seek("收到上传 tiny.bin")
-	f.seekTop()
-	f.seek("传进1 传出1")
 	f.shot("log-rolling")
 
-	// ⑦ 运行中禁用态：高级设置端口/目录钉死 + 「先停止再改」口径。
-	f.seek("运行中：先停止再改端口/目录")
-	f.seek("运行中改目录无效")
+	// ⑦ 运行中的设置里端口、目录不可修改。
+	f.seek("停止后可修改端口和目录")
+	f.seek("监听端口")
+	for _, label := range []string{"端口", "收件夹"} {
+		f.seekDisabledField(label)
+	}
 	f.shot("running-disabled")
 
 	// ⑧ 停止回收：大钮回来、二维码收走，stop 事件进日志。
@@ -533,11 +624,109 @@ func runFileshareStates(t *testing.T, w, h int) {
 	f.seek("停止传输站")
 	f.click("停止传输站")
 	f.seek("启动传输站")
+	if got := fileshareQRID(f.pump()); got != 0 {
+		t.Fatalf("停止后还显示二维码：%d", got)
+	}
 	f.seek("传输站已停止")
 	if labels := strings.Join(labelValues(f.pump()), "·"); strings.Contains(labels, "运行中 · 端口") {
 		t.Fatal("停止后徽章还赖在屏上")
 	}
+	f.seekTop()
 	f.shot("stopped")
+}
+
+func (f *fsFrame) expectFirstScreenActions() {
+	f.t.Helper()
+	f.seekTop()
+	snap := f.pump()
+	for _, name := range []string{"选择文件…", "打开收件夹"} {
+		found := false
+		for _, hit := range snap.Hits {
+			if hit.Label == name && !hit.Disabled && hit.Bounds.Y >= 0 && hit.Bounds.Y+hit.Bounds.Height <= float32(f.h) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			f.t.Fatalf("运行时 %dx%d 首屏没有完整显示 %s", f.w, f.h, name)
+		}
+	}
+}
+
+func (f *fsFrame) expectFolder(label, want string) {
+	f.t.Helper()
+	f.seek(label)
+	f.click(label)
+	select {
+	case got := <-f.opened:
+		if got != want {
+			f.t.Fatalf("%s传入 %q；要 %q", label, got, want)
+		}
+	case <-time.After(2 * time.Second):
+		f.t.Fatalf("点击%s后没有打开目录", label)
+	}
+}
+
+func (f *fsFrame) clickSelect(label string) {
+	f.t.Helper()
+	for _, hit := range f.pump().Hits {
+		if hit.Role == gfx.RoleCombobox && hit.Label == label && !hit.Disabled {
+			if err := f.d.Click(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2); err != nil {
+				f.t.Fatal(err)
+			}
+			return
+		}
+	}
+	f.t.Fatalf("找不到选择器 %q", label)
+}
+
+func (f *fsFrame) expectAddress(want string, multiple bool) uint64 {
+	f.t.Helper()
+	f.seekTop()
+	f.see(want)
+	snap := f.pump()
+	var selector bool
+	for _, hit := range snap.Hits {
+		selector = selector || hit.Role == gfx.RoleCombobox
+	}
+	if selector != multiple {
+		f.t.Fatalf("地址 %q 的选择器可见 = %v；要 %v", want, selector, multiple)
+	}
+	qr := fileshareQRID(snap)
+	if qr == 0 {
+		f.t.Fatalf("地址 %q 没有可见的二维码", want)
+	}
+	f.click("复制地址")
+	if got := f.d.Clipboard(); got != want {
+		f.t.Fatalf("复制地址得到 %q；要 %q", got, want)
+	}
+	return qr
+}
+
+func fileshareQRID(snap app.Snapshot) uint64 {
+	for _, label := range snap.Labels {
+		if label.BitmapID&(1<<50) != 0 {
+			return label.BitmapID
+		}
+	}
+	return 0
+}
+
+func (f *fsFrame) seekDisabledField(name string) {
+	f.t.Helper()
+	f.seekTop()
+	for range 20 {
+		for _, hit := range f.pump().Hits {
+			if hit.Role == gfx.RoleTextField && hit.Label == name {
+				if !hit.Disabled {
+					f.t.Fatalf("运行中仍可编辑 %q", name)
+				}
+				return
+			}
+		}
+		f.scroll(100)
+	}
+	f.t.Fatalf("运行中找不到设置字段 %q", name)
 }
 
 // queueDrop 预排一次文件框回执（含绝对化路径拼接）。

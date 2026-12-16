@@ -1,11 +1,15 @@
 package ui
 
 import (
-	"github.com/vivaui/viva/gfx"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
 
 	"guixu/internal/spec"
 )
@@ -191,4 +195,79 @@ func TestTrayResetToDefaults(t *testing.T) {
 			t.Fatalf("第 %d 项：%+v ≠ %+v", i+1, got[i], want[i])
 		}
 	}
+}
+
+func TestTrayAppIconsRemainVisibleAndClickable(t *testing.T) {
+	root := t.TempDir()
+	if err := SaveTrayEntries(root, []TrayEntry{
+		{Feature: "speedtest", Label: "测网速"},
+		{Path: filepath.Join(root, "notepad.exe"), Label: "记事本"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := NewSettings(root)
+	choices := []TrayChoice{{ID: "speedtest", Label: "测网速"}, {ID: "quickwheel", Label: "快捷轮盘"}, {ID: "airsnip", Label: "AirSnip"}}
+	p.TrayCatalog = func() []TrayChoice { return choices }
+	page := ui.NewPage(ui.PageConfig{View: p.Page})
+	session, err := headless.Open(ui.Configure(page, app.Config{Width: 640, Height: 720}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	d := session.Driver()
+	clickNode(t, d, gfx.RoleButton, "托盘菜单")
+	clickNode(t, d, gfx.RoleButton, "添加归墟应用")
+	if _, ok := nodeWith(t, d, gfx.RoleButton, "测网速"); ok {
+		t.Fatal("已添加的应用不应再出现在选择器里")
+	}
+	frame := visualFrame(t, d)
+	assertSavedLogo := func(frame app.Snapshot, ch TrayChoice) {
+		t.Helper()
+		name := visualLabel(t, frame, ch.Label)
+		artwork, _ := LogoPixels(ch.ID)
+		for _, image := range frame.Labels {
+			if image.BitmapID == artwork.ID && image.BitmapWidth > 0 &&
+				image.Bounds.X+image.Bounds.Width <= name.Bounds.X &&
+				name.Bounds.Y+name.Bounds.Height/2 >= image.Bounds.Y &&
+				name.Bounds.Y+name.Bounds.Height/2 < image.Bounds.Y+image.Bounds.Height &&
+				(!image.Clipped || within(image.Clip, image.Bounds)) {
+				return
+			}
+		}
+		t.Fatalf("已添加的 %s 没有在名称左侧完整显示图标", ch.Label)
+	}
+	assertSavedLogo(frame, choices[0])
+	if dir := os.Getenv("GUIXU_FRAME_DIR"); dir != "" {
+		if err := session.Screenshot(filepath.Join(dir, "gx-tray-picker.png")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var icon gfx.Rect
+	for _, ch := range choices[1:] {
+		button := visualHit(t, frame, gfx.RoleButton, ch.Label)
+		name := visualLabel(t, frame, ch.Label)
+		artwork, _ := LogoPixels(ch.ID)
+		icon = gfx.Rect{}
+		for _, image := range frame.Labels {
+			if image.BitmapID != artwork.ID || image.BitmapWidth == 0 {
+				continue
+			}
+			if within(button.Bounds, image.Bounds) && image.Bounds.X+image.Bounds.Width <= name.Bounds.X &&
+				(!image.Clipped || within(image.Clip, image.Bounds)) {
+				icon = image.Bounds
+				break
+			}
+		}
+		if icon.Width == 0 {
+			t.Fatalf("%s 的应用图标没有完整显示在名称左侧", ch.Label)
+		}
+	}
+	if err := d.Click(icon.X+icon.Width/2, icon.Y+icon.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadTrayEntries(root)
+	if err != nil || len(got) != 3 || got[2].Feature != "airsnip" {
+		t.Fatalf("点击 AirSnip 图标未将它加入托盘菜单：%+v, %v", got, err)
+	}
+	assertSavedLogo(visualFrame(t, d), choices[2])
 }

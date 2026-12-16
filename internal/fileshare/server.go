@@ -213,9 +213,16 @@ func (s *Server) Status() Status {
 	}
 	st.URLs = make([]string, 0, len(hosts))
 	for _, h := range hosts {
-		st.URLs = append(st.URLs, fmt.Sprintf("http://%s:%d/", h, st.Port))
+		st.URLs = append(st.URLs, accessURL(h, st.Port))
 	}
 	return st
+}
+
+func accessURL(host string, port int) string {
+	if port == 80 {
+		return "http://" + host + "/"
+	}
+	return fmt.Sprintf("http://%s:%d/", host, port)
 }
 
 // RecentNotes 返回最近便签（新→旧），时间文案已由后端格式化。

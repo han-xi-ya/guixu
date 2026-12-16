@@ -122,6 +122,104 @@ func TestListAndDownload(t *testing.T) {
 	}
 }
 
+func TestShareCannotReadOutsideDirectoryLinks(t *testing.T) {
+	s := newTestServer(t)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "private.txt"), []byte("not shared"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(s.Config().ShareDir, "linked")); err != nil {
+		t.Skipf("cannot create directory link: %v", err)
+	}
+	for _, route := range []string{"/api/list?dir=linked", "/api/download?path=linked/private.txt"} {
+		if rec := doReq(t, s.handler(), "GET", route, nil, nil, ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("分享目录外的文件不可读取：%s = %d", route, rec.Code)
+		}
+	}
+}
+
+func TestConcurrentUploadsKeepBothFiles(t *testing.T) {
+	s := newTestServer(t)
+	h := s.handler()
+	start := make(chan struct{})
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	for _, contents := range []string{"first phone", "second phone"} {
+		body, contentType := uploadBody(t, [][2]string{{"same.txt", contents}})
+		go func() {
+			<-start
+			responses <- doReq(t, h, "POST", "/api/upload", map[string]string{"Content-Type": contentType}, body.Bytes(), "")
+		}()
+	}
+	close(start)
+	for range 2 {
+		if rec := <-responses; rec.Code != http.StatusOK {
+			t.Fatalf("并发上传失败：%d %s", rec.Code, rec.Body.String())
+		}
+	}
+	inbox := s.Config().InboxDir
+	seen := make(map[string]bool, 2)
+	for _, name := range []string{"same.txt", "same-1.txt"} {
+		data, err := os.ReadFile(filepath.Join(inbox, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[string(data)] = true
+	}
+	if !seen["first phone"] || !seen["second phone"] {
+		t.Fatalf("同名文件相互覆盖：%v", seen)
+	}
+}
+
+func TestImagePreviewDoesNotCountAsDownload(t *testing.T) {
+	s := newTestServer(t)
+	h := s.handler()
+	share := s.Config().ShareDir
+	png := []byte("\x89PNG\r\n\x1a\nimage")
+	for name, data := range map[string][]byte{"image.png": png, "not-an-image.png": []byte("<html><script></script>")} {
+		if err := os.WriteFile(filepath.Join(share, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	preview := doReq(t, h, "GET", "/api/download?preview=1&path=image.png", nil, nil, "")
+	if preview.Code != 200 || !bytes.Equal(preview.Body.Bytes(), png) || preview.Header().Get("Content-Type") != "image/png" || preview.Header().Get("Content-Disposition") != "" {
+		t.Fatalf("图片没有以内联方式返回：%d %v", preview.Code, preview.Header())
+	}
+	wrongType := doReq(t, h, "GET", "/api/download?preview=1&path=not-an-image.png", nil, nil, "")
+	if wrongType.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("伪装成图片的内容不该内联：%d", wrongType.Code)
+	}
+	badRange := doReq(t, h, "GET", "/api/download?path=image.png", map[string]string{"Range": "bytes=100-"}, nil, "")
+	if badRange.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("无效范围应拒绝：%d", badRange.Code)
+	}
+	if st := s.Status(); st.Downloads != 0 || st.BytesDown != 0 || len(s.RecentEvents()) != 0 {
+		t.Fatalf("预览和失败请求不应记为下载：%+v", st)
+	}
+}
+
+func TestUploadReportsAlreadySavedFilesOnLimit(t *testing.T) {
+	s := newTestServer(t)
+	cfg := s.Config()
+	cfg.MaxUploadBytes = 4
+	s.SetConfig(cfg)
+	bd, ct := uploadBody(t, [][2]string{{"saved.txt", "sent"}, {"too-large.txt", "unsent"}})
+	rec := doReq(t, s.handler(), "POST", "/api/upload", map[string]string{"Content-Type": ct}, bd.Bytes(), "")
+	var result struct {
+		Saved []struct{ Name string }
+		Error string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); rec.Code != http.StatusRequestEntityTooLarge || err != nil ||
+		len(result.Saved) != 1 || result.Saved[0].Name != "saved.txt" || result.Error == "" {
+		t.Fatalf("部分成功应告知已落盘的文件：%d %s", rec.Code, rec.Body.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(cfg.InboxDir, "saved.txt")); err != nil || string(data) != "sent" {
+		t.Fatalf("先收到的文件不应丢失：%q %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.InboxDir, "too-large.txt")); !os.IsNotExist(err) {
+		t.Fatalf("超限文件不应残留：%v", err)
+	}
+}
+
 // uploadBody 组一个 multipart 请求体。
 func uploadBody(t *testing.T, files [][2]string) (buf *bytes.Buffer, contentType string) {
 	t.Helper()

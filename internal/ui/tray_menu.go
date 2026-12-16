@@ -161,6 +161,9 @@ func (p *SettingsPanel) trayMenuSection(c ui.C) {
 			} else {
 				Badge(c, "本机程序", BadgeNeutral)
 			}
+			if !ListLogo(c, e.Feature) {
+				ui.Icon(c, desktopGlyph).Size(listLogoSize, listLogoSize).Shrink(0).Color(c.Theme().MutedForeground)
+			}
 			ui.Text(c, e.Label).Grow(1).Ellipsis()
 			ui.Text(c, e.Path).Muted().Width(240).Ellipsis()
 			up := button(c.Key("tray-up-"+e.key()), "↑", buttonInline).Outline()
@@ -235,7 +238,10 @@ func (p *SettingsPanel) trayMenuSection(c ui.C) {
 				if taken["feature:"+ch.ID] {
 					continue
 				}
-				b := button(c.Key("tray-pick-"+ch.ID), ch.Label, buttonInline).Outline()
+				b := button(c.Key("tray-pick-"+ch.ID), ch.Label, buttonToolbar).Outline().Gap(space8).Items(ui.Center).Children(func() {
+					ListLogo(c, ch.ID)
+					ui.Text(c, ch.Label)
+				})
 				if b.Clicked() {
 					p.trayAdd(TrayEntry{Label: ch.Label, Feature: ch.ID})
 					return
