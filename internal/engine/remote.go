@@ -220,7 +220,7 @@ func (h *Host) ListRemote(s spec.Spec) (*RemoteList, error) {
 			row.SizeText = HumanBytes(a.Size)
 			row.FormText = formOf(a.Name)
 			row.ArchText = archOf(a.Name)
-			if d, derr := artifact.AssetDigest(a); derr != nil {
+			if d, derr := officialDigest(s, a); derr != nil {
 				row.BlockedNote = fmt.Sprintf("%s 没有可用的 SHA-256 官方摘要，不能自动安装", a.Name)
 				if strings.HasPrefix(a.Digest, "md5:") {
 					row.BlockedNote = "官方仅提供 MD5；自动安装要求 SHA-256，可手动核验后导入。"
@@ -228,6 +228,11 @@ func (h *Host) ListRemote(s spec.Spec) (*RemoteList, error) {
 			} else {
 				row.DigestHex = d
 				row.DigestText = "官方摘要"
+				if strings.HasPrefix(a.Digest, "md5:") {
+					// 这家登记了"官网只发 MD5"特例位（spec.Quirks.MD5OnlyDigest）：
+					// 按官方 MD5 校验下载，可信度如实标弱一档，不演成 SHA-256 档。
+					row.DigestText = "官方摘要（MD5）"
+				}
 			}
 			if r.Draft {
 				row.BlockedNote = "上游标为草稿（draft）"

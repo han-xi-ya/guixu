@@ -35,6 +35,7 @@ package artifact
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -383,6 +384,35 @@ func ParseDigest(raw string) (hexStr string, err error) {
 // 没有或格式不对 ⇒ ErrNoDigest 链，调用方据此拒装。
 func AssetDigest(a Asset) (string, error) { return ParseDigest(a.Digest) }
 
+// DigestAlgo 返回摘要字段的算法前缀（小写）；空串 = 没有可识别的前缀。
+func DigestAlgo(raw string) string {
+	s := strings.TrimSpace(raw)
+	i := strings.IndexByte(s, ':')
+	if i < 0 {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(s[:i]))
+}
+
+// ParseMD5 剥 `md5:` 前缀并校验十六进制长度。
+//
+// 只服务 MD5OnlyDigest 特例家（见 spec.Quirks）：官方清单只发 MD5 时用它取
+// 校验值。**它不顶替 ParseDigest 的默认闸**——落账与 install-receipt 认的
+// 仍是下载时实测出来的 SHA-256。
+func ParseMD5(raw string) (string, error) {
+	if DigestAlgo(raw) != "md5" {
+		return "", fmt.Errorf("不是 md5 摘要：%q", raw)
+	}
+	hexStr := strings.ToLower(strings.TrimSpace(raw[strings.IndexByte(raw, ':')+1:]))
+	if len(hexStr) != md5.Size*2 {
+		return "", fmt.Errorf("md5 摘要长度应为 %d 个十六进制字符，实际 %d：%q", md5.Size*2, len(hexStr), hexStr)
+	}
+	if _, err := hex.DecodeString(hexStr); err != nil {
+		return "", fmt.Errorf("摘要不是十六进制：%w", err)
+	}
+	return hexStr, nil
+}
+
 // Pick 从一批资产里按匹配式与类型挑一个。
 //
 // 为什么要挑：实测同一条 Release 并挂着**裸 exe（上游自更新用）+ zip（便携包）+
@@ -555,6 +585,182 @@ type Fetched struct {
 	Path   string
 	Bytes  int64
 	SHA256 string
+	// MD5 只在 VerifyAsset 路径里有值：按资产的官方 MD5 校验时的实收值。
+	MD5 string
+}
+
+// VerifyAsset 下载资产并按**资产自带的官方摘要**校验（sha256 或 md5 皆认）。
+//
+// 与 FetchContext 的分工：那条是默认闸（只认 SHA-256，GitHub/selfupdate/
+// 归档链都走它，一个字节行为不变）；这条供 engine 的 MD5OnlyDigest 特例家
+// 用（spec.Quirks 实证位）——官网清单只发 MD5 时按官方 MD5 校验，
+// 同时返回**实测的 SHA-256** 给落账与后续复核用。
+//
+// 算法选择只看摘要前缀，不看调用方拼的参数：md5 摘要若被当成 sha256 的
+// 十六进制喂给 FetchContext，32≠64 直接报错，不会演成"比对通过"。
+func (c *Client) VerifyAsset(ctx context.Context, a Asset, dst string,
+	onProgress func(done, total int64)) (*Fetched, error) {
+	switch algo := DigestAlgo(a.Digest); algo {
+	case "sha256":
+		hexStr, err := ParseDigest(a.Digest)
+		if err != nil {
+			return nil, err
+		}
+		return c.FetchContext(ctx, a, hexStr, dst, onProgress)
+	case "md5":
+		want, err := ParseMD5(a.Digest)
+		if err != nil {
+			return nil, err
+		}
+		return c.fetchVerifyMD5(ctx, a, want, dst, onProgress)
+	default:
+		if strings.TrimSpace(a.Digest) == "" {
+			return nil, ErrNoDigest
+		}
+		return nil, fmt.Errorf("不支持的官方摘要算法 %q", algo)
+	}
+}
+
+// fetchVerifyMD5 边下边算 MD5 与 SHA-256：前者对官方值，后者落账。
+// 三道闸与 FetchContext 同构（摘要不符删半成品、尺寸双核、落盘复量），
+// 镜像逐条过同一道 MD5 闸。
+func (c *Client) fetchVerifyMD5(ctx context.Context, a Asset, wantHex, dst string,
+	onProgress func(done, total int64)) (*Fetched, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(wantHex) == "" {
+		return nil, ErrNoDigest
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return nil, fmt.Errorf("建下载目录失败: %w", err)
+	}
+	mirrors := c.Mirrors
+	if len(mirrors) == 0 {
+		mirrors = []string{""}
+	}
+	var errs []error
+	for _, m := range mirrors {
+		if onProgress != nil {
+			onProgress(0, a.Size)
+		}
+		got, err := c.fetchOneMD5(ctx, m+a.URL, a, wantHex, dst, onProgress)
+		if err == nil {
+			return got, nil
+		}
+		_ = os.Remove(dst)
+		if errors.Is(err, context.Canceled) {
+			return nil, err
+		}
+		errs = append(errs, fmt.Errorf("%s：%w", m, err))
+	}
+	return nil, fmt.Errorf("下载并校验 %s 失败（试过 %d 个源）：%w",
+		a.Name, len(mirrors), errors.Join(errs...))
+}
+
+func (c *Client) fetchOneMD5(ctx context.Context, url string, a Asset, wantHex, dst string,
+	onProgress func(done, total int64)) (*Fetched, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	to := c.FetchTimeout
+	if to == 0 {
+		to = 5 * time.Minute
+	}
+	cl := c.httpClient(to)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", c.ua())
+	resp, err := cl.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("连不上：%w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("上游返回 %d", resp.StatusCode)
+	}
+	f, err := os.Create(dst)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if f != nil {
+			_ = f.Close()
+		}
+	}()
+	sha, sum := sha256.New(), md5.New()
+	total := a.Size
+	if total <= 0 {
+		total = resp.ContentLength
+	}
+	limit := int64(-1)
+	if a.Size > 0 {
+		limit = a.Size + 1
+	}
+	var src io.Reader = resp.Body
+	if limit > 0 {
+		src = io.LimitReader(resp.Body, limit)
+	}
+	var written int64
+	buf := make([]byte, 32*1024)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		n, rerr := src.Read(buf)
+		if n > 0 {
+			if werr := func() error {
+				wn, werr2 := f.Write(buf[:n])
+				written += int64(wn)
+				if werr2 != nil {
+					return werr2
+				}
+				_, _ = sha.Write(buf[:wn])
+				_, _ = sum.Write(buf[:wn])
+				if onProgress != nil {
+					onProgress(written, total)
+				}
+				return nil
+			}(); werr != nil {
+				return nil, fmt.Errorf("下载中断：%w", werr)
+			}
+			if int64(n) < int64(len(buf)) && limit > 0 && written >= limit {
+				break
+			}
+		}
+		if rerr != nil {
+			if rerr == io.EOF {
+				break
+			}
+			return nil, fmt.Errorf("下载中断：%w", rerr)
+		}
+	}
+	ferr := f.Close()
+	f = nil
+	if ferr != nil {
+		return nil, fmt.Errorf("写盘失败：%w", ferr)
+	}
+	if a.Size > 0 && written > a.Size {
+		return nil, fmt.Errorf("实收字节超过上游声明的 %d —— 断流，不装", a.Size)
+	}
+	gotMD5 := hex.EncodeToString(sum.Sum(nil))
+	if !strings.EqualFold(gotMD5, wantHex) {
+		return nil, fmt.Errorf("%w：官方 %s，实收 %s", ErrDigestMismatch, wantHex, gotMD5)
+	}
+	if a.Size > 0 && written != a.Size {
+		return nil, fmt.Errorf("字节数与上游声明不符：声明 %d，实收 %d", a.Size, written)
+	}
+	st, serr := os.Stat(dst)
+	if serr != nil {
+		return nil, serr
+	}
+	if st.Size() != written {
+		return nil, fmt.Errorf("落盘大小与写入字节不符：盘上 %d，写入 %d", st.Size(), written)
+	}
+	return &Fetched{Path: dst, Bytes: written,
+		SHA256: hex.EncodeToString(sha.Sum(nil)), MD5: gotMD5}, nil
 }
 
 // Fetch 下载资产到 dst，并**边下边算 sha256**，与官方摘要逐字节比对。

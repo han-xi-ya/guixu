@@ -131,6 +131,11 @@ type InstallPlan struct {
 	URL     string
 	// SHA256 是上游官方摘要（剥掉算法前缀）。
 	SHA256 string
+	// DigestAlgo 是官方摘要的算法（"sha256" 或空 = 默认闸；"md5" = 弱摘要特例家，
+	// 下载按官方 MD5 校验、落账记实测 SHA-256，见 spec.Quirks.MD5OnlyDigest）。
+	DigestAlgo string
+	// MeasuredSHA256 只有弱摘要特例家有值：下载时实测的 SHA-256（落账用它）。
+	MeasuredSHA256 string
 	// Bytes 是**上游包**的字节数（下载量）；HostedBytes 是解包落位后的字节数。
 	// 两个数分开记：混着一个数，"包多大"与"装了多大"就说不清了。
 	Bytes       int64
@@ -157,8 +162,12 @@ func (p *InstallPlan) String() string {
 	if p.FromCache {
 		cache = "（清单来自旧缓存，不是当前上游状态）"
 	}
-	return fmt.Sprintf("%s %s %s：上游 %s 的 %s（%s，官方摘要 %s…）→ %s%s",
-		verb, p.ID, p.Version, p.Tag, p.Asset, HumanBytes(p.Bytes), short(p.SHA256), p.To, cache)
+	algo := ""
+	if p.DigestAlgo == "md5" {
+		algo = "（MD5）"
+	}
+	return fmt.Sprintf("%s %s %s：上游 %s 的 %s（%s，官方摘要%s %s…）→ %s%s",
+		verb, p.ID, p.Version, p.Tag, p.Asset, HumanBytes(p.Bytes), algo, short(p.SHA256), p.To, cache)
 }
 
 // Latest 返回这一家上游当前可装的最新版（归墟口径）。
@@ -178,7 +187,21 @@ type candidateSet struct {
 
 func (c candidateSet) Len() int { return len(c.list) }
 
-// candidatesOf 取可安装发布；未指定版本时按 rankCandidates 排序。
+// officialDigest 按这一家的摘要档取官方校验值。
+//
+// 默认只认 SHA-256（红线：无摘要不装）。声明了 MD5OnlyDigest 的
+// **压缩包装**家例外：官网清单只发 MD5，按官方 MD5 入围——下载时照校
+// 官方值，落账记实测 SHA-256（见 artifact.VerifyAsset）。
+// bareExe 家不适用：单文件形态官方摘要就是文件本身，弱一档等于没闸。
+func officialDigest(s spec.Spec, a artifact.Asset) (string, error) {
+	if s.Quirks.MD5OnlyDigest && strings.ToLower(s.Asset.Kind) != "bareexe" &&
+		artifact.DigestAlgo(a.Digest) == "md5" {
+		return artifact.ParseMD5(a.Digest)
+	}
+	return artifact.AssetDigest(a)
+}
+
+// candidatesOf 取可装发布；未指定版本时按 rankCandidates 排序。
 // 指定版本按归一后的标签匹配，并保留匹配发布的拒因。
 func (h *Host) candidatesOf(s spec.Spec, version string) (candidateSet, error) {
 	if err := installSpecOK(s); err != nil {
@@ -212,7 +235,7 @@ func (h *Host) candidatesOf(s spec.Spec, version string) (candidateSet, error) {
 		a, err := pickHosted(s, r)
 		var sha string
 		if err == nil {
-			sha, err = artifact.AssetDigest(a)
+			sha, err = officialDigest(s, a)
 		}
 		if err != nil {
 			if match && rejected == nil {
@@ -314,7 +337,8 @@ func (h *Host) Plan(s spec.Spec, version string) (*InstallPlan, error) {
 	return &InstallPlan{
 		ID: s.ID, Version: NormalizeVersion(c.Version), Tag: c.Tag,
 		Asset: c.Asset.Name, URL: c.Asset.URL, SHA256: c.SHA256,
-		Bytes: c.Asset.Size, To: dataroot.VersionDirIn(h.OwnRoot, s.ID, NormalizeVersion(c.Version)),
+		DigestAlgo: artifact.DigestAlgo(c.Asset.Digest),
+		Bytes:      c.Asset.Size, To: dataroot.VersionDirIn(h.OwnRoot, s.ID, NormalizeVersion(c.Version)),
 		FromCache: cs.fromCache,
 	}, nil
 }
@@ -388,13 +412,26 @@ func (h *Host) place(s spec.Spec, plan *InstallPlan, book *ledger.OwnLedger) (er
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	got, err := h.Art.FetchContext(ctx, plan.asset(), plan.SHA256, download, h.OnDownload)
+	// 摘要闸按官方摘要的算法走：默认 SHA-256 一条路；弱摘要特例家按官方
+	// MD5 校验、同时把实测 SHA-256 带回去落账（见 officialDigest）。
+	var got *artifact.Fetched
+	if plan.DigestAlgo == "md5" {
+		got, err = h.Art.VerifyAsset(ctx, plan.asset(), download, h.OnDownload)
+	} else {
+		got, err = h.Art.FetchContext(ctx, plan.asset(), plan.SHA256, download, h.OnDownload)
+	}
 	if err != nil {
 		return fmt.Errorf("取数没过闸（没落位）: %w", err)
 	}
 	// 双核：拿回来的摘要必须与计划里的**完全一致**（Fetch 内部已经判过，
 	// 这里再判一次是防"将来谁改了 Fetch 却忘了这里"——两处的依据都是上游官方摘要）
-	if !strings.EqualFold(got.SHA256, plan.SHA256) {
+	if plan.DigestAlgo == "md5" {
+		if !strings.EqualFold(got.MD5, plan.SHA256) {
+			return fmt.Errorf("落位中止：下载摘要 %s… 与计划摘要 %s… 不符",
+				short(got.MD5), short(plan.SHA256))
+		}
+		plan.MeasuredSHA256 = got.SHA256 // 官方只给了 MD5：账本记实测 SHA-256
+	} else if !strings.EqualFold(got.SHA256, plan.SHA256) {
 		return fmt.Errorf("落位中止：下载摘要 %s… 与计划摘要 %s… 不符",
 			short(got.SHA256), short(plan.SHA256))
 	}
@@ -468,7 +505,13 @@ func (h *Host) place(s spec.Spec, plan *InstallPlan, book *ledger.OwnLedger) (er
 			if hashErr != nil {
 				return hashErr
 			}
-			if !strings.EqualFold(digest, plan.SHA256) {
+			// 这里比的是缓存里那份包**实测的 SHA-256**：弱摘要家的 plan.SHA256
+			// 是官方 MD5，不能混比——用它自己的实测值（place 下载后已回填）。
+			want := plan.SHA256
+			if plan.MeasuredSHA256 != "" {
+				want = plan.MeasuredSHA256
+			}
+			if !strings.EqualFold(digest, want) {
 				return fmt.Errorf("缓存中已有同名但摘要不同的文件，未覆盖：%s", target)
 			}
 		}
@@ -479,7 +522,7 @@ func (h *Host) place(s spec.Spec, plan *InstallPlan, book *ledger.OwnLedger) (er
 	}
 	if err := book.CommitPlacement(h.OwnRoot, plan.ID, plan.Version, staging, ledger.TakeoverRecord{
 		Kind: ledger.KindFetch, Tag: plan.Tag, Asset: plan.Asset, URL: plan.URL,
-		ZipSHA256: plan.SHA256, ExeSHA256: exeSHA,
+		ZipSHA256: plan.BookSHA256(), ExeSHA256: exeSHA, UpstreamDigest: plan.UpstreamDigest(),
 		Files: files, Bytes: bytes, At: h.now().Format(time.RFC3339),
 	}); err != nil {
 		return err
@@ -656,10 +699,9 @@ func checkExisting(plan *InstallPlan, book *ledger.OwnLedger) error {
 		return fmt.Errorf("无法复核既有落位 %s：%w", plan.To, err)
 	}
 	if e := book.Entries[plan.ID]; e != nil && slices.Contains(e.Versions, plan.Version) {
-		if rec, ok := e.Takeovers[plan.Version]; ok && rec.ZipSHA256 != "" &&
-			!strings.EqualFold(rec.ZipSHA256, plan.SHA256) {
+		if rec, ok := e.Takeovers[plan.Version]; ok && rec.ZipSHA256 != "" && !receiptMatches(rec, plan) {
 			return &DigestDriftError{ID: plan.ID, Version: plan.Version,
-				Book: rec.ZipSHA256, Upstream: plan.SHA256}
+				Book: bookDigestForDisplay(rec, plan), Upstream: plan.SHA256}
 		}
 		return &AlreadyThereError{Path: plan.To}
 	}
@@ -734,10 +776,53 @@ func (h *Host) reclaimDownloadResidue() error {
 	return nil
 }
 
+// receiptMatches 判"这次上游的包还是不是账上记的那一份"。
+//
+// 默认家直接比 64 位官方摘要；弱摘要特例家账本里 ZipSHA256 存的是**下载时
+// 实测**的 SHA-256（装机前无从预测），上游有没有换包只能比 UpstreamDigest
+// 里那枚官方 MD5——官方值一变就是"包变了"，报漂移而不是静默重装。
+func receiptMatches(rec ledger.TakeoverRecord, plan *InstallPlan) bool {
+	if plan.DigestAlgo == "md5" {
+		return strings.EqualFold(rec.UpstreamDigest, "md5:"+plan.SHA256)
+	}
+	return strings.EqualFold(rec.ZipSHA256, plan.SHA256)
+}
+
+// bookDigestForDisplay 把漂移报错里的"账上那枚"换成与上游同算法的值，
+// 两边摆出来才对得上口径（弱摘要家比的是 MD5，不是实测 SHA-256）。
+func bookDigestForDisplay(rec ledger.TakeoverRecord, plan *InstallPlan) string {
+	if plan.DigestAlgo == "md5" {
+		return strings.TrimPrefix(rec.UpstreamDigest, "md5:")
+	}
+	return rec.ZipSHA256
+}
+
 // asset 回填一个只带下载信息的 Asset（Fetch 只要 URL/Size/Name）。
 func (p *InstallPlan) asset() artifact.Asset {
+	algo := p.DigestAlgo
+	if algo == "" {
+		algo = "sha256"
+	}
 	return artifact.Asset{Name: p.Asset, Size: p.Bytes, URL: p.URL,
-		Digest: "sha256:" + p.SHA256}
+		Digest: algo + ":" + p.SHA256}
+}
+
+// BookSHA256 是进账本的 64 位包摘要：默认家 = 官方摘要（下载即逐字节核过）；
+// 弱摘要特例家 = 下载时实测的 SHA-256（官方值另存 UpstreamDigest）。
+func (p *InstallPlan) BookSHA256() string {
+	if p.MeasuredSHA256 != "" {
+		return p.MeasuredSHA256
+	}
+	return p.SHA256
+}
+
+// UpstreamDigest 返回落账用的官方摘要原文（带算法前缀）；默认家留空
+// （它们的官方摘要就是 ZipSHA256 本身，无需重复登记）。
+func (p *InstallPlan) UpstreamDigest() string {
+	if p.DigestAlgo == "" || p.DigestAlgo == "sha256" {
+		return ""
+	}
+	return p.DigestAlgo + ":" + p.SHA256
 }
 
 // HostSlot 让"装"位走**自己托管**这条链（默认路径）。

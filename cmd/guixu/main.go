@@ -106,7 +106,8 @@ func usage() {
   guixu spec [id]           看已登记 spec 的差异面（含动作台账）；不给 id 则列全部
 
   guixu install <id> [版本]  从上游自己装（取数 → 官方摘要校验 → 解包 → 落位 → 记账）
-                            版本留空 = 装上游最新；只装带官方摘要的发布（无摘要不装）
+                            版本留空 = 装上游最新；只装带官方摘要的发布（无摘要不装；
+                            登记了「官方摘要只发 MD5」特例位的家按官方 MD5 校验，落账记实测 SHA-256）
     --dry-run               只看计划（版本、资产、字节数、官方摘要），不写盘
     --set-active            装完认定它为生效版本
     --keep-zip              保留下载下来的 zip（默认装完即删）
@@ -241,6 +242,9 @@ func quirksOf(s spec.Spec) string {
 	}
 	if q.MSIX {
 		out = append(out, "MSIX 包")
+	}
+	if q.MD5OnlyDigest {
+		out = append(out, "官方摘要只发 MD5（弱一档特例位）")
 	}
 	if len(out) == 0 {
 		return "—"

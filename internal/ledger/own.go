@@ -49,7 +49,12 @@ type TakeoverRecord struct {
 	// URL 是资产的直连地址（留痕：出了问题能追溯到到底从哪儿下的）。
 	URL string `json:"url,omitempty"`
 	// ZipSHA256 是**上游官方摘要**（fetch 必填 —— 判据 install-receipt 卡这条）。
+	// MD5OnlyDigest 特例家例外：上游从不发 SHA-256，这里记的是**下载实测**的
+	// SHA-256（官方值走 UpstreamDigest，复核比对认它）。
 	ZipSHA256 string `json:"zipSha256,omitempty"`
+	// UpstreamDigest 是带算法前缀的官方摘要原文（仅弱摘要特例家用，如 "md5:8b…"）；
+	// 默认家留空——它们的官方摘要就是 ZipSHA256。
+	UpstreamDigest string `json:"upstreamDigest,omitempty"`
 	// ExeSHA256 是落位后主程序的自哈希（用来日后识别"被上游自更新覆盖过"）。
 	ExeSHA256 string `json:"exeSha256,omitempty"`
 	// Files 是落位的文件数。

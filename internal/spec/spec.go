@@ -138,6 +138,16 @@ type Quirks struct {
 	// 必须核对版本目录里没有随行数据，防止数据被版本树吞掉。
 	// 引擎只读这一位决定启动形状与数据核对，不硬编码软件名（红线 F7）。
 	PortableProfileDir bool `json:"portableProfileDir,omitempty"`
+
+	// MD5OnlyDigest 表示**官方发布清单只给 MD5，从不给 SHA-256**。
+	//
+	// 实证（机主 2026-12-16 裁定）：果核看图官网清单三个资产全只有 md5 字段
+	// （实测 3.6.0.141-便携版.zip）——摘要闸若一律只认 SHA-256，这家整页
+	// "不可装"。置位后引擎接受按官方 MD5 校验下载，落账时补记**实测**的
+	// SHA-256（红线"无官方摘要不装"不破：照校官方值，只是弱一档；
+	// install-receipt 的 64 位摘要照有）。只适用于压缩包装形态，
+	// bareExe 家不适用（单文件形态官方摘要就是文件本身，弱一档等于没闸）。
+	MD5OnlyDigest bool `json:"md5OnlyDigest,omitempty"`
 }
 
 // Action 是"这一家能对外提供的一个动作"（如截图、打开设置面板）。

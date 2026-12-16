@@ -14,4 +14,8 @@ var guoheview = Spec{
 	Update:  UpdateRule{Channels: []string{"stable"}, RequireOfficialDigest: true},
 }
 
-func init() { mustRegister(guoheview) }
+func init() {
+	// 官网清单实测只有 MD5（2026-12-16）：开弱摘要特例位，口径见 Quirks 注释。
+	guoheview.Quirks.MD5OnlyDigest = true
+	mustRegister(guoheview)
+}

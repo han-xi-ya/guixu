@@ -380,6 +380,9 @@ func quirksText(s spec.Spec) string {
 	if q.MSIX {
 		out = append(out, "MSIX 包")
 	}
+	if q.MD5OnlyDigest {
+		out = append(out, "官方摘要只发 MD5，按弱一档校验")
+	}
 	return strings.Join(out, "、")
 }
 
