@@ -80,6 +80,10 @@ def paint(name, base):
         line([(43, 56), (58, 56)], width=6)
         d.polygon([(70, 13), (75, 26), (87, 31), (75, 36),
                    (70, 49), (65, 36), (53, 31), (65, 26)], fill=LIGHT)
+    elif name == "terminal":
+        d.rounded_rectangle((14, 20, 83, 75), 8, outline=WHITE, width=6)
+        line([(26, 36), (37, 47), (26, 58)], LIGHT, 6)
+        line([(45, 58), (68, 58)], width=6)
     elif name == "frpc":
         d.arc((15, 17, 81, 88), 180, 360, fill=WHITE, width=8)
         line([(18, 51), (18, 72)])
@@ -114,6 +118,7 @@ if __name__ == "__main__":
         "portkill": "#9c3e48", "portscan": "#7d3b62",
         "sysinfo": "#39566e", "envcheck": "#346b49",
         "ai-cli": "#51488e",
+        "terminal": "#2a5468",
         "frpc": "#67428a", "wsl": "#19557a",
         "taskbartb": "#47608f",
     }

@@ -107,6 +107,18 @@ func TestStandaloneLifecycle(t *testing.T) {
 			install := plan(Install)
 			apply(install)
 			check(old)
+			wantExe := filepath.Join(install.Dir, tool.Exe)
+			if err := m.WithLaunchCommand(tool.ID, func(exe string, env []string) error {
+				if !strings.EqualFold(exe, wantExe) || strings.EqualFold(exe, external) {
+					return fmt.Errorf("启动路径 %q，预期 %q", exe, wantExe)
+				}
+				if tool.ID == "claude" && !slices.Contains(env, "DISABLE_UPDATES=1") {
+					return errors.New("缺少独立版运行环境")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 			version = next
 			cancelled, cancel := context.WithCancel(ctx)
 			cancel()

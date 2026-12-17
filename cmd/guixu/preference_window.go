@@ -121,7 +121,14 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 			}
 		}
 		config.OnActivate = func() { kickPresence() } // 切回归墟窗口 = 刷新在场，零轮询
-		config.OnClosed = func() { stopping = true; record(windowClosed) }
+		onClosed := config.OnClosed
+		config.OnClosed = func() {
+			stopping = true
+			if onClosed != nil {
+				onClosed()
+			}
+			record(windowClosed)
+		}
 		if !app.HighContrast() {
 			configureCaption(&config, &page)
 		}

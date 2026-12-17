@@ -209,6 +209,7 @@ func envReleaseVerdict(local, release string) (string, envTone) {
 
 type environmentLinks struct {
 	directory, website func(string) error
+	inTerminal         func(id, name string)
 }
 
 func newEnvironmentView(inv *app.Invalidator, navigate func()) func(ui.C) {

@@ -24,6 +24,7 @@ const (
 	FeatureSysInfo    = "sysinfo"    // 系统信息档案
 	FeatureEnvCheck   = "envcheck"   // 开发环境检测
 	FeatureAICLI      = "ai-cli"     // AI 命令行管理
+	FeatureTerminal   = "terminal"   // Windows 内置终端
 	FeatureWSL        = "wsl"        // WSL 子系统
 	FeatureWechat     = "wechat"     // 微信 ClawBot（iLink 网关）
 	FeatureFileshare  = "fileshare"  // 局域网快传（HTTP 传输站）

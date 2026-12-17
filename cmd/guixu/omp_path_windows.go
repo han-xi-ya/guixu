@@ -13,6 +13,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"guixu/internal/environment/detect"
 )
 
 const ompPathReceipt = "OMPPathOverride"
@@ -125,7 +127,7 @@ func scanOMPPath(path, extensions ompPathValue, collect func(string)) (first str
 			if !strings.HasPrefix(ext, ".") || strings.ContainsAny(ext, `\/:*?"<>|`) {
 				continue
 			}
-			candidate := filepath.Join(dir, "omp"+ext)
+			candidate := filepath.Join(dir, detect.ToolOmp+ext)
 			info, err := os.Stat(candidate)
 			if err == nil && info.Mode().IsRegular() {
 				if collect == nil {

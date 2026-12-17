@@ -151,7 +151,7 @@ func ompPathCard(inv *app.Invalidator, store *ompPathStore, manager standaloneCL
 						isUndo := undo
 						start(applying, func() result {
 							if !isUndo {
-								current, err := manager.Inspect("omp")
+								current, err := manager.Inspect(detect.ToolOmp)
 								if err != nil {
 									return result{err: err}
 								}

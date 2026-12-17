@@ -33,7 +33,7 @@ type cliResult struct {
 
 type cliTransfer struct{ done, total int64 }
 
-func nativeCLICards(inv *app.Invalidator, manager standaloneCLI, npm npmCLI, changed func(string), ompPath *ompPathStore) (func(ui.C, string, detect.ToolInfo), func()) {
+func nativeCLICards(inv *app.Invalidator, manager standaloneCLI, npm npmCLI, changed func(string), ompPath *ompPathStore, inTerminal func(string, string)) (func(ui.C, string, detect.ToolInfo), func()) {
 	if manager == nil {
 		return nil, nil
 	}
@@ -238,6 +238,10 @@ func nativeCLICards(inv *app.Invalidator, manager standaloneCLI, npm npmCLI, cha
 					if err := manager.Launch(id); err != nil {
 						notes[id] = cliResult{err: err}
 					}
+				}
+				if inTerminal != nil && ui.Button(key.Key("launch-inside"), "在内置终端打开").Small().Outline().Disabled(blocked).Clicked() {
+					tool, _ := standalone.Lookup(id)
+					c.After(func() { inTerminal(id, tool.Name) })
 				}
 				if ui.Button(key.Key("upgrade"), "检查独立版更新").Outline().Small().Disabled(blocked).Clicked() {
 					begin(id, standalone.Upgrade)

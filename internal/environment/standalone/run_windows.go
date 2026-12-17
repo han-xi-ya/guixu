@@ -75,6 +75,17 @@ func checkBinary(ctx context.Context, tool Tool, dir, want string) error {
 
 // Launch uses Guixu's copy explicitly; an external command on PATH never intercepts it.
 func (m *Manager) Launch(id string) error {
+	return m.WithLaunchCommand(id, func(exe string, env []string) error {
+		cwd, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		return procexec.LaunchCLI(exe, cwd, env)
+	})
+}
+
+// WithLaunchCommand holds the installation lock until the caller starts the process.
+func (m *Manager) WithLaunchCommand(id string, start func(exe string, env []string) error) error {
 	tool, _ := Lookup(id)
 	dir, err := m.dir(id)
 	if err != nil {
@@ -90,11 +101,7 @@ func (m *Manager) Launch(id string) error {
 		return err
 	}
 	if current.Path == "" {
-		return errors.New("没有归墟管理的独立二进制")
+		return fmt.Errorf("没有归墟管理的 %s 独立版，请先在 AI 命令行安装", tool.Name)
 	}
-	cwd, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	return procexec.LaunchCLI(current.Path, cwd, toolEnv(tool))
+	return start(current.Path, toolEnv(tool))
 }

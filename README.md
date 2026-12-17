@@ -21,7 +21,7 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 |---|---|
 | **工作台** | 托管软件状态总览 + 模块目录；「一键检测更新」逐项比对全部已托管家（只比版本，不安装） |
 | **桌面影音** | 快捷轮盘、任务栏透明（内置）、AirSnip 轻截、sniplite 截图贴图、Keyviz、MarkerOn、QuickLook、Arke 文件管理器、Bili23 Downloader、果核看图、PicLite |
-| **开发工具** | DBX、Motty、CC Switch、GoNavi、OpenIDEA、Paseo、环境体检 |
+| **开发工具** | DBX、Motty、CC Switch、GoNavi、OpenIDEA、Paseo、环境检查、AI 命令行、内置终端 |
 | **投屏互联** | escrcpy（安卓）、iPhoneMirror、ZenLink、Piik 屏幕分享、CrossDesk |
 | **网络工具** | FlClash、frpc 管理、测网速、局域网设备发现、公网 IP、WLAN 已存网络、端口扫描、端口查杀、局域网快传、微信 ClawBot |
 | **系统工具** | Argus 任务管理器、BC 卸载、HEU KMS、Rufus、MangoDisk、WSL 管理、NanaZip / EarTrumpet 包页 |
@@ -32,6 +32,8 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 Oh My Pi 的安装管理顶部显示按 Windows 已保存 PATH 解析的「终端默认 omp」，下方列出已发现的安装数量、来源、路径和版本，并标明哪一份是默认。安装后可另行选择「设为默认 omp」。确认后只调整当前用户的 PATH，不替换旧程序或数据。系统 PATH 中的另一份 `omp` 优先时，归墟不会写入。切换后完全退出并重新打开终端，用 `where.exe omp` 验证；卸载归墟独立版前先点「移除归墟 PATH 条目」。
 
 打开或切换工具标签时会自动统计数据目录，也可手动刷新。会话、配置、缓存等位置按目录树展示，可收起分支、打开所在目录或复制完整路径。已完整统计且有文件的已知缓存和诊断日志会标记「推荐清理」，仅供手动处理；归墟不删除文件、不搬迁数据，也不读取配置或会话正文。
+
+**开发工具 → 内置终端**：选定工作目录后打开命令提示符、PowerShell 或归墟管理的 AI 独立版，也可从安装管理点「在内置终端打开」。直接启动所选程序，不切换 PATH。终端需要系统 WebView2；切走页面保留会话，关闭会话或退出归墟会结束其进程，终端输出不写入归墟日志。
 
 **桌面快捷方式口径**：托管软件管理页建的链**直指生效版本真身**（不经过归墟中转），归墟在 `state/desktop-links.json` 记账；换版本、装新版顶生效、卸载后自动跟链，链被手删则清账。机主自己放的同名快捷方式一律不覆盖、不改指。归墟本体的快捷方式在「设置 → 常规偏好 → 开机与退出」创建，重复点=改指当前 exe。
 

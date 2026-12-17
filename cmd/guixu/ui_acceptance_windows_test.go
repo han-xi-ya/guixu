@@ -28,6 +28,7 @@ import (
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 	"guixu/internal/environment/detect"
+	"guixu/internal/environment/standalone"
 	"guixu/internal/platform/windows/taskbartb"
 	"guixu/internal/platform/windows/wifiprofiles"
 	"guixu/internal/spec"
@@ -238,6 +239,8 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 			return aiCLIView(inv, func(_ context.Context, id string) (detect.ToolInfo, error) {
 				return detect.ToolInfo{Name: id, Status: detect.StatusMissing}, nil
 			}, environmentLinks{}, nil, nil, nil)
+		case spec.FeatureTerminal:
+			return newTerminalPage(pageLife, inv, standalone.New(root)).view
 		case spec.AppFrpc:
 			return frpcPage(pageLife, inv, root)
 		case spec.FeatureWechat:
@@ -635,6 +638,8 @@ func acceptanceEnterLabels(id string) []string {
 		return []string{"演示网卡"}
 	case spec.FeatureAICLI:
 		return []string{"Oh My Pi", "Claude Code", "Codex", "安装管理"}
+	case spec.FeatureTerminal:
+		return []string{"内置终端", "打开命令提示符", "打开 PowerShell"}
 	case "settings":
 		return []string{"开机与退出"}
 	case "home":

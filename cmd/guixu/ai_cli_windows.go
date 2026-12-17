@@ -38,8 +38,8 @@ var aiCLITabIcons = [...]gfx.Icon{
 func aiCLITabIcon(index int) gfx.Icon   { return aiCLITabIcons[index] }
 func aiCLITabLabel(tab aiCLITab) string { return tab.label }
 
-func newAICLIView(inv *app.Invalidator) func(ui.C) {
-	return aiCLIView(inv, detect.RunOne, environmentLinks{directory: procexec.OpenDirectory, website: app.OpenURL}, standalone.New(dataroot.Root()), newNPMManager(), windowsOMPPath())
+func newAICLIView(inv *app.Invalidator, inTerminal func(string, string)) func(ui.C) {
+	return aiCLIView(inv, detect.RunOne, environmentLinks{directory: procexec.OpenDirectory, website: app.OpenURL, inTerminal: inTerminal}, standalone.New(dataroot.Root()), newNPMManager(), windowsOMPPath())
 }
 
 func standaloneTool(id string) bool {
@@ -97,7 +97,7 @@ func aiCLIView(inv *app.Invalidator, detectOne func(context.Context, string) (de
 			inv.Invalidate()
 		}()
 	}
-	drawInstall, invalidateInstall := nativeCLICards(inv, manager, npm, refresh, ompPath)
+	drawInstall, invalidateInstall := nativeCLICards(inv, manager, npm, refresh, ompPath, links.inTerminal)
 	openLink, receiveLink := environmentLinkWorker(inv)
 	drawData := aiDataCards(inv, aidata.Inspect, func(path string) { openLink(links.directory, path, "") })
 	return func(c ui.C) {

@@ -74,9 +74,10 @@ func TestEnvironmentStandaloneLifecycle(t *testing.T) {
 		}
 	}
 	s := &cliPageFixture{dir: `C:\归墟\standalone\claude`, applied: make(chan standalone.Action, 3)}
+	opened := make(chan string, 1)
 	view := aiCLIView(inv, func(_ context.Context, id string) (detect.ToolInfo, error) {
 		return detect.ToolInfo{Name: id, Display: "Claude Code", Version: "2.0.0", Path: npm, Status: detect.StatusInstalled}, nil
-	}, environmentLinks{}, s, nil, nil)
+	}, environmentLinks{inTerminal: func(id, _ string) { opened <- id }}, s, nil, nil)
 	page := ui.NewPage(ui.PageConfig{Invalidator: inv, View: view})
 	session, err := headless.Open(ui.Configure(page, app.Config{Width: 680, Height: 760}), nil, headless.Options{})
 	if err != nil {
@@ -103,6 +104,16 @@ func TestEnvironmentStandaloneLifecycle(t *testing.T) {
 	}
 	f.click("确认安装")
 	f.see("独立二进制 · 归墟管理 · 2.1.1")
+	f.click("在内置终端打开")
+	f.labels()
+	select {
+	case id := <-opened:
+		if id != "claude" {
+			t.Fatalf("打开了错误的工具：%s", id)
+		}
+	default:
+		t.Fatal("未请求在内置终端打开独立版")
+	}
 	f.see("npm 安装 · 当前命令")
 	f.click("检查独立版更新")
 	f.see("2.1.1 → 2.2.0")
@@ -115,6 +126,7 @@ func TestEnvironmentStandaloneLifecycle(t *testing.T) {
 	f.see("npm 安装 · 当前命令")
 	f.see("独立二进制\n")
 	f.hide("独立二进制 · 归墟管理")
+	f.hide("在内置终端打开")
 	if data, err := os.ReadFile(native); err != nil || string(data) != "external binary" {
 		t.Fatalf("外部独立二进制被修改：%q %v", data, err)
 	}

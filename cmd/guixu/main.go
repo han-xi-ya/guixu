@@ -21,6 +21,7 @@ import (
 	"guixu/assets"
 	"guixu/internal/dataroot"
 	"guixu/internal/engine"
+	"guixu/internal/environment/standalone"
 	"guixu/internal/ledger"
 	gxwindows "guixu/internal/platform/windows"
 	"guixu/internal/platform/windows/procexec"
@@ -357,7 +358,8 @@ func runGUI() error {
 		nav = append(nav, ui.NavItem{ID: s.ID, Label: s.NameCN, Category: s.Category})
 	}
 	appLife, stopTools := context.WithCancel(context.Background())
-	defer stopTools()
+	termPage := newTerminalPage(appLife, invalidator, standalone.New(dataroot.Root()))
+	defer func() { stopTools(); termPage.shutdown() }()
 	m.SetApplicationConsole(spec.AppPiik, piikConsole(appLife, invalidator))
 	m.AddConsolePanel("crossdesk", crossdeskControls(appLife, invalidator))
 	m.AddConsolePanel(spec.AppMarkeron, markeronControls(appLife, invalidator))
@@ -430,7 +432,11 @@ func runGUI() error {
 		case spec.FeatureEnvCheck:
 			return newEnvironmentView(invalidator, func() { shell.Select(spec.FeatureAICLI, ui.PageHosted) })
 		case spec.FeatureAICLI:
-			return newAICLIView(invalidator)
+			return newAICLIView(invalidator, func(id, name string) {
+				termPage.pick(id, name, func() { shell.Select(spec.FeatureTerminal, ui.PageHosted) })
+			})
+		case spec.FeatureTerminal:
+			return termPage.view
 		case spec.AppFrpc:
 			return frpcPage(pageLife, invalidator, dataroot.Root())
 		case spec.FeatureWechat:
@@ -480,10 +486,13 @@ func runGUI() error {
 		return fmt.Errorf("读取嵌入的窗口图标失败：%w", err)
 	}
 	config := vivaapp.Config{
-		Title:  "归墟 guixu",
-		Icon:   icon,
-		Width:  1200,
-		Height: 780,
+		Title:    "归墟 guixu",
+		Icon:     icon,
+		Width:    1200,
+		Height:   780,
+		Web:      &termPage.web,
+		OnWake:   termPage.pump,
+		OnClosed: termPage.cancelRun,
 	}
 	return runPreferenceWindow(settings, shell, config, vivaui.PageConfig{Theme: &palette, Invalidator: invalidator, EllipsisTooltips: true, View: func(c vivaui.C) {
 		if shell.SyncPalette(&palette) {
