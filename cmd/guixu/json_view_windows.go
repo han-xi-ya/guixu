@@ -7,7 +7,9 @@ import (
 	"io"
 	"strings"
 
+	"github.com/vivaui/viva/components"
 	ui "github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/codeeditor"
 
 	"guixu/internal/spec"
 	gx "guixu/internal/ui"
@@ -23,7 +25,9 @@ func newJSONView() func(ui.C) {
 	st := struct {
 		raw, out, msg string
 		bad, sorted   bool
+		code          *codeeditor.Editor
 	}{}
+	st.code = codeeditor.New(nil) // 只读展示：行号/括号匹配开，编辑回调不接（见结果卡）
 	compute := func(action string) {
 		switch action {
 		case "minify":
@@ -118,7 +122,14 @@ func newJSONView() func(ui.C) {
 							}
 						}
 					})
-					ui.TextArea(c, &st.out, "", "").FillWidth().Height(260).ReadOnly(true).Mono()
+					col := pickJSONColors(*c.Theme())
+					st.code.Snapshot.Value = st.out
+					st.code.Snapshot.ReadOnly = true
+					st.code.Snapshot.Language = "json"
+					st.code.Snapshot.Highlight = func(_, line string, dst []components.CodeEditorRun) []components.CodeEditorRun {
+						return highlightJSONLine(line, col, dst)
+					}
+					codeeditor.View(c, "结果", st.code).FillWidth().Height(300)
 				})
 			}
 		})
