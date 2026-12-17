@@ -23,6 +23,7 @@ const (
 	FeaturePortscan   = "portscan"   // 端口探测（对单个目标多端口主动 TCP 探测，属出网动作）
 	FeatureSysInfo    = "sysinfo"    // 系统信息档案
 	FeatureEnvCheck   = "envcheck"   // 开发环境检测
+	FeatureAICLI      = "ai-cli"     // AI 命令行管理
 	FeatureWSL        = "wsl"        // WSL 子系统
 	FeatureWechat     = "wechat"     // 微信 ClawBot（iLink 网关）
 	FeatureFileshare  = "fileshare"  // 局域网快传（HTTP 传输站）

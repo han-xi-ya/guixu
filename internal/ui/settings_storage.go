@@ -173,36 +173,50 @@ func (p *SettingsPanel) storageManagement(c ui.C) {
 
 // chip 按 §4.1 单源 badge 同款配方画色块：strong 档走主色软底（目录名/路径这类
 // 行内主角），普通档走 Hover 底（大小、数量这类配角）。只加底色，不动字号字重纪律。
-func chip(c ui.C, label string, strong bool) {
+func chip(c ui.C, label string, strong bool) ui.Box {
 	t := c.Theme()
 	fg, bg := t.Foreground, t.Hover
 	if strong {
 		fg = t.Primary
 		bg = t.Primary.WithAlpha(0.10).Over(t.Card)
 	}
-	ui.Text(c, label).FontSize(t.Metrics.ScaledText(font11)).Weight(gfx.WeightMedium).
+	return ui.Text(c, label).FontSize(t.Metrics.ScaledText(font11)).Weight(gfx.WeightMedium).
 		Color(fg).Background(bg).PadX(space8).PadY(2).Radius(radius6)
 }
 
-// dirRow 画树里的一行，整行一条 Flow：连线字符 + 目录名色块 + 大小/数量色块 +
-// 人话说明 + 行尾"打开"钮——放不下由 Flow 自动换行，不再钮挤到下一行孤悬。
-func dirRow(c ui.C, p *SettingsPanel, glyph, path, name, intent string, usage storageUsage, measured bool, expand *bool) {
+// StorageTreeRow draws the compact path, measurement, purpose and actions of a storage tree entry.
+type StorageTreeRow struct {
+	Branch, Name, Purpose string
+	Bytes, Files          int64
+	Measured, Partial     bool
+}
+
+func (r StorageTreeRow) Draw(c ui.C, actions func()) {
 	ui.Flow(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-		if glyph != "" {
-			ui.Text(c, glyph).Muted()
+		if r.Branch != "" {
+			ui.Text(c, r.Branch).Muted()
 		}
-		chip(c, name, true)
-		if measured {
+		chip(c, r.Name, true).Ellipsis()
+		if r.Measured {
 			prefix := ""
-			if usage.partial {
+			if r.Partial {
 				prefix = "≥"
 			}
-			chip(c, prefix+humanBytes(usage.bytes), false)
-			chip(c, fmt.Sprintf("%s%d 个文件", prefix, usage.files), false)
+			chip(c, prefix+humanBytes(r.Bytes), false)
+			chip(c, fmt.Sprintf("%s%d 个文件", prefix, r.Files), false)
 		} else {
 			ui.Text(c, "空").Muted().FontSize(c.Theme().Metrics.ScaledText(font12))
 		}
-		ui.Text(c, intent).Muted().FontSize(c.Theme().Metrics.ScaledText(font12))
+		if r.Purpose != "" {
+			ui.Text(c, r.Purpose).Muted().FontSize(c.Theme().Metrics.ScaledText(font12)).Ellipsis()
+		}
+		actions()
+	})
+}
+
+func dirRow(c ui.C, p *SettingsPanel, glyph, path, name, intent string, usage storageUsage, measured bool, expand *bool) {
+	row := StorageTreeRow{Branch: glyph, Name: name, Purpose: intent, Bytes: usage.bytes, Files: usage.files, Measured: measured, Partial: usage.partial}
+	row.Draw(c, func() {
 		if expand != nil {
 			label := "展开"
 			if *expand {

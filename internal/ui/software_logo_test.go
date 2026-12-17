@@ -14,7 +14,7 @@ func TestSoftwareLogoCoverage(t *testing.T) {
 		}
 	}
 	seen := make(map[[32]byte]string)
-	for _, id := range []string{"quickwheel", "nettest", "speedtest", "lan", "publicip", "wifi", "portkill", "portscan", "sysinfo", "envcheck", "frpc", "wsl"} {
+	for _, id := range []string{"quickwheel", "nettest", "speedtest", "lan", "publicip", "wifi", "portkill", "portscan", "sysinfo", "envcheck", spec.FeatureAICLI, "frpc", "wsl"} {
 		bitmap, ok := softwareLogos[id]
 		if !ok {
 			t.Errorf("%s: missing feature pictogram", id)

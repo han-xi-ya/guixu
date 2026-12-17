@@ -46,6 +46,8 @@ type PageShell struct {
 	// Loader runs on every frame the versions tab is active, so it must be
 	// idempotent (see Model.remoteVersions). nil = nothing to fetch.
 	Loader func()
+	// Toolbar draws optional controls below the header, outside the scroll region.
+	Toolbar func(ui.C)
 	// Scroll names the scroll region for accessibility; nil uses the title.
 	Scroll func(tab string) string
 }
@@ -69,6 +71,9 @@ func (s *PageShell) defaultTab() string {
 // renders that tab's cards inside the single scroll region.
 func (s *PageShell) View(c ui.C, body func(tab string)) {
 	s.header(c)
+	if s.Toolbar != nil {
+		s.Toolbar(c)
+	}
 	tab := s.active()
 	if tab == VersionsTab && s.Loader != nil {
 		s.Loader()

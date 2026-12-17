@@ -1,6 +1,9 @@
 package detect
 
-import "regexp"
+import (
+	"context"
+	"regexp"
+)
 
 // ompVersionRe 匹配 `omp --version` 输出中的版本号。
 // 样本：omp/18.16.0（斜杠前缀不在通用词类内，实测形态单独锚定）。
@@ -24,6 +27,16 @@ func (ompDetector) Parse(out string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// OMPVersionAt queries a known installation by absolute path, not PATH order.
+func OMPVersionAt(ctx context.Context, path string) string {
+	d := ompDetector{}
+	out, err := runVersionCommand(ctx, path, d.VersionArgs())
+	if err != nil {
+		return ""
+	}
+	return d.Parse(out)
 }
 
 // MissingHint 未安装时给出官方两条主路（Windows 脚本装是首推，更新自带 omp update）。

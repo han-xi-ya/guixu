@@ -52,7 +52,7 @@ func TestPageWheel(t *testing.T) {
 				{Name: "git", Display: "Git", Version: "2.50.0", Status: detect.StatusInstalled},
 				{Name: "python", Display: "Python", Status: detect.StatusMissing, Hint: "未安装，请到官网安装"},
 			}
-		}, nil, nil, nil)},
+		}, nil, environmentLinks{}, nil, nil)},
 		{id: "frpc", view: frpcPage(t.Context(), inv, root)}, {id: "wsl", view: newWslWorkspace(inv)},
 	}
 	pages = append(pages, windowsPackagePages(inv)...)

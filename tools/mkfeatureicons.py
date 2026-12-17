@@ -74,6 +74,12 @@ def paint(name, base):
         line([(31, 25), (15, 42), (31, 57)])
         line([(63, 25), (79, 42), (63, 57)])
         line([(34, 65), (44, 75), (63, 54)], LIGHT, 8)
+    elif name == "ai-cli":
+        d.rounded_rectangle((14, 23, 82, 73), 8, outline=WHITE, width=6)
+        line([(25, 36), (36, 46), (25, 56)], width=6)
+        line([(43, 56), (58, 56)], width=6)
+        d.polygon([(70, 13), (75, 26), (87, 31), (75, 36),
+                   (70, 49), (65, 36), (53, 31), (65, 26)], fill=LIGHT)
     elif name == "frpc":
         d.arc((15, 17, 81, 88), 180, 360, fill=WHITE, width=8)
         line([(18, 51), (18, 72)])
@@ -107,6 +113,7 @@ if __name__ == "__main__":
         "lan": "#2765aa", "publicip": "#226e85", "wifi": "#355ba0",
         "portkill": "#9c3e48", "portscan": "#7d3b62",
         "sysinfo": "#39566e", "envcheck": "#346b49",
+        "ai-cli": "#51488e",
         "frpc": "#67428a", "wsl": "#19557a",
         "taskbartb": "#47608f",
     }

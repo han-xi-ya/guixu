@@ -137,7 +137,12 @@ func TestEnvironmentRefreshAndSite(t *testing.T) {
 		calls := 0
 		var queries sync.Mutex
 		queryCalls := 0
-		site := ""
+		openedURL, openedDir := make(chan string, 1), make(chan string, 1)
+		navigated := false
+		releaseDir := make(chan struct{})
+		var releaseOnce sync.Once
+		unblockDir := func() { releaseOnce.Do(func() { close(releaseDir) }) }
+		defer unblockDir()
 		view := environmentView(inv, func(context.Context) []detect.ToolInfo {
 			queries.Lock()
 			calls++
@@ -146,14 +151,26 @@ func TestEnvironmentRefreshAndSite(t *testing.T) {
 				v.Version = "2.52.0"
 			}
 			queries.Unlock()
-			return []detect.ToolInfo{v, {Name: "python", Display: "Python", Status: detect.StatusMissing, Hint: "未安装，请到官网安装"}}
+			return []detect.ToolInfo{v, {Name: "python", Display: "Python", Status: detect.StatusMissing, Hint: "未安装，请到官网安装"}, {Name: "claude", Display: "Claude Code", Status: detect.StatusInstalled}}
 		}, func(_ context.Context, name string) (detect.ToolInfo, error) {
 			v := r
 			if name == "git" {
 				v.Version = "2.51.0"
 			}
 			return v, nil
-		}, func(s string) error { site = s; return nil }, func(name string) (string, error) {
+		}, environmentLinks{
+			website: func(s string) error { openedURL <- s; return nil },
+			directory: func(s string) error {
+				openedDir <- s
+				// Model an Explorer handoff that waits while the page must remain paintable.
+				select {
+				case <-releaseDir:
+					return fmt.Errorf("资源管理器未能打开测试目录")
+				case <-time.After(2 * time.Second):
+					return fmt.Errorf("页面阻塞在目录打开操作中")
+				}
+			},
+		}, func(name string) (string, error) {
 			queries.Lock()
 			queryCalls++
 			again := queryCalls > 1
@@ -165,7 +182,7 @@ func TestEnvironmentRefreshAndSite(t *testing.T) {
 				return "v2.54.0.windows.1", nil
 			}
 			return "v2.53.0.windows.1", nil
-		})
+		}, func() { navigated = true })
 		page := ui.NewPage(ui.PageConfig{Invalidator: inv, View: view})
 		s, e := headless.Open(ui.Configure(page, app.Config{Width: width, Height: 640}), nil, headless.Options{})
 		if e != nil {
@@ -174,7 +191,12 @@ func TestEnvironmentRefreshAndSite(t *testing.T) {
 		f := envFrame{t: t, d: s.Driver()}
 		func() {
 			defer s.Close()
+			f.hide("Claude Code")
 			f.see("本机已安装 1 / 2 项")
+			f.click("前往 AI 命令行")
+			if !navigated {
+				t.Fatal("环境检查没有转到独立 AI 命令行页面")
+			}
 			f.see("版本控制")
 			f.see("语言与运行时")
 			f.see("已安装")
@@ -194,7 +216,7 @@ func TestEnvironmentRefreshAndSite(t *testing.T) {
 			f.see("2.52.0")
 			f.click("https://git-scm.com/downloads/win")
 			f.see("已打开官方网站")
-			if site != "https://git-scm.com/downloads/win" {
+			if site := <-openedURL; site != "https://git-scm.com/downloads/win" {
 				t.Fatal(site)
 			}
 			// 重检测不重发官方查询；一轮自动查询只发一次。
@@ -215,8 +237,13 @@ func TestEnvironmentRefreshAndSite(t *testing.T) {
 				t.Fatalf("手动重查应补发一次，累计 %d 次", got)
 			}
 			f.see("2.52.0")
-			// 路径是「可点开」的文字：它的 hit 标签就是路径本身。真点开会拉起资源管理器，这里只验它可点。
-			f.find(r.Path)
+			f.click(r.Path)
+			f.see("2.52.0")
+			if dir := <-openedDir; dir != filepath.Dir(r.Path) {
+				t.Fatalf("打开路径 = %q", dir)
+			}
+			unblockDir()
+			f.see("资源管理器未能打开测试目录")
 			f.click("未安装 1")
 			f.hide(r.Path)
 			f.see("未安装，请到官网安装")
@@ -240,7 +267,7 @@ func TestEnvironmentAutoReleaseQuery(t *testing.T) {
 	queryCalls := 0
 	view := environmentView(inv, func(context.Context) []detect.ToolInfo {
 		return []detect.ToolInfo{{Name: "git", Display: "Git", Version: "2.53.0", Status: detect.StatusInstalled}}
-	}, nil, nil, func(name string) (string, error) {
+	}, nil, environmentLinks{}, func(name string) (string, error) {
 		mu.Lock()
 		queryCalls++
 		bad := fails
@@ -252,7 +279,7 @@ func TestEnvironmentAutoReleaseQuery(t *testing.T) {
 			return "", fmt.Errorf("模拟断网")
 		}
 		return "v2.53.0.windows.1", nil
-	})
+	}, nil)
 	page := ui.NewPage(ui.PageConfig{Invalidator: inv, View: view})
 	s, err := headless.Open(ui.Configure(page, app.Config{Width: 900, Height: 640}), nil, headless.Options{})
 	if err != nil {
@@ -295,7 +322,7 @@ func TestEnvironmentDetectingBadge(t *testing.T) {
 			<-gate
 		}
 		return detect.ToolInfo{Name: "git", Display: "Git", Version: "2.51.0", Status: detect.StatusInstalled}, nil
-	}, nil, nil)
+	}, environmentLinks{}, nil, nil)
 	page := ui.NewPage(ui.PageConfig{Invalidator: inv, View: view})
 	s, err := headless.Open(ui.Configure(page, app.Config{Width: 900, Height: 640}), nil, headless.Options{})
 	if err != nil {
@@ -320,7 +347,7 @@ func TestEnvironmentStatusBadgesAndGroups(t *testing.T) {
 		{Name: "java", Display: "Java (JRE/JDK)", Path: "C:\\jdk\\bin\\java.exe", Status: detect.StatusError, Hint: "版本输出无法识别: garbage"},
 		{Name: "turbo", Display: "Turborepo", Path: "C:\\tools\\turbo.exe", Status: detect.StatusStoreStub, Hint: "检测到 Microsoft Store 存根"},
 	}
-	view := environmentView(inv, func(context.Context) []detect.ToolInfo { return rows }, nil, nil, nil)
+	view := environmentView(inv, func(context.Context) []detect.ToolInfo { return rows }, nil, environmentLinks{}, nil, nil)
 	page := ui.NewPage(ui.PageConfig{Invalidator: inv, View: view})
 	// 视口高一些，让四张卡片都在屏上，hide 断言才是「被筛掉」而不是「滚出画面」。
 	s, err := headless.Open(ui.Configure(page, app.Config{Width: 800, Height: 1400}), nil, headless.Options{})
@@ -373,7 +400,7 @@ func TestEnvironmentManualUpgradeAdvice(t *testing.T) {
 			inv := new(app.Invalidator)
 			view := environmentView(inv, func(context.Context) []detect.ToolInfo {
 				return []detect.ToolInfo{{Name: tc.name, Display: tc.name, Status: tc.status}}
-			}, nil, nil, nil)
+			}, nil, environmentLinks{}, nil, nil)
 			page := ui.NewPage(ui.PageConfig{Invalidator: inv, View: view})
 			s, err := headless.Open(ui.Configure(page, app.Config{Width: 800, Height: 800}), nil, headless.Options{})
 			if err != nil {

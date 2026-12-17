@@ -1,6 +1,8 @@
 package procexec
 
 import (
+	"strings"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -10,6 +12,15 @@ import (
 // newConsole=true 时开新控制台；句柄即开即关，不等待、不继承 GUI 的
 // 重定向句柄——终端要的是它自己的新控制台。
 func Launch(exe string, argv []string, cwd string, newConsole bool) error {
+	return launch(exe, argv, cwd, newConsole, nil)
+}
+
+// LaunchCLI attaches genuine console standard handles and sets the child's environment only.
+func LaunchCLI(exe, cwd string, env []string) error {
+	return launch(exe, []string{exe}, cwd, true, env)
+}
+
+func launch(exe string, argv []string, cwd string, newConsole bool, env []string) error {
 	var flags uint32
 	if newConsole {
 		flags = windows.CREATE_NEW_CONSOLE
@@ -26,10 +37,29 @@ func Launch(exe string, argv []string, cwd string, newConsole bool) error {
 	if err != nil {
 		return err
 	}
+	var environment *uint16
+	if env != nil {
+		block := make([]uint16, 0, 4096)
+		for _, entry := range env {
+			if strings.IndexByte(entry, 0) >= 0 {
+				return windows.ERROR_INVALID_PARAMETER
+			}
+			for _, r := range entry {
+				block = utf16.AppendRune(block, r)
+			}
+			block = append(block, 0)
+		}
+		if len(block) == 0 {
+			block = append(block, 0)
+		}
+		block = append(block, 0)
+		environment = &block[0]
+		flags |= windows.CREATE_UNICODE_ENVIRONMENT
+	}
 	var si windows.StartupInfo
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
-	if err := windows.CreateProcess(app, cmdLine, nil, nil, false, flags, nil, dir, &si, &pi); err != nil {
+	if err := windows.CreateProcess(app, cmdLine, nil, nil, false, flags, environment, dir, &si, &pi); err != nil {
 		return err
 	}
 	windows.CloseHandle(pi.Thread)

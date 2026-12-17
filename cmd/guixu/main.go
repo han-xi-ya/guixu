@@ -428,7 +428,9 @@ func runGUI() error {
 		case spec.FeatureSysInfo:
 			return newSystemReportView(invalidator)
 		case spec.FeatureEnvCheck:
-			return newEnvironmentView(invalidator)
+			return newEnvironmentView(invalidator, func() { shell.Select(spec.FeatureAICLI, ui.PageHosted) })
+		case spec.FeatureAICLI:
+			return newAICLIView(invalidator)
 		case spec.AppFrpc:
 			return frpcPage(pageLife, invalidator, dataroot.Root())
 		case spec.FeatureWechat:

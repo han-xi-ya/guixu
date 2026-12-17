@@ -128,6 +128,7 @@ var productDirs = []string{
 	"internal/assets",   // viva icons 生成的 Go 源码（图标字节数据）
 	"internal/dataroot",
 	"internal/engine",
+	"internal/environment/aidata", // AI CLI 本机目录清单，只读文件元数据
 	"internal/gates",
 	"internal/hotkey",
 	"internal/ledger",

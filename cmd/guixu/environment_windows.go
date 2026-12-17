@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -206,11 +207,16 @@ func envReleaseVerdict(local, release string) (string, envTone) {
 	return "与本地版本不同", envToneWarn
 }
 
-func newEnvironmentView(inv *app.Invalidator) func(ui.C) {
-	return environmentView(inv, detect.RunAll, detect.RunOne, app.OpenURL, queryEnvironmentRelease)
+type environmentLinks struct {
+	directory, website func(string) error
 }
 
-func environmentView(inv *app.Invalidator, all func(context.Context) []detect.ToolInfo, one func(context.Context, string) (detect.ToolInfo, error), open func(string) error, query func(string) (string, error)) func(ui.C) {
+func newEnvironmentView(inv *app.Invalidator, navigate func()) func(ui.C) {
+	links := environmentLinks{directory: procexec.OpenDirectory, website: app.OpenURL}
+	return environmentView(inv, detect.RunAll, detect.RunOne, links, queryEnvironmentRelease, navigate)
+}
+
+func environmentView(inv *app.Invalidator, all func(context.Context) []detect.ToolInfo, one func(context.Context, string) (detect.ToolInfo, error), links environmentLinks, query func(string) (string, error), navigate func()) func(ui.C) {
 	var rows []detect.ToolInfo
 	type reply struct {
 		rows   []detect.ToolInfo
@@ -294,6 +300,7 @@ func environmentView(inv *app.Invalidator, all func(context.Context) []detect.To
 			message, bad = ok, false
 		}
 	}
+	openLink, receiveLink := environmentLinkWorker(inv)
 	detecting := func(name string) bool { return allPending || pending[name] }
 	return func(c ui.C) {
 		if !started {
@@ -307,7 +314,7 @@ func environmentView(inv *app.Invalidator, all func(context.Context) []detect.To
 				delete(pending, result.name)
 				message, bad = result.err.Error(), true
 			} else if !result.single {
-				rows = result.rows
+				rows = slices.DeleteFunc(result.rows, func(r detect.ToolInfo) bool { return standaloneTool(r.Name) })
 				message, bad = fmt.Sprintf("检测完成，共 %d 项", len(rows)), false
 				autoLookup()
 			} else {
@@ -335,6 +342,9 @@ func environmentView(inv *app.Invalidator, all func(context.Context) []detect.To
 			}
 		default:
 		}
+		if opened, ok := receiveLink(); ok {
+			action(opened.err, opened.ok)
+		}
 		theme := c.Theme()
 		small := theme.Metrics.FontSizeS
 		counts := map[detect.Status]int{}
@@ -343,19 +353,11 @@ func environmentView(inv *app.Invalidator, all func(context.Context) []detect.To
 		}
 		installed := counts[detect.StatusInstalled]
 		groups := envArrange(rows, func(r detect.ToolInfo) bool { return filter.shows(r) })
-		// slot 取工具在结果里的序号（1 起），保证一张卡片一对 hit id，跨分组也不撞。
-		slot := make(map[string]int, len(rows))
-		for i, r := range rows {
-			slot[r.Name] = i + 1
-		}
 		shown := 0
 		for _, g := range groups {
 			shown += len(g.items)
 		}
-		// toolCard 声明一个工具的卡片：标题行是名称 + 状态徽标，正文按「版本 / 路径 / 下载 /
-		// 说明 / 官方 / 明细」就地展开，页脚给出该工具的动作。n 为本页卡片序号，
-		// 用来给可点击文字取互不相同的 hit id。
-		toolCard := func(r detect.ToolInfo, n int) {
+		toolCard := func(r detect.ToolInfo) {
 			k := c.Key(r.Name)
 			inFlight := detecting(r.Name)
 			label, tone := envStatusText(r.Status, inFlight)
@@ -402,17 +404,17 @@ func environmentView(inv *app.Invalidator, all func(context.Context) []detect.To
 						return
 					}
 					link := ui.Wrap(k, r.Path).Mono().Color(theme.Primary).
-						Hit(gfx.Item(n*4+1), r.Path).Tooltip("点击打开所在目录")
+						Hit(ui.ID(k.Key("open-path")), r.Path).Tooltip("点击打开所在目录")
 					if link.Clicked() {
-						action(procexec.OpenDirectory(filepath.Dir(r.Path)), "已打开安装目录")
+						openLink(links.directory, filepath.Dir(r.Path), "已打开安装目录")
 					}
 				})
 				if site := detect.EnvSites[r.Name]; site != "" {
 					field("下载", func() {
 						link := ui.Wrap(k, site).Mono().Color(theme.Primary).
-							Hit(gfx.Item(n*4+2), site).Tooltip("点击打开官方下载页")
+							Hit(ui.ID(k.Key("open-site")), site).Tooltip("点击打开官方下载页")
 						if link.Clicked() {
-							action(open(site), "已打开官方网站")
+							openLink(links.website, site, "已打开官方网站")
 						}
 					})
 				}
@@ -497,10 +499,13 @@ func environmentView(inv *app.Invalidator, all func(context.Context) []detect.To
 			ID:      spec.FeatureEnvCheck,
 			Kind:    "开发工具",
 			Title:   "开发环境检测",
-			Summary: "本机检测不联网；打开页面即自动查询官方版本（仅此一步出网），不安装或升级工具。",
+			Summary: "检测开发工具的安装路径与版本；不改动本机环境。",
 			Scroll:  func(string) string { return "滚动工具清单" },
 		}
 		shell.View(c, func(string) {
+			if navigate != nil && ui.Button(c.Key("ai-cli-entry"), "前往 AI 命令行").Outline().Clicked() {
+				navigate()
+			}
 			card.View(c.Key("overview"), card.Spec{Size: card.Small}, func() {
 				ui.Row(c).FillWidth().Gap(8).Items(ui.Start).Children(func() {
 					ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
@@ -570,7 +575,7 @@ func environmentView(inv *app.Invalidator, all func(context.Context) []detect.To
 				})
 				ui.Grid(c.Key("grid:"+g.title), 320).FillWidth().Gap(8).Children(func() {
 					for _, r := range g.items {
-						toolCard(r, slot[r.Name])
+						toolCard(r)
 					}
 				})
 			}

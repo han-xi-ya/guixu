@@ -404,6 +404,7 @@ var toolIntroductions = map[string]string{
 	spec.FeaturePortscan:   "对单个目标的多个端口发起 TCP 连接探测，实时列出有响应的端口；属主动出网动作。",
 	spec.FeatureSysInfo:    "本机软硬件档案：只读采集，不修改系统或进程。",
 	spec.FeatureEnvCheck:   "检测本机开发工具链的安装路径与版本；不安装、不升级任何工具。",
+	spec.FeatureAICLI:      "管理 Claude Code、Codex 和 Oh My Pi 的安装与数据目录。",
 	spec.FeatureWSL:        "管理本机 Linux 发行版、资源配置与设备连接。",
 }
 
