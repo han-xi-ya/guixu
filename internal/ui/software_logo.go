@@ -9,6 +9,8 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+
+	"guixu/internal/systemtool"
 )
 
 // Brand artwork and tools/mkfeatureicons.py pictograms share the same asset
@@ -59,6 +61,14 @@ var softwareLogos = func() map[string]ui.Bitmap {
 			p[j], p[j+2] = p[j+2], p[j]
 		}
 		result[strings.TrimSuffix(entry.Name(), ".png")] = ui.Bitmap{Pix: p, Width: rgba.Bounds().Dx(), Height: rgba.Bounds().Dy(), Stride: rgba.Stride, ID: 0x47580000 + uint64(i)}
+	}
+	// File names use hyphens because Windows forbids the shortcut namespace's colon.
+	for tool := range systemtool.Catalog() {
+		assetID := "system-" + tool.ID
+		if bitmap, ok := result[assetID]; ok {
+			result[tool.ShortcutID()] = bitmap
+			delete(result, assetID)
+		}
 	}
 	return result
 }()

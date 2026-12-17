@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"guixu/internal/spec"
+	"guixu/internal/systemtool"
 )
 
 func TestSoftwareLogoCoverage(t *testing.T) {
@@ -14,7 +15,11 @@ func TestSoftwareLogoCoverage(t *testing.T) {
 		}
 	}
 	seen := make(map[[32]byte]string)
-	for _, id := range []string{"quickwheel", "nettest", "speedtest", "lan", "publicip", "wifi", "portkill", "portscan", "sysinfo", "envcheck", spec.FeatureAICLI, spec.FeatureTerminal, "frpc", "wsl"} {
+	ids := []string{"quickwheel", "nettest", "speedtest", "lan", "publicip", "wifi", "portkill", "portscan", "sysinfo", "envcheck", spec.FeatureAICLI, spec.FeatureTerminal, "frpc", "wsl"}
+	for tool := range systemtool.Catalog() {
+		ids = append(ids, tool.ShortcutID())
+	}
+	for _, id := range ids {
 		bitmap, ok := softwareLogos[id]
 		if !ok {
 			t.Errorf("%s: missing feature pictogram", id)

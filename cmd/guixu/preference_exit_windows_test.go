@@ -17,6 +17,7 @@ import (
 	"github.com/vivaui/viva/app"
 	vivaui "github.com/vivaui/viva/ui"
 	"guixu/assets"
+	"guixu/internal/systemtool"
 	"guixu/internal/ui"
 )
 
@@ -26,7 +27,7 @@ import (
 func TestNativePreferenceQuitProcess(t *testing.T) {
 	mode := os.Getenv("GUIXU_PREFERENCE_EXIT_FIXTURE")
 	if mode == "" {
-		for _, mode := range []string{"tray-quit", "window-close-with-menu"} {
+		for _, mode := range []string{"tray-quit", "window-close-with-menu", "system-tool-icons"} {
 			t.Run(mode, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 				defer cancel()
@@ -43,6 +44,15 @@ func TestNativePreferenceQuitProcess(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	if mode == "system-tool-icons" {
+		var entries []ui.TrayEntry
+		for tool := range systemtool.Catalog() {
+			entries = append(entries, ui.TrayEntry{Label: tool.Name, Feature: tool.ShortcutID()})
+		}
+		if err := ui.SaveTrayEntries(root, entries); err != nil {
+			t.Fatal(err)
+		}
+	}
 	panel := ui.NewSettings(root)
 	panel.Prefs.CloseToTray = false
 	shell := ui.NewShell()
@@ -112,6 +122,12 @@ func TestNativePreferenceQuitProcess(t *testing.T) {
 			fail(fmt.Errorf("real tray menu did not open"))
 			return
 		}
+		if mode == "system-tool-icons" {
+			if err := verifyTrayIconPixels(user, menu); err != nil {
+				fail(err)
+				return
+			}
+		}
 		if mode == "window-close-with-menu" {
 			post.Call(main, 0x0010, 0, 0)
 		} else {
@@ -151,4 +167,38 @@ func TestNativePreferenceQuitProcess(t *testing.T) {
 			t.Fatalf("native loop returned with %s window still alive", class)
 		}
 	}
+}
+
+// Sample the native menu's painted icon column. Text and the hover accent are outside it.
+func verifyTrayIconPixels(user *syscall.LazyDLL, hwnd uintptr) error {
+	dpi, _, _ := user.NewProc("GetDpiForSystem").Call()
+	scale := float64(max(dpi, 96)) / 96
+	rowHeight, iconSize := int(34*scale), int(18*scale)
+	x0 := int(12*scale) + int(3*scale)
+	user.NewProc("UpdateWindow").Call(hwnd)
+	dc, _, _ := user.NewProc("GetDC").Call(hwnd)
+	if dc == 0 {
+		return fmt.Errorf("无法读取托盘菜单像素")
+	}
+	defer user.NewProc("ReleaseDC").Call(hwnd, dc)
+	getPixel := syscall.NewLazyDLL("gdi32.dll").NewProc("GetPixel")
+	row := 0
+	for tool := range systemtool.Catalog() {
+		y0 := int(scale) + row*rowHeight + (rowHeight-iconSize)/2
+		colored := 0
+		for y := y0; y < y0+iconSize; y++ {
+			for x := x0; x < x0+iconSize; x++ {
+				color, _, _ := getPixel.Call(dc, uintptr(x), uintptr(y))
+				r, g, b := int(color&255), int(color>>8&255), int(color>>16&255)
+				if max(r, g, b)-min(r, g, b) > 35 {
+					colored++
+				}
+			}
+		}
+		if colored < iconSize {
+			return fmt.Errorf("托盘菜单未画出 %s 的图标（彩色像素 %d）", tool.Name, colored)
+		}
+		row++
+	}
+	return nil
 }

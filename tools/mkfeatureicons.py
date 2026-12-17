@@ -105,6 +105,34 @@ def paint(name, base):
         d.rounded_rectangle((34, 39, 82, 76), 6, fill="#172a40", outline=WHITE, width=5)
         line([(42, 48), (51, 57), (42, 66)], width=5)
         line([(55, 66), (70, 66)], LIGHT, 5)
+    elif name == "system-hosts":
+        d.rounded_rectangle((23, 14, 73, 82), 7, outline=WHITE, width=7)
+        for y, x in [(33, 61), (48, 61), (63, 53)]:
+            line([(35, y), (x, y)], LIGHT)
+    elif name == "system-network":
+        d.rounded_rectangle((16, 21, 80, 66), 7, outline=WHITE, width=7)
+        for x in (31, 48, 65):
+            line([(x, 32), (x, 44)], LIGHT)
+        line([(28, 65), (28, 76), (68, 76), (68, 65)])
+    elif name == "system-env":
+        for y, x in [(25, 33), (48, 62), (71, 42)]:
+            line([(17, y), (79, y)])
+            d.ellipse((x-8, y-8, x+8, y+8), fill=LIGHT)
+    elif name == "system-control":
+        for x in (17, 53):
+            for y in (17, 53):
+                d.rounded_rectangle((x, y, x+26, y+26), 4, fill=WHITE if x == y else LIGHT)
+    elif name == "system-regedit":
+        for x, y in [(15, 53), (43, 53), (29, 29), (59, 16)]:
+            d.rounded_rectangle((x, y, x+22, y+22), 3, fill=LIGHT if x == 59 else WHITE)
+    elif name == "system-firewall":
+        line([(48, 15), (76, 26), (73, 53), (64, 68), (48, 81),
+              (32, 68), (23, 53), (20, 26), (48, 15)])
+        line([(34, 46), (44, 56), (61, 37)], LIGHT)
+    elif name == "system-compmgmt":
+        d.rounded_rectangle((15, 18, 81, 63), 7, outline=WHITE, width=7)
+        line([(48, 62), (48, 77), (29, 77), (67, 77)])
+        line([(30, 42), (42, 42), (49, 31), (57, 49), (67, 49)], LIGHT)
 
     image.resize((64, 64), Image.Resampling.LANCZOS).save(OUT / (name + ".png"))
 
@@ -121,6 +149,10 @@ if __name__ == "__main__":
         "terminal": "#2a5468",
         "frpc": "#67428a", "wsl": "#19557a",
         "taskbartb": "#47608f",
+        "system-hosts": "#416791", "system-network": "#176e75",
+        "system-env": "#4f628e", "system-control": "#315caa",
+        "system-regedit": "#735494", "system-firewall": "#944852",
+        "system-compmgmt": "#356c58",
     }
     only = set(sys.argv[1:])
     for feature, color in palette.items():
