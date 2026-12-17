@@ -72,13 +72,19 @@ func TestQuitDeliveredWithoutExitIsNotSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prefix := fmt.Sprintf("guixu-fixture-%d-%d.", os.Getpid(), time.Now().UnixNano())
-	got := fixturePipe(t, prefix+u.User.Sid.String())
-	const line = "fixture.quit||\r\n"
-	if err := StopVerified(*p, "", prefix, line, false, time.Millisecond); err == nil {
-		t.Fatal("delivery alone reported as exit")
+	for _, suffix := range []string{"", "{sid}"} {
+		name := fmt.Sprintf("guixu-fixture-%d-%d.", os.Getpid(), time.Now().UnixNano())
+		resolved := name
+		if suffix != "" {
+			resolved += u.User.Sid.String()
+		}
+		got := fixturePipe(t, resolved)
+		const line = "fixture.quit||\r\n"
+		if err := StopVerified(*p, "", name+suffix, line, false, time.Millisecond); err == nil {
+			t.Fatal("delivery alone reported as exit")
+		}
+		readFixture(t, got, line)
 	}
-	readFixture(t, got, line)
 }
 
 func TestResetRejectsChangedIdentity(t *testing.T) {

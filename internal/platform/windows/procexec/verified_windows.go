@@ -29,7 +29,7 @@ func withVerified(p procinfo.Process, rights uint32, action func(windows.Handle)
 	return action(h)
 }
 
-func StopVerified(p procinfo.Process, class, pipePrefix, line string, force bool, wait time.Duration) error {
+func StopVerified(p procinfo.Process, class, pipe, line string, force bool, wait time.Duration) error {
 	var rights uint32
 	if force {
 		rights = windows.PROCESS_TERMINATE
@@ -39,12 +39,15 @@ func StopVerified(p procinfo.Process, class, pipePrefix, line string, force bool
 			if err := windows.TerminateProcess(h, 1); err != nil {
 				return err
 			}
-		} else if pipePrefix != "" {
-			u, err := windows.GetCurrentProcessToken().GetTokenUser()
-			if err != nil {
-				return err
+		} else if pipe != "" {
+			if strings.HasSuffix(pipe, "{sid}") {
+				u, err := windows.GetCurrentProcessToken().GetTokenUser()
+				if err != nil {
+					return err
+				}
+				pipe = strings.TrimSuffix(pipe, "{sid}") + u.User.Sid.String()
 			}
-			if err := sendPipeLine(pipePrefix+u.User.Sid.String(), line, p.PID); err != nil {
+			if err := sendPipeLine(pipe, line, p.PID); err != nil {
 				return fmt.Errorf("退出请求未送达：%w", err)
 			}
 		} else {

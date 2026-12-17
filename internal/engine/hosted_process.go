@@ -235,7 +235,7 @@ func (p LocalProcess) control(id, active string, target *HostedInstance, force, 
 				if reset {
 					return procexec.PostResetVerified(i.Process, s.Process.WindowClass, s.Process.ResetHotkey)
 				}
-				return procexec.StopVerified(i.Process, s.Process.WindowClass, s.Process.QuitPipePrefix, s.Process.QuitPipeLine, force, p.wait())
+				return procexec.StopVerified(i.Process, s.Process.WindowClass, s.Process.QuitPipe, s.Process.QuitPipeLine, force, p.wait())
 			}
 		}
 		return fmt.Errorf("未找到身份相符的生效版本实例，未执行请求")

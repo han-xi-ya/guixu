@@ -65,7 +65,7 @@ func TestMarkeronSpecFacts(t *testing.T) {
 	if s.Process.WindowClass != "" || s.Process.WindowTitleLike != "" {
 		t.Errorf("没实证过的唤窗判据不许填：%+v", s.Process)
 	}
-	if s.Process.QuitPipePrefix != "" || s.Process.QuitPipeLine != "" {
+	if s.Process.QuitPipe != "" || s.Process.QuitPipeLine != "" {
 		t.Errorf("MarkerOn 没有优雅退出通道，退出管道声明是编的：%+v", s.Process)
 	}
 }

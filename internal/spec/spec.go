@@ -57,10 +57,10 @@ type Layout struct {
 
 // ProcessRule 说清"怎么起、怎么找、怎么唤"。
 type ProcessRule struct {
-	// Per-user pipe name prefix and UTF-8 line for a graceful quit request.
-	QuitPipePrefix string  `json:"quitPipePrefix,omitempty"`
-	QuitPipeLine   string  `json:"quitPipeLine,omitempty"`
-	ResetHotkey    uintptr `json:"resetHotkey,omitempty"`
+	// QuitPipe 是优雅退出的管道名；{sid} 表示替换为当前用户 SID。
+	QuitPipe     string  `json:"quitPipe,omitempty"`
+	QuitPipeLine string  `json:"quitPipeLine,omitempty"`
+	ResetHotkey  uintptr `json:"resetHotkey,omitempty"`
 	// Exe 是相对安装目录的可执行文件名。
 	Exe string `json:"exe"`
 	// Args 是启动参数。

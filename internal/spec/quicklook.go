@@ -9,7 +9,7 @@ func init() {
 		Exe:      "QuickLook.exe",
 		Required: []string{"QuickLook.Native64.dll", "portable.lock"},
 	}.Spec()
-	s.Process.QuitPipePrefix = "QuickLook.App.Pipe."
+	s.Process.QuitPipe = "QuickLook.App.Pipe.{sid}"
 	s.Process.QuitPipeLine = "QuickLook.App.PipeMessages.Quit||\r\n"
 	mustRegister(s)
 }
