@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +23,9 @@ func errUnknownClient(id string) error { return fmt.Errorf("未建档的客户�
 type ServerSpec struct {
 	Name string   // mcpServers 里的键名
 	Args []string // 启动参数（空 = 无参）
+	Env  map[string]string
+	// Exact prevents overwriting or removing a differently scoped JSON entry of the same name.
+	Exact bool
 }
 
 // guixuServer 是归墟自家的条目（历史形状：args=["mcp"]），Attach/Detach 用它。
@@ -34,7 +38,11 @@ func serverEntry(exe string, sv ServerSpec) map[string]any {
 	if args == nil {
 		args = []string{}
 	}
-	return map[string]any{"command": filepath.ToSlash(exe), "args": args}
+	entry := map[string]any{"command": filepath.ToSlash(exe), "args": args}
+	if len(sv.Env) != 0 {
+		entry["env"] = sv.Env
+	}
+	return entry
 }
 
 // attachedIn 判断现有文件里是否已有等价的 sv 条目（command 与 args 都对上才算）。
@@ -70,13 +78,17 @@ func serverOf(top map[string]json.RawMessage, name string) (json.RawMessage, boo
 // entryMatches 比对一枚条目的 command 与 args 是否等价于 (exe, sv)。
 func entryMatches(raw json.RawMessage, sv ServerSpec, exe string) bool {
 	var e struct {
-		Command string   `json:"command"`
-		Args    []string `json:"args"`
+		Command string            `json:"command"`
+		Args    []string          `json:"args"`
+		Env     map[string]string `json:"env"`
 	}
 	if err := json.Unmarshal(raw, &e); err != nil {
 		return false
 	}
 	if e.Command != filepath.ToSlash(exe) {
+		return false
+	}
+	if sv.Exact && !maps.Equal(e.Env, sv.Env) {
 		return false
 	}
 	return slices.Equal(e.Args, sv.Args) || (len(e.Args) == 0 && len(sv.Args) == 0)
@@ -124,8 +136,13 @@ func attachJSON(path, exe string, sv ServerSpec) (string, error) {
 	} else {
 		servers = map[string]json.RawMessage{}
 	}
-	if old, ok := servers[sv.Name]; ok && entryMatches(old, sv, exe) {
-		return "已接入（无变化）", nil
+	if old, ok := servers[sv.Name]; ok {
+		if entryMatches(old, sv, exe) {
+			return "已接入（无变化）", nil
+		}
+		if sv.Exact {
+			return "", fmt.Errorf("已有不同的 %s 登记，未覆盖；请先取消接入或核对原配置", sv.Name)
+		}
 	}
 	entry, err := json.Marshal(serverEntry(exe, sv))
 	if err != nil {
@@ -276,7 +293,7 @@ func attachTOML(path, exe string, sv ServerSpec) (string, error) {
 
 // detachJSON 摘掉 mcpServers.<sv.Name> 一枚，其余键（含空 mcpServers 本身）
 // 原样保留——那是客户端的地盘，我们只撤自己钉的钉子。
-func detachJSON(path string, sv ServerSpec) (string, error) {
+func detachJSON(path string, sv ServerSpec, exe string) (string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "本来未接入（无变化）", nil
@@ -297,8 +314,12 @@ func detachJSON(path string, sv ServerSpec) (string, error) {
 	if !ok || json.Unmarshal(raw, &servers) != nil {
 		return "本来未接入（无变化）", nil
 	}
-	if _, ok := servers[sv.Name]; !ok {
+	old, ok := servers[sv.Name]
+	if !ok {
 		return "本来未接入（无变化）", nil
+	}
+	if sv.Exact && !entryMatches(old, sv, exe) {
+		return "", fmt.Errorf("现有 %s 登记已变化，未移除", sv.Name)
 	}
 	delete(servers, sv.Name)
 	rawServers, err := json.MarshalIndent(servers, "", detectIndent(stripBOM(data)))
@@ -397,7 +418,7 @@ func DetachServer(clientID string, sv ServerSpec, exe string) (string, error) {
 		}
 		switch c.Format {
 		case fmtJSON:
-			return detachJSON(path, sv)
+			return detachJSON(path, sv, exe)
 		case fmtTOML:
 			return detachTOML(path, sv)
 		}

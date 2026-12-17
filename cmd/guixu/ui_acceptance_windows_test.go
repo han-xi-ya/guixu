@@ -27,8 +27,8 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
+	"guixu/internal/dataroot"
 	"guixu/internal/environment/detect"
-	"guixu/internal/environment/standalone"
 	"guixu/internal/platform/windows/taskbartb"
 	"guixu/internal/platform/windows/wifiprofiles"
 	"guixu/internal/spec"
@@ -240,12 +240,12 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 				return detect.ToolInfo{Name: id, Status: detect.StatusMissing}, nil
 			}, environmentLinks{}, nil, nil, nil)
 		case spec.FeatureTerminal:
-			return newTerminalPage(pageLife, inv, standalone.New(root)).view
+			return newTerminalPage(pageLife, inv, nil).view
 		case spec.AppFrpc:
 			return frpcPage(pageLife, inv, root)
 		case spec.FeatureWechat:
 			// 验收桩服务：空账号账，页面只画空态；不触网（取码/轮询都是点击驱动）。
-			return wechatPage(inv, wechat.NewService(wechat.NewStore(filepath.Join(root, "state", "wechat.json")), filepath.Join(root, "wechat")))
+			return wechatPage(inv, wechat.NewService(wechat.NewStore(filepath.Join(root, "state", "wechat.json")), dataroot.FeatureDataDirIn(root, spec.FeatureWechat)))
 		case spec.FeatureWSL:
 			return newWslWorkspace(inv)
 		}

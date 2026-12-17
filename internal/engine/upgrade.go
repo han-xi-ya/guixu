@@ -164,7 +164,13 @@ func upgradeInstall(h *Host, s spec.Spec, active, version string, dryRun bool, i
 	}
 	// 装好 ≠ 生效：只有升级前就认定过生效版的才自动切新版（生效是决定，不是副作用）。
 	if active != "" && active != plan.Version {
-		if err := ledger.SetOwnActive(h.OwnRoot, s.ID, plan.Version, "一键升级自动认定"); err != nil {
+		var err error
+		if s.Quirks.SharedProfile != "" {
+			err = SelectLocalVersion(h.OwnRoot, s.ID, plan.Version)
+		} else {
+			err = ledger.SetOwnActive(h.OwnRoot, s.ID, plan.Version, "一键升级自动认定")
+		}
+		if err != nil {
 			it.Reason = fmt.Sprintf("已落位 %s，但生效认定失败：%v", plan.Version, err)
 			return UpgradeFailed
 		}

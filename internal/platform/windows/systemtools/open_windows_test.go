@@ -3,12 +3,15 @@ package systemtools
 import (
 	"path/filepath"
 	"testing"
+
+	"guixu/internal/systemtool"
 )
 
 func TestSystemToolTargets(t *testing.T) {
 	const win = `D:\Windows Root`
 	system := filepath.Join(win, "System32")
-	for _, id := range []string{"hosts", "network", "env", "control", "regedit", "firewall", "compmgmt"} {
+	for tool := range systemtool.Catalog() {
+		id := tool.ID
 		exe, args, err := target(id, system, win)
 		if err != nil || !filepath.IsAbs(exe) {
 			t.Fatalf("%s: %q, %v", id, exe, err)

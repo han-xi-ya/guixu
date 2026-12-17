@@ -65,6 +65,11 @@ func SelectLocalVersion(root, id, version string) error {
 				return fmt.Errorf("%s 的程序与安装凭据摘要不符，未更改启动版本", version)
 			}
 		}
+		if s.Quirks.SharedProfile != "" {
+			if err := prepareSharedProfile(root, book, s, dir); err != nil {
+				return err
+			}
+		}
 		if err := book.SetActive(id, version, "机主选择下次启动版本"); err != nil {
 			return err
 		}

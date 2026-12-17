@@ -224,6 +224,10 @@ func nativeCLICards(inv *app.Invalidator, manager standaloneCLI, npm npmCLI, cha
 				return
 			}
 			ui.Flow(key).Gap(6).Children(func() {
+				if inTerminal != nil && (detected.Path != "" || state.installed.Path != "") && ui.Button(key.Key("launch-inside"), "在内置终端打开").Small().Outline().Disabled(blocked).Tooltip("按 Windows 保存的 PATH 打开，不一定是归墟安装的版本").Clicked() {
+					tool, _ := standalone.Lookup(id)
+					c.After(func() { inTerminal(id, tool.Name) })
+				}
 				if state.installed.Path == "" {
 					label := "安装独立二进制"
 					if len(rows) > 0 {
@@ -238,10 +242,6 @@ func nativeCLICards(inv *app.Invalidator, manager standaloneCLI, npm npmCLI, cha
 					if err := manager.Launch(id); err != nil {
 						notes[id] = cliResult{err: err}
 					}
-				}
-				if inTerminal != nil && ui.Button(key.Key("launch-inside"), "在内置终端打开").Small().Outline().Disabled(blocked).Clicked() {
-					tool, _ := standalone.Lookup(id)
-					c.After(func() { inTerminal(id, tool.Name) })
 				}
 				if ui.Button(key.Key("upgrade"), "检查独立版更新").Outline().Small().Disabled(blocked).Clicked() {
 					begin(id, standalone.Upgrade)

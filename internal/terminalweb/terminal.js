@@ -61,8 +61,7 @@
     }
   };
 
-  let ready = false;
-  new ResizeObserver(() => {
+  const fitTerminal = () => {
     if (mount.clientWidth === 0 || mount.clientHeight === 0) return;
     let size = fit.proposeDimensions();
     if (!size) {
@@ -76,9 +75,10 @@
     const rows = Math.min(size.rows, 300);
     const changed = cols !== term.cols || rows !== term.rows;
     if (changed) term.resize(cols, rows);
-    if (!ready || changed) {
-      send({ type: ready ? 'resize' : 'ready', cols, rows });
-      ready = true;
-    }
-  }).observe(mount);
+    if (changed) send({ type: 'resize', cols, rows });
+  };
+  // A background tab can load before it acquires a viewport. Start at xterm's
+  // default dimensions; the observer resizes it when it becomes visible.
+  send({ type: 'ready', cols: term.cols, rows: term.rows });
+  new ResizeObserver(fitTerminal).observe(mount);
 })();

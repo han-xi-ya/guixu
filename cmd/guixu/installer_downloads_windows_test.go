@@ -19,7 +19,7 @@ func TestInstallerDownloadCache(t *testing.T) {
 	defer srv.Close()
 	for _, s := range spec.InstalledElectronApps() {
 		t.Run(s.ID, func(t *testing.T) {
-			tag, name := "desktop-v1.2.3", "Douzy-Setup-1.2.3.exe"
+			tag, name := "desktop-v1.2.3", "Douzy-Setup.exe"
 			if s.ID == "recordly" {
 				tag, name = "v1.2.3-beta.1", "Recordly-windows-x64.exe"
 			}

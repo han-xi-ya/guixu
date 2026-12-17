@@ -37,3 +37,32 @@ func TestMeasureStorageGroupsOwnNestedVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestMeasureFeatureData(t *testing.T) {
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"piik/client.json": "{}", "piik/logs/today.log": "line", "wechat/photo.jpg": "photo",
+		"fileshare/inbox/upload.txt": "upload",
+	} {
+		path := filepath.Join(root, "data", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := measureStorage(context.Background(), root)
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	for _, want := range []storageUsage{{name: "data", bytes: 17, files: 4}, {name: "piik", bytes: 6, files: 2}, {name: "wechat", bytes: 5, files: 1}, {name: "fileshare", bytes: 6, files: 1}} {
+		rows := r.data
+		if want.name == "data" {
+			rows = r.rows
+		}
+		if got, ok := storageSizeOf(rows, want.name); !ok || got != want {
+			t.Errorf("%s: got %+v, want %+v", want.name, got, want)
+		}
+	}
+}

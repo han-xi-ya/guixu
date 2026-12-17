@@ -10,11 +10,42 @@
 package mcpwizard
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 
 	"guixu/internal/environment/detect"
 )
+
+// RegisteredArgs reads the arguments of an exact JSON command without returning its environment.
+func RegisteredArgs(clientID, name, exe string) []string {
+	home, _ := os.UserHomeDir()
+	for _, c := range clientSpecs {
+		if c.ID != clientID || c.Format != fmtJSON {
+			continue
+		}
+		_, path := resolve(c, home, os.Getenv)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		var top map[string]json.RawMessage
+		if json.Unmarshal(stripBOM(data), &top) != nil {
+			return nil
+		}
+		raw, ok := serverOf(top, name)
+		if !ok || entryCommand(raw) != filepath.ToSlash(exe) {
+			return nil
+		}
+		var entry struct {
+			Args []string `json:"args"`
+		}
+		if json.Unmarshal(raw, &entry) == nil {
+			return entry.Args
+		}
+	}
+	return nil
+}
 
 const (
 	// ServerName 是写进客户端 mcpServers 的键名。

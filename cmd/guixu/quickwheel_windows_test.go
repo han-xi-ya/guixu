@@ -371,3 +371,53 @@ func TestQuickwheelCloseDuringPopupStart(t *testing.T) {
 		t.Fatal("popup worker outlived page shutdown")
 	}
 }
+
+func TestQuickwheelSystemTools(t *testing.T) {
+	w := newWheelPage(t.TempDir(), new(app.Invalidator))
+	defer w.close()
+	w.apply(wheelConfig{})
+	page := ui.NewPage(ui.PageConfig{Invalidator: w.inv, View: w.view})
+	s, err := headless.Open(ui.Configure(page, app.Config{Width: 900, Height: 1600}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d := s.Driver()
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	click := wheelClicker(t, d)
+	tools := []wheelEntry{
+		{Label: "系统 hosts 文件", Feature: "system:hosts"},
+		{Label: "网络适配器管理", Feature: "system:network"},
+		{Label: "系统环境变量", Feature: "system:env"},
+		{Label: "控制面板", Feature: "system:control"},
+		{Label: "注册表编辑器", Feature: "system:regedit"},
+		{Label: "Windows 防火墙", Feature: "system:firewall"},
+		{Label: "计算机管理", Feature: "system:compmgmt"},
+	}
+	click("空轮盘槽位 1")
+	click("添加系统工具：" + tools[0].Label)
+	click("轮盘槽位 1：" + tools[0].Label)
+	click("设为分组")
+	w.groupName = "系统管理"
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	click("确定")
+	click("轮盘槽位 1：系统管理")
+	for _, tool := range tools[1:] {
+		click("添加系统工具：" + tool.Label)
+	}
+	assertSaved := func() {
+		t.Helper()
+		got, err := loadWheel(w.path)
+		if err != nil || len(got.Apps) != 1 || !reflect.DeepEqual(got.Apps[0].Children, tools) {
+			t.Fatalf("七项系统工具应共用一个槽位：%+v, %v", got, err)
+		}
+	}
+	assertSaved()
+	click("空轮盘槽位 2")
+	click("添加系统工具：" + tools[0].Label)
+	assertSaved()
+}

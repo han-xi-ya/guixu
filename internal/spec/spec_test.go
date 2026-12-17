@@ -143,12 +143,14 @@ var productDirs = []string{
 	"internal/platform/windows/procinfo",
 	"internal/platform/windows/singleinstance",
 	"internal/spec",
-	"internal/selfupdate", // 归墟自更新的执行引擎（计划/下载校验/落位/重启交接）
-	"internal/skilllib",   // 内置技能库（go:embed 分发）
-	"internal/unpack",     // 解包三道闸（ZipSlip / 炸弹 / 非常规条目）
-	"internal/fileshare",  // 局域网快传引擎（HTTP 传输站 + go:embed 访客页）
-	"internal/mcp",        // 无头 stdio MCP server（只读两工具）
-	"internal/wechat",     // 微信 ClawBot（协议与服务，软件名差异面的例外：它是功能不是托管家）
+	"internal/selfupdate",  // 归墟自更新的执行引擎（计划/下载校验/落位/重启交接）
+	"internal/skilllib",    // 内置技能库（go:embed 分发）
+	"internal/systemtool",  // 系统工具目录
+	"internal/terminalweb", // 内置终端的 Web 资源（go:embed）
+	"internal/unpack",      // 解包三道闸（ZipSlip / 炸弹 / 非常规条目）
+	"internal/fileshare",   // 局域网快传引擎（HTTP 传输站 + go:embed 访客页）
+	"internal/mcp",         // 无头 stdio MCP server（只读两工具）
+	"internal/wechat",      // 微信 ClawBot（协议与服务，软件名差异面的例外：它是功能不是托管家）
 	"internal/ui",
 	"tools/mkicon",
 }

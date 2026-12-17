@@ -27,6 +27,7 @@ import (
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 
+	"guixu/internal/dataroot"
 	fsx "guixu/internal/fileshare"
 	"guixu/internal/ledger"
 	gx "guixu/internal/ui"
@@ -313,6 +314,10 @@ func openFileshareFixture(t *testing.T, w, h int) (*fsFrame, *fsx.Server, string
 	fileshareMu.Unlock()
 
 	srv := getFileshareServer()
+	wantShare := filepath.Join(dataroot.Root(), "data", "fileshare")
+	if cfg := srv.Config(); cfg.ShareDir != wantShare || cfg.InboxDir != filepath.Join(wantShare, "inbox") {
+		t.Fatalf("unsafe/default fileshare paths: share=%q inbox=%q", cfg.ShareDir, cfg.InboxDir)
+	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

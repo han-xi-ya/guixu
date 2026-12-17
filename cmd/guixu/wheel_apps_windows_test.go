@@ -8,11 +8,13 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/ui"
 	"golang.org/x/sys/windows"
 	"guixu/internal/dataroot"
 	"guixu/internal/engine"
 	"guixu/internal/ledger"
 	"guixu/internal/spec"
+	gx "guixu/internal/ui"
 )
 
 // 判据：截图类软件（airsnip/sniplite）在轮盘/托盘里点击=直接触发截图，
@@ -133,5 +135,51 @@ func TestWheelLaunchManagedApplication(t *testing.T) {
 	}
 	if err := launchWheelEntry(entry, apps); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTraySystemToolChoices(t *testing.T) {
+	root := t.TempDir()
+	if err := gx.SeedTrayDefaults(root); err != nil {
+		t.Fatal(err)
+	}
+	p := gx.NewSettings(root)
+	newTrayMenuHost(p, nil, nil, nil)
+	page := ui.NewPage(ui.PageConfig{View: p.Page})
+	d, err := app.NewDriver(ui.Configure(page, app.Config{Width: 980, Height: 1280}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	click := wheelClicker(t, d)
+	hasChoice := func(name string) bool {
+		for _, hit := range d.Snapshot().Hits {
+			if hit.Label == name {
+				return true
+			}
+		}
+		return false
+	}
+	click("托盘菜单")
+	click("添加应用或系统工具")
+	for _, name := range []string{"系统 hosts 文件", "网络适配器管理", "系统环境变量", "控制面板", "注册表编辑器", "Windows 防火墙", "计算机管理"} {
+		if !hasChoice(name) {
+			t.Fatalf("托盘选择器缺少 %s", name)
+		}
+	}
+	click("控制面板")
+	click("添加应用或系统工具")
+	if hasChoice("控制面板") {
+		t.Fatal("已添加的系统工具仍在候选中")
+	}
+	click("网络适配器管理")
+	click("添加应用或系统工具")
+	click("Windows 防火墙")
+	saved, err := gx.LoadTrayEntries(root)
+	if err != nil || len(saved) != 8 || saved[6].Feature != "system:control" || saved[7].Feature != "system:network" {
+		t.Fatalf("托盘应保留原有六项，只接受两次添加：%+v, %v", saved, err)
 	}
 }

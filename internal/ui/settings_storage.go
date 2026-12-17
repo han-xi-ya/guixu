@@ -19,7 +19,7 @@ type storageSettings struct {
 	binding, bindingError, bindEdit, bindMode, bindNote string
 	usage                                               <-chan storageReport
 	report                                              storageReport
-	expanded                                            bool
+	versionsExpanded, dataExpanded                      bool
 }
 
 func (p *SettingsPanel) readBinding() {
@@ -109,14 +109,6 @@ func (p *SettingsPanel) storageManagement(c ui.C) {
 		ui.Wrap(c, "占用测量失败："+r.err.Error()).Color(c.Theme().Danger)
 		return
 	}
-	sizeOf := func(name string) (storageUsage, bool) {
-		for _, row := range r.rows {
-			if strings.EqualFold(row.name, name) {
-				return row, true
-			}
-		}
-		return storageUsage{name: name}, false
-	}
 	total := storageUsage{}
 	for _, row := range r.rows {
 		total.bytes += row.bytes
@@ -143,7 +135,7 @@ func (p *SettingsPanel) storageManagement(c ui.C) {
 			continue
 		}
 		shown[name] = true
-		usage, measured := sizeOf(name)
+		usage, measured := storageSizeOf(r.rows, name)
 		last := i == len(names)-1
 		glyph := "├─ "
 		if last {
@@ -151,11 +143,37 @@ func (p *SettingsPanel) storageManagement(c ui.C) {
 		}
 		intent := dirIntentOr(name)
 		var expand *bool
-		if name == "versions" && measured && usage.bytes > 0 {
-			expand = &p.expanded
+		switch name {
+		case "versions":
+			if measured && usage.bytes > 0 {
+				expand = &p.versionsExpanded
+			}
+		case dataroot.DataDirName:
+			expand = &p.dataExpanded
 		}
 		dirRow(c, p, glyph, filepath.Join(root, name), name+"\\", intent, usage, measured, expand)
-		if expand != nil && p.expanded {
+		if expand == nil || !*expand {
+			continue
+		}
+		if name == dataroot.DataDirName {
+			dirs := append([]struct{ name, intent string }{}, featureDataDirs[:]...)
+			for _, hosted := range spec.All() {
+				if hosted.Quirks.SharedProfile == "" {
+					continue
+				}
+				if _, ok := storageSizeOf(r.data, hosted.ID); ok {
+					dirs = append(dirs, struct{ name, intent string }{hosted.ID, hosted.NameCN + " 各版本共用资料（含凭据库）"})
+				}
+			}
+			for j, d := range dirs {
+				child := "│   ├─"
+				if j == len(dirs)-1 {
+					child = "│   └─"
+				}
+				u, ok := storageSizeOf(r.data, d.name)
+				dirRow(c, p, child, dataroot.FeatureDataDirIn(root, d.name), d.name+"\\", d.intent, u, ok, nil)
+			}
+		} else {
 			for j, app := range r.software {
 				child := "│   ├─"
 				if j == len(r.software)-1 {
@@ -222,12 +240,12 @@ func dirRow(c ui.C, p *SettingsPanel, glyph, path, name, intent string, usage st
 			if *expand {
 				label = "收起"
 			}
-			if button(c.Key("expand:"+name), label, buttonInline).Clicked() {
+			if button(c.Key("expand:"+path), label, buttonInline).Clicked() {
 				*expand = !*expand
 			}
 		}
 		if measured && p.OnOpenDataDir != nil {
-			if button(c.Key("open:"+name), "打开", buttonInline).Clicked() {
+			if button(c.Key("open:"+path), "打开", buttonInline).Clicked() {
 				if err := p.OnOpenDataDir(path); err != nil {
 					p.note = "打开目录失败：" + err.Error()
 				} else {
@@ -244,12 +262,25 @@ var storageDirs = [...]struct{ name, intent string }{
 	{"versions", "托管软件落位（软件/版本两层）；起停卸载都在托管页，别手删"},
 	{"state", "账本 guixu.json + 偏好——唯一事实源，删了归墟就失忆"},
 	{"cache", "上游清单与安装器缓存；删了无害，会重新生成"},
-	{spec.AppPiik, "Piik 本机服务的配置与日志"},
-	{spec.FeatureWechat, "微信 ClawBot 的账号账与受管附件明文（打开过的入站文件）"},
-	{spec.FeatureFileshare, "局域网快传的分享根目录与收件夹（inbox）；删了会丢访客投来的文件"},
+	{dataroot.DataDirName, "功能与托管软件共用资料；不会随版本卸载删除"},
 	{"backups", "export-ledger 导出的账本快照（防丢）"},
 	{"logs", "归墟运行日志，一天一份"},
 	{"runtime", "单实例锁等现场；运行期间别动"},
+}
+
+var featureDataDirs = [...]struct{ name, intent string }{
+	{spec.AppPiik, "Piik 本机服务的配置与日志"},
+	{spec.FeatureWechat, "微信 ClawBot 受管附件（账号在 state\\wechat.json）"},
+	{spec.FeatureFileshare, "局域网快传的默认分享根目录与收件夹（inbox）；删了会丢访客投来的文件"},
+}
+
+func storageSizeOf(rows []storageUsage, name string) (storageUsage, bool) {
+	for _, row := range rows {
+		if strings.EqualFold(row.name, name) {
+			return row, true
+		}
+	}
+	return storageUsage{name: name}, false
 }
 
 // retiredDirs 是退役制的目录名：树上彻底不画（不是"未登记"，是不存在）。

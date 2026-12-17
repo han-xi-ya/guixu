@@ -216,7 +216,7 @@ func TestTrayAppIconsRemainVisibleAndClickable(t *testing.T) {
 	defer session.Close()
 	d := session.Driver()
 	clickNode(t, d, gfx.RoleButton, "托盘菜单")
-	clickNode(t, d, gfx.RoleButton, "添加归墟应用")
+	clickNode(t, d, gfx.RoleButton, "添加应用或系统工具")
 	if _, ok := nodeWith(t, d, gfx.RoleButton, "测网速"); ok {
 		t.Fatal("已添加的应用不应再出现在选择器里")
 	}

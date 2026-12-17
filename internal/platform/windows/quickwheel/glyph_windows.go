@@ -2,6 +2,8 @@
 
 package quickwheel
 
+import "guixu/internal/systemtool"
+
 // Windows' built-in symbol face keeps these silhouettes legible at small sizes.
 func wheelGlyph(item Item) uint16 {
 	if len(item.Children) != 0 {
@@ -66,6 +68,9 @@ func wheelGlyph(item Item) uint16 {
 		return 0xE8BD // 聊天
 	case "taskbartb":
 		return 0xE7F4 // 任务栏
+	}
+	if systemtool.IsShortcut(item.Feature) {
+		return 0xE713 // Windows settings
 	}
 	if item.Feature == "" {
 		return 0xECAA

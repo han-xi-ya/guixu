@@ -157,6 +157,9 @@ type Quirks struct {
 	// 引擎只读这一位决定启动形状与数据核对，不硬编码软件名（红线 F7）。
 	PortableProfileDir bool `json:"portableProfileDir,omitempty"`
 
+	// SharedProfile redirects this portable sibling to data/<ID> without changing portable mode.
+	SharedProfile string `json:"sharedProfile,omitempty"`
+
 	// PreserveVersionData protects files beside a portable single-file app from version cleanup.
 	PreserveVersionData bool `json:"preserveVersionData,omitempty"`
 
@@ -205,6 +208,10 @@ type MCPRule struct {
 	Name string `json:"name"`
 	// Args 是启动参数（stdio MCP 服务通常为空）。
 	Args []string `json:"args,omitempty"`
+	// HostScoped limits OMP registration to one host selected from the read-only catalog.
+	HostScoped bool `json:"hostScoped,omitempty"`
+	// UnsetProfileEnv keeps an inherited override from bypassing the portable profile.
+	UnsetProfileEnv string `json:"unsetProfileEnv,omitempty"`
 }
 
 // Spec 是**一家软件的全部差异面**。

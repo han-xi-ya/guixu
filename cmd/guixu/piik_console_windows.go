@@ -161,7 +161,10 @@ func piikLaunchAt(ctx context.Context, port uint16, root, version string) (*piik
 		if len(state.Instances) > 0 {
 			return errors.New("已有 Piik 实例，请先退出；归墟不会接管")
 		}
-		data := filepath.Join(root, spec.AppPiik)
+		if err := dataroot.MigrateFeatureData(root, s.ID); err != nil {
+			return fmt.Errorf("Piik 数据未搬完：%w", err)
+		}
+		data := dataroot.FeatureDataDirIn(root, s.ID)
 		logs := filepath.Join(data, "logs")
 		if err := os.MkdirAll(logs, 0700); err != nil {
 			return err

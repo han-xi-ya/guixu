@@ -21,7 +21,6 @@ import (
 	"guixu/assets"
 	"guixu/internal/dataroot"
 	"guixu/internal/engine"
-	"guixu/internal/environment/standalone"
 	"guixu/internal/ledger"
 	gxwindows "guixu/internal/platform/windows"
 	"guixu/internal/platform/windows/procexec"
@@ -302,11 +301,18 @@ func runGUI() error {
 	}
 	defer lock.Release()
 
+	root := dataroot.Root()
+	for _, id := range [...]string{spec.AppPiik, spec.FeatureWechat, spec.FeatureFileshare} {
+		if err := dataroot.MigrateFeatureData(root, id); err != nil {
+			return fmt.Errorf("%s 数据未搬完：%w", id, err)
+		}
+	}
+
 	m := ui.NewModel()
 	// 内置 TaskbarTB 的落位搬家（2026-12-16 裁定）：老释放位挪进落位树。
 	// 结果按封闭词表记行日志（不写路径与诊断原文），失败另打 stderr，
 	// 专属页的后续动作会再把同一件事如实报给机主。
-	taskbarPlacementStartup(dataroot.Root())
+	taskbarPlacementStartup(root)
 	// **装配层注入动作执行器**：UI 不 import engine（依赖方向判据）。
 	runAction := func(softwareID, verb string) (bool, string) {
 		s, ok := spec.Get(softwareID)
@@ -369,7 +375,7 @@ func runGUI() error {
 		nav = append(nav, ui.NavItem{ID: s.ID, Label: s.NameCN, Category: s.Category})
 	}
 	appLife, stopTools := context.WithCancel(context.Background())
-	termPage := newTerminalPage(appLife, invalidator, standalone.New(dataroot.Root()))
+	termPage := newTerminalPage(appLife, invalidator, savedTerminalEnvironment)
 	defer func() { stopTools(); termPage.shutdown() }()
 	m.SetApplicationConsole(spec.AppPiik, piikConsole(appLife, invalidator))
 	m.AddConsolePanel("crossdesk", crossdeskControls(appLife, invalidator))
@@ -377,6 +383,10 @@ func runGUI() error {
 	// 自带 MCP 服务形态的家（spec.MCP 非空）统一挂"接入 AI 客户端"卡——
 	// 接线表只读数据，不写死软件名（红线 F7）。
 	for _, hs := range spec.All() {
+		if hs.MCP != nil && hs.MCP.HostScoped {
+			m.AddConsolePanel(hs.ID, scopedMCPControls(hs, invalidator))
+			continue
+		}
 		if hs.MCP != nil {
 			m.AddConsolePanel(hs.ID, mcpAttachControls(hs))
 		}
@@ -393,8 +403,8 @@ func runGUI() error {
 	wireSelfUpdate(settings, func() { _ = lock.Release() })
 	// 微信 ClawBot：账号账与受管附件目录都在数据根；监听随窗口起停。
 	wxSvc := wx.NewService(
-		wx.NewStore(filepath.Join(dataroot.Root(), "state", spec.FeatureWechat+".json")),
-		filepath.Join(dataroot.Root(), spec.FeatureWechat),
+		wx.NewStore(filepath.Join(root, "state", spec.FeatureWechat+".json")),
+		dataroot.FeatureDataDirIn(root, spec.FeatureWechat),
 	)
 	wxSvc.OpenFile = procexec.OpenFile
 	wxSvc.RevealFile = procexec.RevealFile
@@ -497,19 +507,29 @@ func runGUI() error {
 		return fmt.Errorf("读取嵌入的窗口图标失败：%w", err)
 	}
 	config := vivaapp.Config{
-		Title:    "归墟 guixu",
-		Icon:     icon,
-		Width:    1200,
-		Height:   780,
-		Web:      &termPage.web,
-		OnWake:   termPage.pump,
-		OnClosed: termPage.cancelRun,
+		Title:  "归墟 guixu",
+		Icon:   icon,
+		Width:  1200,
+		Height: 780,
+		Web:    &termPage.web,
+		OnWake: func() {
+			page, id := shell.Selection()
+			termPage.pump(page == ui.PageHosted && id == spec.FeatureTerminal)
+		},
+		OnClosed: termPage.cancelRuns,
 	}
+	wasTerminal := false
 	return runPreferenceWindow(settings, shell, config, vivaui.PageConfig{Theme: &palette, Invalidator: invalidator, EllipsisTooltips: true, View: func(c vivaui.C) {
 		if shell.SyncPalette(&palette) {
 			invalidator.Invalidate()
 		}
 		shell.Page(c, assembly.body)
+		page, id := shell.Selection()
+		isTerminal := page == ui.PageHosted && id == spec.FeatureTerminal
+		if isTerminal && !wasTerminal {
+			termPage.checkProfiles()
+		}
+		wasTerminal = isTerminal
 	}})
 }
 
@@ -740,7 +760,13 @@ func runInstall(args []string) error {
 		engine.HumanBytes(plan.HostedBytes))
 	fmt.Printf("  主程序   %s 自哈希 %s\n", plan.ExeRel, plan.ExeSHA256)
 	if setActive {
-		if err := ledger.SetOwnActive(h.OwnRoot, id, plan.Version, "机主命令行 --set-active 认定"); err != nil {
+		activate := func() error {
+			return ledger.SetOwnActive(h.OwnRoot, id, plan.Version, "机主命令行 --set-active 认定")
+		}
+		if s.Quirks.SharedProfile != "" {
+			activate = func() error { return engine.SelectLocalVersion(h.OwnRoot, id, plan.Version) }
+		}
+		if err := activate(); err != nil {
 			return err
 		}
 		fmt.Printf("  已认定生效：%s\n", plan.Version)

@@ -66,6 +66,11 @@ func createActiveLink(id string) (string, error) {
 		return "", err
 	}
 	s, _ := spec.Get(id)
+	if s.Quirks.SharedProfile != "" {
+		if err := engine.PrepareActiveProfile(dataroot.Root(), id, exe); err != nil {
+			return "", err
+		}
+	}
 	path, err := desktoplink.Create(s.NameCN, exe)
 	if err != nil {
 		return "", err

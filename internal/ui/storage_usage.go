@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"guixu/internal/dataroot"
@@ -22,6 +23,7 @@ type softwareUsage struct {
 }
 type storageReport struct {
 	rows     []storageUsage
+	data     []storageUsage
 	software []*softwareUsage
 	at       time.Time
 	err      error
@@ -42,27 +44,36 @@ func measureStorage(ctx context.Context, root string) (r storageReport) {
 		row := storageUsage{name: dir.Name()}
 		base := filepath.Join(root, row.name)
 		versions := base == dataroot.VersionsDirIn(root)
+		data := strings.EqualFold(row.name, dataroot.DataDirName)
 		var app *softwareUsage
+		var child *storageUsage
 		_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, walkErr error) error {
 			if ctx.Err() != nil {
 				row.partial = true
-				if app != nil {
-					app.partial = true
+				if child != nil {
+					child.partial = true
 				}
 				return fs.SkipAll
 			}
 			parent := filepath.Dir(path)
-			if versions && parent == base {
-				app = nil
+			if (versions || data) && parent == base {
+				app, child = nil, nil
 				if d != nil && d.IsDir() {
-					app = &softwareUsage{storageUsage: storageUsage{name: d.Name()}}
-					r.software = append(r.software, app)
+					u := storageUsage{name: d.Name()}
+					if versions {
+						app = &softwareUsage{storageUsage: u}
+						r.software = append(r.software, app)
+						child = &app.storageUsage
+					} else {
+						r.data = append(r.data, u)
+						child = &r.data[len(r.data)-1]
+					}
 				}
 			}
 			if walkErr != nil {
 				row.partial = true
-				if app != nil {
-					app.partial = true
+				if child != nil {
+					child.partial = true
 				}
 				return nil
 			}
@@ -78,16 +89,16 @@ func measureStorage(ctx context.Context, root string) (r storageReport) {
 			info, err := d.Info()
 			if err != nil {
 				row.partial = true
-				if app != nil {
-					app.partial = true
+				if child != nil {
+					child.partial = true
 				}
 				return nil
 			}
 			row.bytes += info.Size()
 			row.files++
-			if app != nil {
-				app.bytes += info.Size()
-				app.files++
+			if child != nil {
+				child.bytes += info.Size()
+				child.files++
 			}
 			return nil
 		})

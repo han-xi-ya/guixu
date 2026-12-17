@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -178,10 +179,31 @@ func (p LocalProcess) Start(id string, version string) error {
 		return fmt.Errorf("%s %s 已经在跑（pid %s）—— 要重启请先停止",
 			id, v, joinPIDs(running))
 	}
+	if s.Quirks.SharedProfile != "" {
+		return ledger.WithOwnWrite(p.root(), func(b *ledger.OwnLedger) error {
+			dir, err := LocalVersionDir(p.root(), b, id, v)
+			if err != nil {
+				return err
+			}
+			if err := prepareSharedProfile(p.root(), b, s, dir); err != nil {
+				return err
+			}
+			return p.launchVersion(s, filepath.Join(dir, s.Process.Exe))
+		})
+	}
 	return p.launchVersion(s, exe)
 }
 
 func (p LocalProcess) launchVersion(s spec.Spec, exe string) error {
+	if s.Quirks.SharedProfile != "" && s.MCP != nil && s.MCP.UnsetProfileEnv != "" {
+		cmd := exec.Command(exe, s.Process.Args...)
+		cmd.Dir = filepath.Dir(exe)
+		cmd.Env = append(cmd.Environ(), s.MCP.UnsetProfileEnv+"=")
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		return cmd.Process.Release()
+	}
 	if s.Process.SessionOwned {
 		return fmt.Errorf("%s 需要由专属控制台或前台 CLI 启动", s.NameCN)
 	}

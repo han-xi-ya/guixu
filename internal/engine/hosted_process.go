@@ -228,6 +228,11 @@ func (p LocalProcess) control(id, active string, target *HostedInstance, force, 
 			if len(st.Instances) > 0 {
 				return fmt.Errorf("已有实例在场，未启动第二份")
 			}
+			if s.Quirks.SharedProfile != "" {
+				if err := prepareSharedProfile(p.root(), b, s, dir); err != nil {
+					return err
+				}
+			}
 			return p.launchVersion(s, filepath.Join(dir, s.Process.Exe))
 		}
 		for _, i := range st.Instances {

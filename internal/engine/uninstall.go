@@ -143,6 +143,19 @@ func (r removal) Uninstall(id, version, confirmation string) (RemovalPlan, error
 			return err
 		}
 		p.Active, p.Last = e.ActiveVersion == version, len(e.Versions) == 1
+		if confirmation != "" && len(e.Versions) == 2 && s.Quirks.SharedProfile != "" {
+			for _, v := range e.Versions {
+				if v != version {
+					dir, err := LocalVersionDir(root, book, id, v)
+					if err != nil {
+						return err
+					}
+					if err := prepareSharedProfile(root, book, s, dir); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if len(e.Versions) == 2 {
 			for _, v := range e.Versions {
 				if v != version {
@@ -165,6 +178,25 @@ func (r removal) Uninstall(id, version, confirmation string) (RemovalPlan, error
 			if err := r.idleTree(filepath.Join(parent, residue), s); err != nil {
 				return err
 			}
+			link := ""
+			if s.Quirks.SharedProfile != "" {
+				base := filepath.Join(parent, residue)
+				anchor, err := AnchorPath(base, s)
+				if err != nil {
+					return err
+				}
+				path := filepath.Join(base, filepath.Dir(anchor), s.Quirks.SharedProfile)
+				kind, err := inspectSharedProfile(path, dataroot.FeatureDataDirIn(root, id))
+				if err != nil {
+					return err
+				}
+				if kind == profileLinked {
+					if err := pathinfo.RemoveDir(path); err != nil {
+						return err
+					}
+					link = path
+				}
+			}
 			e.Versions = slices.DeleteFunc(e.Versions, func(v string) bool { return v == version })
 			delete(e.Takeovers, version)
 			if p.SoleRemaining != "" {
@@ -175,7 +207,11 @@ func (r removal) Uninstall(id, version, confirmation string) (RemovalPlan, error
 			if len(e.Versions) == 0 {
 				delete(book.Entries, id)
 			}
-			return book.Write(root)
+			err := book.Write(root)
+			if err != nil && link != "" {
+				return errors.Join(err, pathinfo.Junction(link, dataroot.FeatureDataDirIn(root, id)))
+			}
+			return err
 		})
 		dir.Close()
 		if err != nil {
@@ -226,10 +262,28 @@ func (r removal) idleTree(target string, s spec.Spec) error {
 		return err
 	}
 	anchorPath := filepath.Join(target, anchor)
+	sibling := ""
+	if s.Quirks.SharedProfile != "" {
+		sibling = filepath.Join(filepath.Dir(anchorPath), s.Quirks.SharedProfile)
+	}
 	exes := map[string][]string{}
 	err = filepath.Walk(target, func(path string, fi fs.FileInfo, err error) error {
 		if err != nil {
 			return err
+		}
+		if path == sibling {
+			shared := dataroot.FeatureDataDirIn(r.root, s.ID)
+			kind, err := inspectSharedProfile(path, shared)
+			if err != nil {
+				return err
+			}
+			if kind == profileLocal {
+				return fmt.Errorf("版本内仍有资料 %s；请先退出软件，在归墟启动或接入以迁移，再卸载", path)
+			}
+			if fi.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if !pathinfo.Plain(fi) {
 			return fmt.Errorf("落位中有链接或重解析点：%s", path)

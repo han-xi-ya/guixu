@@ -1,7 +1,7 @@
 package ui
 
 // 托盘菜单自定义（2026-12-12 机主裁定：像快捷轮盘一样可配，设置里单开一页）。
-// 条目模型与轮盘同源：归墟应用（Feature）或本机 EXE（Path），二选一。
+// 条目模型与轮盘同源：目录条目（Feature）或本机 EXE（Path），二选一。
 // 配置文件 <数据根>/state/guixu-tray.json；托盘每次弹出时现读，改完即生效。
 
 import (
@@ -15,6 +15,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"guixu/internal/spec"
+	"guixu/internal/systemtool"
 )
 
 const (
@@ -29,7 +30,7 @@ type TrayEntry struct {
 	Feature string `json:"feature,omitempty"`
 }
 
-// TrayChoice 是"添加归墟应用"挑选面里的一件候选。
+// TrayChoice 是添加面板里的一件目录候选。
 type TrayChoice struct {
 	ID    string
 	Label string
@@ -57,7 +58,7 @@ func validateTrayEntries(entries []TrayEntry) error {
 		}
 		switch {
 		case a.Feature != "" && a.Path != "":
-			return errors.New("条目不能同时是归墟应用和 EXE：" + a.Label)
+			return errors.New("条目不能同时是目录项和 EXE：" + a.Label)
 		case a.Feature != "":
 		default:
 			if !filepath.IsAbs(a.Path) || !strings.EqualFold(filepath.Ext(a.Path), ".exe") {
@@ -156,7 +157,9 @@ func (p *SettingsPanel) trayMenuSection(c ui.C) {
 	for i := range p.trayEntries {
 		e := p.trayEntries[i]
 		ui.Row(c.Key("tray-e-" + e.key())).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-			if e.Feature != "" {
+			if systemtool.IsShortcut(e.Feature) {
+				Badge(c, "系统工具", BadgeNeutral)
+			} else if e.Feature != "" {
 				Badge(c, "归墟应用", BadgeAccent)
 			} else {
 				Badge(c, "本机程序", BadgeNeutral)
@@ -198,7 +201,7 @@ func (p *SettingsPanel) trayMenuSection(c ui.C) {
 	}
 	ui.Divider(c)
 	ui.Row(c).Gap(space8).Items(ui.Center).Children(func() {
-		addApp := button(c.Key("tray-add-app"), "添加归墟应用", buttonInline)
+		addApp := button(c.Key("tray-add-app"), "添加应用或系统工具", buttonInline)
 		addExe := button(c.Key("tray-add-exe"), "添加本机 EXE", buttonInline)
 		reset := button(c.Key("tray-reset"), "恢复默认", buttonInline)
 		if !p.trayPicking {
@@ -232,30 +235,45 @@ func (p *SettingsPanel) trayMenuSection(c ui.C) {
 			taken[e.key()] = true
 		}
 		ui.Wrap(c, "点一件即加入（已在清单里的不再出现）：").Muted()
-		shown := 0
-		ui.Flow(c).FillWidth().Gap(space4).Children(func() {
-			for _, ch := range choices {
-				if taken["feature:"+ch.ID] {
-					continue
-				}
-				b := button(c.Key("tray-pick-"+ch.ID), ch.Label, buttonToolbar).Outline().Gap(space8).Items(ui.Center).Children(func() {
-					ListLogo(c, ch.ID)
-					ui.Text(c, ch.Label)
-				})
-				if b.Clicked() {
-					p.trayAdd(TrayEntry{Label: ch.Label, Feature: ch.ID})
-					return
-				}
-				shown++
-			}
-		})
-		if shown == 0 {
-			ui.Wrap(c, "没有可加的归墟应用（清单已含全部，或目录为空）。").Muted()
+		tools := p.trayChoiceGroup(c, "system-tool-choices", systemtool.GroupLabel, choices, taken, true)
+		apps := p.trayChoiceGroup(c, "app-choices", "归墟应用", choices, taken, false)
+		if !tools && !apps {
+			ui.Wrap(c, "没有可加的应用或系统工具。").Muted()
 		}
 	}
 	if p.TrayNote != "" {
 		ui.Wrap(c, p.TrayNote).Muted().FillWidth()
 	}
+}
+
+func (p *SettingsPanel) trayChoiceGroup(c ui.C, key, title string, choices []TrayChoice, taken map[string]bool, system bool) bool {
+	shown := false
+	for _, ch := range choices {
+		if systemtool.IsShortcut(ch.ID) == system && !taken["feature:"+ch.ID] {
+			shown = true
+			break
+		}
+	}
+	if !shown {
+		return false
+	}
+	ui.Text(c, title).Bold()
+	ui.Flow(c.Key(key)).FillWidth().Gap(space4).Children(func() {
+		for _, ch := range choices {
+			if systemtool.IsShortcut(ch.ID) != system || taken["feature:"+ch.ID] {
+				continue
+			}
+			b := button(c.Key("tray-pick-"+ch.ID), ch.Label, buttonToolbar).Outline().Gap(space8).Items(ui.Center).Children(func() {
+				ListLogo(c, ch.ID)
+				ui.Text(c, ch.Label)
+			})
+			if b.Clicked() {
+				p.trayAdd(TrayEntry{Label: ch.Label, Feature: ch.ID})
+				return
+			}
+		}
+	})
+	return true
 }
 
 // trayAdd 加一条并落盘；重复与超限当场拒。

@@ -75,7 +75,7 @@ func (h *trayMenuHost) wire() {
 				return a.launch()
 			}
 		}
-		return fmt.Errorf("归墟应用 %q 不在目录里，去设置 → 托盘菜单重选", e.Feature)
+		return fmt.Errorf("条目 %q 不在目录里，去设置 → 托盘菜单重选", e.Feature)
 	}
 	h.launch = launch
 	h.note = func(msg string) { post(func() { p.TrayNote = msg }) }

@@ -543,6 +543,20 @@ func (h *Host) place(s spec.Spec, plan *InstallPlan, book *ledger.OwnLedger) (er
 		ZipSHA256: plan.BookSHA256(), ExeSHA256: exeSHA, UpstreamDigest: plan.UpstreamDigest(),
 		Files: files, Bytes: bytes, At: h.now().Format(time.RFC3339),
 	}
+	if s.Quirks.SharedProfile != "" {
+		dir := filepath.Dir(filepath.Join(staging, plan.ExeRel))
+		path := filepath.Join(dir, s.Quirks.SharedProfile)
+		kind, err := inspectSharedProfile(path, "")
+		if err != nil {
+			return err
+		}
+		if kind == profileLocal {
+			return fmt.Errorf("安装包不应包含用户资料：%s", s.Quirks.SharedProfile)
+		}
+		if err := prepareSharedProfile(h.OwnRoot, book, s, dir); err != nil {
+			return err
+		}
+	}
 	if h.SwitchVariant {
 		err = replaceVariant(h.OwnRoot, plan, book, previous, receipt, staging)
 	} else {
@@ -728,6 +742,11 @@ func checkExisting(s spec.Spec, plan *InstallPlan, book *ledger.OwnLedger) error
 				Book: bookDigestForDisplay(rec, plan), Upstream: plan.SHA256}
 		}
 		return &AlreadyThereError{Path: plan.To}
+	}
+	if s.Quirks.SharedProfile != "" {
+		if err := checkUnrecordedProfile(plan.To, s, book); err != nil {
+			return err
+		}
 	}
 	if s.Quirks.PreserveVersionData {
 		return fmt.Errorf("发现未登记的落位 %s，可能含随行数据；请先核对并移走，不会自动覆盖", plan.To)

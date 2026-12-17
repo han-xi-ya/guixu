@@ -7,21 +7,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
-	"guixu/internal/environment/standalone"
 	"guixu/internal/platform/windows/conpty"
-	"guixu/internal/platform/windows/sysdir"
 	"guixu/internal/spec"
 	"guixu/internal/terminalweb"
 	gx "guixu/internal/ui"
 )
 
 const terminalAddress = "guixuterm://local/index.html"
+const terminalSessionLimit = 6
 
 type terminalInput struct {
 	Type string `json:"type"`
@@ -39,6 +38,7 @@ type terminalStart struct {
 	err     error
 }
 type terminalRun struct {
+	tabLabel, dir, errText       string
 	ctx                          context.Context
 	cancel                       context.CancelFunc
 	view                         *app.WebView
@@ -55,30 +55,30 @@ type terminalRun struct {
 }
 
 type terminalPage struct {
-	life               context.Context
-	inv                *app.Invalidator
-	web                app.WebHost
-	manager            *standalone.Manager
-	workers            sync.WaitGroup
-	run                *terminalRun
-	name, dir, errText string
-	picking            bool
+	life             context.Context
+	inv              *app.Invalidator
+	web              app.WebHost
+	environment      func() ([]string, error)
+	profiles         []aiCLITab
+	profilesDone     chan []aiCLITab
+	checkingProfiles bool
+	workers          sync.WaitGroup
+	runs             []*terminalRun
+	active           *terminalRun
+	next             uint64
+	errText          string
+	picking          bool
 }
 
-func newTerminalPage(life context.Context, inv *app.Invalidator, manager *standalone.Manager) *terminalPage {
-	return &terminalPage{life: life, inv: inv, manager: manager}
+func newTerminalPage(life context.Context, inv *app.Invalidator, environment func() ([]string, error)) *terminalPage {
+	return &terminalPage{life: life, inv: inv, environment: environment, profilesDone: make(chan []aiCLITab, 1)}
 }
 
 func (p *terminalPage) pick(profile, label string, navigate func()) {
-	if p.running() {
-		p.errText = "已有会话运行。请先关闭当前会话，再打开其他程序。"
-		if navigate != nil {
-			navigate()
-		}
-		p.inv.Invalidate()
+	if p.picking {
 		return
 	}
-	if p.picking {
+	if p.atLimit(navigate) {
 		return
 	}
 	p.picking = true
@@ -91,11 +91,13 @@ func (p *terminalPage) pick(profile, label string, navigate func()) {
 			}
 			if err != nil {
 				p.errText = "无法选择目录：" + err.Error()
+				p.inv.Invalidate()
 				if navigate != nil {
 					navigate()
 				}
 				return
 			}
+			p.checkProfiles()
 			p.start(profile, label, dir)
 			if navigate != nil {
 				navigate()
@@ -104,29 +106,62 @@ func (p *terminalPage) pick(profile, label string, navigate func()) {
 	}()
 }
 
-func (p *terminalPage) running() bool { return p.run != nil && !p.run.exited }
-
-func (p *terminalPage) start(profile, label, dir string) {
-	if p.running() || p.life.Err() != nil {
+func (p *terminalPage) checkProfiles() {
+	if p.environment == nil || p.checkingProfiles {
 		return
 	}
-	p.close()
-	p.name, p.dir, p.errText = label, dir, ""
+	p.checkingProfiles = true
+	go func() {
+		var profiles []aiCLITab
+		if env, err := p.environment(); err == nil {
+			if terminalGitBash(env) != "" {
+				profiles = append(profiles, aiCLITab{gitBashProfile, "Git Bash"})
+			}
+			for _, tab := range aiCLITabs {
+				if terminalAIPath(env, tab.id) != "" {
+					profiles = append(profiles, tab)
+				}
+			}
+		}
+		p.profilesDone <- profiles
+		p.inv.Invalidate()
+	}()
+}
+
+func (p *terminalPage) atLimit(navigate func()) bool {
+	if len(p.runs) < terminalSessionLimit {
+		return false
+	}
+	p.errText = fmt.Sprintf("已打开 %d 个会话，请先关闭一个。", terminalSessionLimit)
+	if navigate != nil {
+		navigate()
+	}
+	p.inv.Invalidate()
+	return true
+}
+
+func (p *terminalPage) start(profile, label, dir string) {
+	if p.life.Err() != nil || p.atLimit(nil) {
+		return
+	}
 	ctx, cancel := context.WithCancel(p.life)
 	r := &terminalRun{ctx: ctx, cancel: cancel, started: make(chan terminalStart, 1), output: make(chan []byte, 2), input: make(chan string, 32), resize: make(chan [2]int, 1), finished: make(chan uint32, 1)}
-	p.run = r
+	p.next++
+	r.tabLabel, r.dir = fmt.Sprintf("%d · %s", p.next, label), dir
+	p.runs = append(p.runs, r)
+	p.active, p.errText = r, ""
 	config := app.WebViewConfig{
 		URL:       terminalAddress,
 		Scheme:    &app.WebScheme{Name: "guixuterm", Respond: terminalweb.Respond},
 		Ephemeral: true, BridgeMainFrameOnly: true,
 		Navigate: func(n app.WebNavigation) bool { return n.MainFrame && n.URL == terminalAddress && !r.ready },
 		OnMessage: func(text string) {
-			if p.run == r {
+			if r.ctx.Err() == nil {
 				p.receive(r, profile, text)
 			}
 		},
 		OnLoad: func(event app.WebLoad) {
-			if p.run == r && event.Phase == app.WebLoadFinished && event.Code != app.WebLoadNoError {
+			if r.ctx.Err() == nil && event.Phase == app.WebLoadFinished && event.Code != app.WebLoadNoError {
 				p.webFailure(r, "无法加载终端界面："+event.Description)
 			}
 		},
@@ -134,18 +169,18 @@ func (p *terminalPage) start(profile, label, dir string) {
 	}
 	view, err := p.web.Open(config)
 	if err != nil {
-		p.fail("无法打开内置终端（需要 WebView2 运行时）：" + err.Error())
+		p.fail(r, "无法打开内置终端（需要 WebView2 运行时）："+err.Error())
 		return
 	}
-	if p.run != r {
+	if r.ctx.Err() != nil {
 		view.Close()
 		return
 	}
 	r.view = view
 	r.stopLoad = time.AfterFunc(10*time.Second, func() {
 		p.inv.Post(func() {
-			if p.run == r && !r.ready {
-				p.fail("终端界面初始化超时。")
+			if r.ctx.Err() == nil && !r.ready {
+				p.fail(r, "终端界面初始化超时。")
 			}
 		})
 	}).Stop
@@ -158,31 +193,62 @@ func (p *terminalPage) webFailure(r *terminalRun, message string) {
 		return
 	}
 	p.inv.Post(func() {
-		if p.run == r {
-			p.fail(message)
+		if r.ctx.Err() == nil {
+			p.fail(r, message)
 		}
 	})
 }
 
-func (p *terminalPage) close() {
-	r := p.run
-	if r == nil {
+func (p *terminalPage) selectRun(r *terminalRun) {
+	if r == p.active {
 		return
 	}
-	p.run = nil
+	p.active = r
+	p.inv.Post(func() {
+		if p.active == r && r.view != nil {
+			r.focus()
+		}
+	})
+}
+
+func (r *terminalRun) focus() {
+	r.view.Focus()
+	sendTerminal(r.view, terminalOutput{Type: "focus"})
+}
+
+func (p *terminalPage) close(r *terminalRun) {
+	for i, run := range p.runs {
+		if run != r {
+			continue
+		}
+		p.runs = slices.Delete(p.runs, i, i+1)
+		if p.active == r {
+			p.active = nil
+			if len(p.runs) > 0 {
+				p.selectRun(p.runs[min(i, len(p.runs)-1)])
+			}
+		}
+		r.closeView()
+		p.errText = ""
+		p.inv.Invalidate()
+		return
+	}
+}
+
+func (r *terminalRun) closeView() {
 	if r.stopLoad != nil {
 		r.stopLoad()
 	}
 	r.cancel()
 	if r.view != nil {
 		r.view.Close()
+		r.view = nil
 	}
-	p.inv.Invalidate()
 }
 
 // The native window has already disposed the web view; just cancel process I/O.
-func (p *terminalPage) cancelRun() {
-	if r := p.run; r != nil {
+func (p *terminalPage) cancelRuns() {
+	for _, r := range p.runs {
 		if r.stopLoad != nil {
 			r.stopLoad()
 		}
@@ -193,36 +259,25 @@ func (p *terminalPage) cancelRun() {
 // shutdown runs after the window loop has stopped, when no more sessions can start.
 func (p *terminalPage) shutdown() { p.workers.Wait() }
 
-func (p *terminalPage) fail(message string) { p.close(); p.errText = message; p.inv.Invalidate() }
+func (p *terminalPage) fail(r *terminalRun, message string) {
+	r.errText = message
+	r.closeView()
+	p.inv.Invalidate()
+}
 
 func (p *terminalPage) startProcess(ctx context.Context, profile, dir string, size [2]int) (*conpty.Session, error) {
-	var s *conpty.Session
-	start := func(exe string, args, env []string) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var err error
-		s, err = conpty.Start(exe, dir, args, env, size[0], size[1])
-		return err
+	env, err := p.environment()
+	if err != nil {
+		return nil, fmt.Errorf("读取 Windows 环境变量：%w", err)
 	}
-	var err error
-	switch profile {
-	case "cmd.exe":
-		system, e := sysdir.System()
-		if e != nil {
-			return nil, e
-		}
-		err = start(filepath.Join(system, profile), []string{"/d"}, nil)
-	case "powershell.exe":
-		system, e := sysdir.System()
-		if e != nil {
-			return nil, e
-		}
-		err = start(filepath.Join(system, "WindowsPowerShell", "v1.0", profile), []string{"-NoLogo", "-NoProfile"}, nil)
-	default:
-		err = p.manager.WithLaunchCommand(profile, func(exe string, env []string) error { return start(exe, nil, env) })
+	cmd, err := terminalCommandFor(env, profile)
+	if err != nil {
+		return nil, err
 	}
-	return s, err
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return conpty.Start(cmd.exe, dir, cmd.args, cmd.env, size[0], size[1])
 }
 
 func (p *terminalPage) receive(r *terminalRun, profile, text string) {
@@ -246,7 +301,7 @@ func (p *terminalPage) receive(r *terminalRun, profile, text string) {
 			if r.stopLoad != nil {
 				r.stopLoad()
 			}
-			dir := p.dir
+			dir := r.dir
 			p.workers.Add(1)
 			go p.serve(r, profile, dir, size)
 		} else if r.session != nil && !r.exited {
@@ -363,21 +418,31 @@ func sendTerminal(view *app.WebView, m terminalOutput) {
 
 // pump runs on the window thread, including when the terminal page is hidden.
 // At most one xterm write is in flight; its ACK is backpressure, not a timer.
-func (p *terminalPage) pump() {
-	r := p.run
-	if r == nil || r.view == nil {
-		return
+func (p *terminalPage) pump(visible bool) {
+	select {
+	case p.profiles = <-p.profilesDone:
+		p.checkingProfiles = false
+	default:
 	}
+	for _, r := range p.runs {
+		if r.view != nil {
+			p.pumpRun(r, visible && p.active == r)
+		}
+	}
+}
+
+func (p *terminalPage) pumpRun(r *terminalRun, focus bool) {
 	select {
 	case start := <-r.started:
 		if start.err != nil {
-			p.fail("无法启动终端：" + start.err.Error())
+			p.fail(r, "无法启动终端："+start.err.Error())
 			return
 		}
 		r.session = start.session
 		queueTerminalSize(r, r.size)
-		r.view.Focus()
-		sendTerminal(r.view, terminalOutput{Type: "focus"})
+		if focus {
+			r.focus()
+		}
 	default:
 	}
 	if r.awaiting || r.exited {
@@ -408,22 +473,28 @@ func (p *terminalPage) view(c ui.C) {
 	ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
 		gx.ListLogo(c, spec.FeatureTerminal)
 		ui.Text(c, "内置终端").Bold().FontSize(c.Theme().Metrics.ScaledText(22))
+		if p.environment != nil && ui.Button(c.Key("refresh-profiles"), "刷新入口").Small().Ghost().Disabled(p.checkingProfiles).Clicked() {
+			p.checkProfiles()
+		}
 	})
-	if !p.running() {
-		ui.Wrap(c, "选定工作目录后启动；从 AI 命令行也可直接打开归墟管理的独立版。").FillWidth().Muted()
-		ui.Text(c, "同一时间可打开一个会话。").Muted()
+	if len(p.runs) == 0 {
+		ui.Wrap(c, "选工作目录后启动。AI 工具按 Windows 保存的 PATH 打开。").FillWidth().Muted()
+	}
+	if len(p.runs) < terminalSessionLimit {
 		ui.Flow(c).FillWidth().Gap(6).Children(func() {
 			for _, profile := range []struct{ id, button, label string }{{"cmd.exe", "打开命令提示符", "命令提示符"}, {"powershell.exe", "打开 PowerShell", "PowerShell"}} {
 				if ui.Button(c.Key(profile.id), profile.button).Outline().Disabled(p.picking).Clicked() {
 					c.After(func() { p.pick(profile.id, profile.label, nil) })
 				}
 			}
-			for _, tab := range aiCLITabs {
-				if ui.Button(c.Key(tab.id), "打开 "+tab.label+" 独立版").Outline().Disabled(p.picking).Clicked() {
-					c.After(func() { p.pick(tab.id, tab.label, nil) })
+			for _, profile := range p.profiles {
+				if ui.Button(c.Key(profile.id), "打开 "+profile.label).Outline().Disabled(p.picking).Clicked() {
+					c.After(func() { p.pick(profile.id, profile.label, nil) })
 				}
 			}
 		})
+	} else {
+		ui.Text(c, "会话已满，请先关闭一个。").Muted()
 	}
 	if p.errText != "" {
 		ui.Wrap(c, p.errText).FillWidth().Color(c.Theme().Danger)
@@ -431,10 +502,24 @@ func (p *terminalPage) view(c ui.C) {
 	if p.picking {
 		ui.Text(c, "等待选择工作目录…").Muted()
 	}
-	if r := p.run; r != nil {
-		ui.Flow(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(c, p.name).Bold()
-			if r.exited {
+	if len(p.runs) != 0 {
+		ui.Flow(c.Key("sessions")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+			for _, r := range p.runs {
+				b := ui.Button(c.Key(r.tabLabel), r.tabLabel).Small().Tooltip(r.dir)
+				if r != p.active {
+					b = b.Outline()
+				}
+				if b.Clicked() && r != p.active {
+					c.After(func() { p.selectRun(r) })
+				}
+			}
+		})
+	}
+	if r := p.active; r != nil {
+		ui.Flow(c.Key("session-details")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			if r.errText != "" {
+				gx.Badge(c, "会话失败", gx.BadgeDanger)
+			} else if r.exited {
 				gx.Badge(c, fmt.Sprintf("已退出 · %d", r.code), gx.BadgeNeutral)
 			} else if r.session == nil {
 				gx.Badge(c, "正在启动", gx.BadgeNeutral)
@@ -442,10 +527,13 @@ func (p *terminalPage) view(c ui.C) {
 				gx.Badge(c, "运行中", gx.BadgeAccent)
 			}
 			if ui.Button(c, "关闭会话").Small().Outline().Clicked() {
-				c.After(func() { p.close(); p.errText = "" })
+				c.After(func() { p.close(r) })
 			}
 		})
-		ui.Text(c, p.dir).FillWidth().Mono().Ellipsis().Muted()
+		ui.Text(c, r.dir).FillWidth().Mono().Ellipsis().Muted()
+		if r.errText != "" {
+			ui.Wrap(c, r.errText).FillWidth().Color(c.Theme().Danger)
+		}
 		if r.view != nil {
 			ui.Slot(c).FillWidth().Basis(0).Grow(1).NativeView(r.view.ID())
 		}

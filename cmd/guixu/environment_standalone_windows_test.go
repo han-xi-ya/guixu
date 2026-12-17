@@ -126,7 +126,7 @@ func TestEnvironmentStandaloneLifecycle(t *testing.T) {
 	f.see("npm 安装 · 当前命令")
 	f.see("独立二进制\n")
 	f.hide("独立二进制 · 归墟管理")
-	f.hide("在内置终端打开")
+	f.see("在内置终端打开") // The external installation remains usable.
 	if data, err := os.ReadFile(native); err != nil || string(data) != "external binary" {
 		t.Fatalf("外部独立二进制被修改：%q %v", data, err)
 	}

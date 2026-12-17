@@ -53,9 +53,10 @@ func getFileshareServer() *fsx.Server {
 	fileshareMu.Lock()
 	defer fileshareMu.Unlock()
 	if fileshareSrv == nil {
+		dir := dataroot.FeatureDataDirIn(dataroot.Root(), spec.FeatureFileshare)
 		fileshareSrv = fsx.New(fsx.Config{
-			ShareDir: filepath.Join(dataroot.Root(), spec.FeatureFileshare),
-			InboxDir: filepath.Join(dataroot.Root(), spec.FeatureFileshare, "inbox"),
+			ShareDir: dir,
+			InboxDir: filepath.Join(dir, "inbox"),
 		})
 	}
 	return fileshareSrv

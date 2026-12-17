@@ -17,6 +17,7 @@ import (
 	"guixu/internal/platform/windows/quickwheel"
 	"guixu/internal/platform/windows/workset"
 	"guixu/internal/spec"
+	"guixu/internal/systemtool"
 	gx "guixu/internal/ui"
 )
 
@@ -483,7 +484,7 @@ func wheelDestName(dest string) string {
 	return dest
 }
 
-// matchedApps 按筛选词过滤可添加的归墟应用。
+// matchedApps 按筛选词过滤可添加的归墟应用与 Windows 系统工具。
 func (w *wheelPage) matchedApps() []wheelApp {
 	needle := strings.ToLower(strings.TrimSpace(w.appFilter))
 	if needle == "" {
@@ -506,11 +507,13 @@ func wheelInitial(label string) string {
 	return "项"
 }
 
-// wheelFallback 是条目卡片的占位字符：分组、归墟应用、本机程序各有其形。
+// wheelFallback 是没有美术时的占位字符。
 func wheelFallback(a wheelEntry) string {
 	switch {
 	case a.Children != nil:
 		return "组"
+	case systemtool.IsShortcut(a.Feature):
+		return wheelInitial(a.Label)
 	case a.Feature != "":
 		return "归"
 	default:
@@ -523,6 +526,8 @@ func wheelKind(a wheelEntry) string {
 	switch {
 	case a.Children != nil:
 		return "分组"
+	case systemtool.IsShortcut(a.Feature):
+		return "系统工具"
 	case a.Feature != "":
 		return "归墟应用"
 	default:
@@ -537,6 +542,9 @@ func (w *wheelPage) wheelDetail(a wheelEntry) string {
 		return fmt.Sprintf("%d / 16 项", len(a.Children))
 	case a.Feature != "":
 		if slices.ContainsFunc(w.apps, func(app wheelApp) bool { return app.ID == a.Feature }) {
+			if systemtool.IsShortcut(a.Feature) {
+				return "直接打开 Windows 系统工具"
+			}
 			if s, ok := spec.Get(a.Feature); ok && s.QuickVerb != "" {
 				if act, ok := engine.ActionByVerb(s, s.QuickVerb); ok {
 					return "归墟托管 · 点击直接" + act.Label
@@ -816,29 +824,42 @@ func (w *wheelPage) slotPicker(c ui.C, dest string) {
 		}
 	})
 	ui.Divider(c)
-	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-		ui.Text(c, "归墟应用").Bold()
-		ui.Badge(c, fmt.Sprintf("%d / %d", len(w.matchedApps()), len(w.apps))).Secondary()
-		ui.TextField(c.Key("app-filter"), &w.appFilter, "筛选", "按名称筛选归墟应用").Width(180)
-	})
 	matched := w.matchedApps()
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, "添加条目").Bold()
+		ui.Badge(c, fmt.Sprintf("%d / %d", len(matched), len(w.apps))).Secondary()
+		ui.TextField(c.Key("app-filter"), &w.appFilter, "筛选", "按名称筛选应用或系统工具").Width(180)
+	})
 	if len(matched) == 0 {
-		ui.Wrap(c, "没有匹配的归墟应用，清空筛选词可查看全部。").Muted()
+		ui.Wrap(c, "没有匹配的条目，清空筛选词可查看全部。").Muted()
 		return
 	}
-	ui.Grid(c.Key("app-grid"), 216).FillWidth().Gap(8).Children(func() {
-		for _, a := range matched {
-			w.appCard(c, a, dest, full)
+	// 系统工具在共享目录末尾；筛选保序，显示时把短列表放在前面。
+	firstTool := slices.IndexFunc(matched, func(a wheelApp) bool { return systemtool.IsShortcut(a.ID) })
+	if firstTool >= 0 {
+		w.pickerGroup(c, "system-tools-grid", systemtool.GroupLabel, "添加系统工具：", matched[firstTool:], dest, full)
+		matched = matched[:firstTool]
+	}
+	if len(matched) > 0 {
+		w.pickerGroup(c, "app-grid", "归墟应用", "添加归墟应用：", matched, dest, full)
+	}
+}
+
+func (w *wheelPage) pickerGroup(c ui.C, key, title, action string, entries []wheelApp, dest string, full bool) {
+	ui.Text(c, title).Bold()
+	ui.Grid(c.Key(key), 216).FillWidth().Gap(8).Children(func() {
+		for _, a := range entries {
+			w.appCard(c, a, action, dest, full)
 		}
 	})
 }
 
-// appCard 是一个可添加的归墟应用：图标卡片，点击即加入当前槽位目标。
-func (w *wheelPage) appCard(c ui.C, a wheelApp, dest string, full bool) {
+// appCard 点击即把所选条目加入当前槽位或分组。
+func (w *wheelPage) appCard(c ui.C, a wheelApp, action, dest string, full bool) {
 	key := c.Key("app:" + a.ID)
 	card := ui.Row(key).FillWidth().Gap(8).Items(ui.Center).Pad(8).Radius(8).
 		Background(c.Theme().Card).Border(1, c.Theme().Border)
-	card = card.HitWith(ui.ID(key), "添加归墟应用："+a.Label, gfx.HitOptions{Role: gfx.RoleButton})
+	card = card.HitWith(ui.ID(key), action+a.Label, gfx.HitOptions{Role: gfx.RoleButton})
 	card = card.Tooltip("添加到" + wheelDestName(dest))
 	card.Children(func() {
 		w.logoSlot(key, a.ID, wheelInitial(a.Label), 22)

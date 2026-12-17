@@ -10,7 +10,9 @@ import (
 	"guixu/internal/engine"
 	"guixu/internal/platform/windows/procexec"
 	"guixu/internal/platform/windows/quickwheel"
+	"guixu/internal/platform/windows/systemtools"
 	"guixu/internal/spec"
+	"guixu/internal/systemtool"
 	gx "guixu/internal/ui"
 )
 
@@ -97,7 +99,13 @@ func wheelAppCatalog(root string) []wheelApp {
 			return nil
 		}})
 	}
-	return append(features, apps...)
+	apps = append(features, apps...)
+	for tool := range systemtool.Catalog() {
+		apps = append(apps, wheelApp{tool.ShortcutID(), tool.Name, func() error {
+			return systemtools.Open(tool.ID)
+		}})
+	}
+	return apps
 }
 
 func startWheelExe(path string) error {

@@ -31,6 +31,10 @@ func TestStorageTreeSection(t *testing.T) {
 	mk("versions/keyviz/2.1.2/keyviz.exe", "MZ")
 	mk("versions/piik/2.9.0/piik-app.exe", "MZMZ")
 	mk("cache/releases.json", "{}")
+	mk("data/piik/client.json", "{}")
+	mk("data/wechat/photo.jpg", "photo")
+	mk("data/fileshare/inbox/upload.txt", "upload")
+	mk("data/motty/config.db", "fixture")
 	mk("mystery/weird.bin", "x")        // 未登记目录
 	mk("archives/heukms/keep.rar", "r") // 退役目录：存在也不该上树
 
@@ -66,7 +70,8 @@ func TestStorageTreeSection(t *testing.T) {
 		root + "\\",  // 根行带全路径（色块）
 		"├─",         // 树连线字符
 		"versions\\", // 目录名色块
-		"个文件",        // 数量色块
+		"data\\",
+		"个文件", // 数量色块
 		"托管软件落位（软件/版本两层）", // 人话说明
 		"唯一事实源",
 	} {
@@ -79,6 +84,11 @@ func TestStorageTreeSection(t *testing.T) {
 	}
 	if strings.Contains(joined, "archives\\") {
 		t.Fatalf("退役的 archives 不该再上树：\n%s", joined)
+	}
+	for _, name := range []string{"piik\\", "wechat\\", "fileshare\\", "motty\\"} {
+		if strings.Contains(joined, name) {
+			t.Fatalf("折叠时不应显示 %s 子目录：\n%s", name, joined)
+		}
 	}
 	// 点 versions 行内的"展开"钮 → 出现两家软件子行（钮不再单独占行）。
 	if h := findLabelHit(frame, "展开"); h != nil {
@@ -99,22 +109,34 @@ func TestStorageTreeSection(t *testing.T) {
 	} else {
 		t.Fatalf("versions 行内没有展开钮：\n%s", joined)
 	}
-	// 点任意一个"打开"钮 → 回调收到的是树内真实路径。
-	for _, hh := range frame.Hits {
-		if hh.Label == "打开" && hh.Role == gfx.RoleButton {
-			if err := d.Click(hh.Bounds.X+hh.Bounds.Width/2, hh.Bounds.Y+hh.Bounds.Height/2); err != nil {
+	// 展开 data 不应收起 versions；快传子行的打开按钮必须指向新位置。
+	h := findLabelHit(frame, "展开")
+	if h == nil {
+		t.Fatal("data 行内没有展开钮")
+	}
+	if err := d.Click(h.Bounds.X+h.Bounds.Width/2, h.Bounds.Y+h.Bounds.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	frame = d.Snapshot()
+	for _, name := range []string{"keyviz\\", "piik\\", "wechat\\", "fileshare\\", "motty\\"} {
+		visualLabel(t, frame, name)
+	}
+	row := visualLabel(t, frame, "fileshare\\").Bounds
+	for _, hit := range frame.Hits {
+		if hit.Label == "打开" && hit.Role == gfx.RoleButton && hit.Bounds.Y < row.Y+row.Height && hit.Bounds.Y+hit.Bounds.Height > row.Y {
+			if err := d.Click(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2); err != nil {
 				t.Fatal(err)
-			}
-			select {
-			case got := <-opened:
-				if !strings.HasPrefix(got, root) {
-					t.Fatalf("打开的目录 %s 不在数据根下", got)
-				}
-			case <-time.After(time.Second):
-				t.Fatal("点了打开但回调没收到路径")
 			}
 			break
 		}
+	}
+	select {
+	case got := <-opened:
+		if want := filepath.Join(root, "data", "fileshare"); got != want {
+			t.Fatalf("打开快传目录：got %q, want %q", got, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("快传行没有可用的打开钮")
 	}
 	if dir := os.Getenv("GUIXU_FRAME_DIR"); dir != "" {
 		if err := s.Screenshot(filepath.Join(dir, "gx-storage-tree.png")); err != nil {
