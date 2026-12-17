@@ -29,6 +29,8 @@ var featurePages = []softwarePage{
 	{spec.FeatureEnvCheck, "环境检查", "developer", nil},
 	{spec.FeatureAICLI, "AI 命令行", "developer", nil},
 	{spec.FeatureTerminal, "内置终端", "developer", nil},
+	{spec.FeatureJSON, "JSON 格式化", "developer", nil},
+	{spec.FeatureQRCode, "二维码生成", "developer", nil},
 	{spec.AppFrpc, "frpc 穿透", "network", nil},
 	{spec.FeatureWechat, "微信 ClawBot", "network", nil},
 	{spec.FeatureWSL, "WSL 子系统", "system", nil},

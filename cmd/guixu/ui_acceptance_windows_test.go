@@ -241,6 +241,10 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 			}, environmentLinks{}, nil, nil, nil)
 		case spec.FeatureTerminal:
 			return newTerminalPage(pageLife, inv, nil).view
+		case spec.FeatureJSON:
+			return newJSONView()
+		case spec.FeatureQRCode:
+			return newQRCodeView()
 		case spec.AppFrpc:
 			return frpcPage(pageLife, inv, root)
 		case spec.FeatureWechat:
@@ -640,6 +644,10 @@ func acceptanceEnterLabels(id string) []string {
 		return []string{"Oh My Pi", "Claude Code", "Codex", "安装管理"}
 	case spec.FeatureTerminal:
 		return []string{"内置终端", "打开命令提示符", "打开 PowerShell"}
+	case spec.FeatureJSON:
+		return []string{"输入", "格式化", "压缩", "校验"}
+	case spec.FeatureQRCode:
+		return []string{"内容", "尺寸", "容错级别"}
 	case "settings":
 		return []string{"开机与退出"}
 	case "home":

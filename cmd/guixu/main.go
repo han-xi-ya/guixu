@@ -458,6 +458,10 @@ func runGUI() error {
 			})
 		case spec.FeatureTerminal:
 			return termPage.view
+		case spec.FeatureJSON:
+			return newJSONView()
+		case spec.FeatureQRCode:
+			return newQRCodeView()
 		case spec.AppFrpc:
 			return frpcPage(pageLife, invalidator, dataroot.Root())
 		case spec.FeatureWechat:

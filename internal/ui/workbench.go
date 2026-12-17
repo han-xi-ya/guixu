@@ -413,6 +413,8 @@ var toolIntroductions = map[string]string{
 	spec.FeatureEnvCheck:   "检测本机开发工具链的安装路径与版本；不安装、不升级任何工具。",
 	spec.FeatureAICLI:      "管理 Claude Code、Codex 和 Oh My Pi 的安装与数据目录。",
 	spec.FeatureTerminal:   "在归墟内打开 Windows 终端或 AI 命令行独立版。",
+	spec.FeatureJSON:       "把 JSON 格式化、压缩或校验：纯本地处理，不联网、不改动任何文件。",
+	spec.FeatureQRCode:     "把文本、网址或其它内容生成二维码：纯本地图像，不联网、不保存内容。",
 	spec.FeatureWSL:        "管理本机 Linux 发行版、资源配置与设备连接。",
 }
 

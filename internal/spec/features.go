@@ -28,6 +28,8 @@ const (
 	FeatureWSL        = "wsl"        // WSL 子系统
 	FeatureWechat     = "wechat"     // 微信 ClawBot（iLink 网关）
 	FeatureFileshare  = "fileshare"  // 局域网快传（HTTP 传输站）
+	FeatureJSON       = "json"       // JSON 格式化（本地处理，不联网）
+	FeatureQRCode     = "qrcode"     // 二维码生成（本地渲染，不联网、不保存内容）
 )
 
 // 非 spec.All() 登记、但装配层按 id 接线管理的软件 id。
