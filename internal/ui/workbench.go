@@ -190,6 +190,13 @@ func (m *Model) Page(c ui.C, openHosted func(string)) {
 			for i, label := range [...]string{"模块目录", "软件管理"} {
 				catalog := i == 0
 				b := button(c.Key(label), label, buttonToolbar)
+				if catalog {
+					// 目录条目总数缀在页签后；钮的无障碍名仍是"模块目录"，计数只作可见文案，
+					// 屏读与按名命中不受数据变化影响。
+					b = b.Children(func() {
+						ui.Text(c, fmt.Sprintf("%s (%d)", label, m.moduleTotal()))
+					})
+				}
 				if m.moduleCatalogSelected != catalog {
 					b = b.Ghost()
 				}

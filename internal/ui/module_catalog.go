@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -42,12 +43,27 @@ func (m *Model) moduleGroups() []NavGroup {
 	return groups
 }
 
+// moduleTotal 是模块目录里的条目总数：与 moduleGroups 同源（非隐藏 spec + 自研页，
+// 按 ID 去重），供"模块目录"页签缀数用。
+func (m *Model) moduleTotal() int {
+	seen := make(map[string]bool, len(spec.All())+len(m.externalPages))
+	for _, s := range spec.All() {
+		if !s.Hidden {
+			seen[s.ID] = true
+		}
+	}
+	for _, item := range m.externalPages {
+		seen[item.ID] = true
+	}
+	return len(seen)
+}
+
 func (m *Model) moduleCatalog(c ui.C, open func(string)) {
 	tk := tokensFor(*c.Theme())
 	ui.Scroll(c.Key("module-catalog")).Fill().AlwaysScrollbars().ScrollbarLabels("滚动模块目录", "").Children(func() {
 		ui.Column(c).FillWidth().Gap(space8).Children(func() {
 			for _, group := range m.moduleGroups() {
-				ui.Text(c, group.Name).Bold()
+				ui.Text(c, fmt.Sprintf("%s (%d)", group.Name, len(group.Items))).Bold()
 				ui.Flow(c.Key(group.Name)).FillWidth().Gap(space8).Children(func() {
 					for _, item := range group.Items {
 						key := c.Key("module:" + item.ID)
