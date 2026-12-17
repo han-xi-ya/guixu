@@ -9,6 +9,7 @@
 // # 落位契约
 //
 //	<root>/versions/<id>/<version>/   两层嵌套：先软件后版本
+//	<root>/data/<id>/                 不随软件版本变化的功能数据
 //	<root>/state/guixu.json           归墟**自己的**账（唯一事实源）
 //	<root>/runtime/                   单实例锁等运行时文件
 //
@@ -87,6 +88,15 @@ func IsResidue(name string) bool {
 
 // VersionsDir 是托管版本的落位根：<root>/versions。
 func VersionsDir() string { return VersionsDirIn(Root()) }
+
+// DataDirName is the root entry for persistent feature data.
+const DataDirName = "data"
+
+// DataDirIn 返回功能数据根：<root>/data。
+func DataDirIn(root string) string { return filepath.Join(root, DataDirName) }
+
+// FeatureDataDirIn 返回指定功能不随版本变化的数据目录。
+func FeatureDataDirIn(root, id string) string { return filepath.Join(DataDirIn(root), id) }
 
 // StateDir 是账本目录：<root>/state。
 func StateDir() string { return filepath.Join(Root(), "state") }
