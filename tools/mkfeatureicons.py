@@ -134,6 +134,24 @@ def paint(name, base):
         line([(48, 62), (48, 77), (29, 77), (67, 77)])
         line([(30, 42), (42, 42), (49, 31), (57, 49), (67, 49)], LIGHT)
 
+    elif name == "json":
+        # 一对花括号夹着两行键值：结构化数据的骨架。
+        line([(38, 24), (29, 34), (29, 46), (20, 48), (29, 50), (29, 62), (38, 72)], width=6)
+        line([(58, 24), (67, 34), (67, 46), (76, 48), (67, 50), (67, 62), (58, 72)], width=6)
+        line([(39, 41), (57, 41)], LIGHT, 5)
+        line([(39, 55), (57, 55)], LIGHT, 5)
+
+    elif name == "qrcode":
+        # 三个定位角 + 右下散布的数据模块：一眼是二维码。
+        def finder(x, y):
+            d.rectangle((x, y, x + 18, y + 18), outline=WHITE, width=6)
+            d.rectangle((x + 7, y + 7, x + 11, y + 11), fill=LIGHT)
+        finder(20, 20)
+        finder(58, 20)
+        finder(20, 58)
+        for x, y in [(58, 58), (66, 58), (58, 66), (74, 58), (74, 66), (66, 74), (74, 74)]:
+            d.rectangle((x, y, x + 6, y + 6), fill=WHITE)
+
     image.resize((64, 64), Image.Resampling.LANCZOS).save(OUT / (name + ".png"))
 
 
@@ -147,6 +165,7 @@ if __name__ == "__main__":
         "sysinfo": "#39566e", "envcheck": "#346b49",
         "ai-cli": "#51488e",
         "terminal": "#2a5468",
+        "json": "#3f5fb0", "qrcode": "#2f7a5a",
         "frpc": "#67428a", "wsl": "#19557a",
         "taskbartb": "#47608f",
         "system-hosts": "#416791", "system-network": "#176e75",

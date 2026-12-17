@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strconv"
 	"sync/atomic"
 
@@ -26,6 +27,7 @@ func newQRCodeView() func(ui.C) {
 		"Low": qrcode.Low, "Medium": qrcode.Medium, "High": qrcode.High, "Highest": qrcode.Highest,
 	}
 	levelName := map[string]string{"Low": "L · 7%", "Medium": "M · 15%", "High": "Q · 25%", "Highest": "H · 30%"}
+	levelShort := map[string]string{"Low": "L", "Medium": "M", "High": "Q", "Highest": "H"}
 	st := struct {
 		content string
 		size    int
@@ -89,6 +91,13 @@ func newQRCodeView() func(ui.C) {
 		shell.View(c, func(string) {
 			gx.SectionCard(c, "内容", func() {
 				ui.TextArea(c, &st.content, "", "文本 / URL / 名片 / Wi-Fi 配置…").FillWidth().Height(120)
+				ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d 字符", len([]rune(st.content)))).Muted()
+					ui.Spacer(c).Grow(1)
+					if ui.Button(c, "清空").Ghost().Clicked() {
+						st.content, st.msg, st.bad = "", "", false
+					}
+				})
 			})
 			gx.SectionCard(c, "选项", func() {
 				ui.Row(c).FillWidth().Gap(24).Items(ui.Start).Children(func() {
@@ -101,40 +110,42 @@ func newQRCodeView() func(ui.C) {
 						ui.Tabs(c, &st.level, levels, func(v string) string { return levelName[v] }).Line()
 					})
 				})
-				ui.Flow(c).FillWidth().Gap(8).Items(ui.Start).Children(func() {
-					if ui.Button(c, "复制内容").Outline().Disabled(st.content == "").Clicked() {
-						if err := ui.SetClipboardText(st.content); err != nil {
-							st.msg, st.bad = "复制失败："+err.Error(), true
-						} else {
-							st.msg, st.bad = "内容已复制到剪贴板", false
-						}
-					}
-					if ui.Button(c, "复制图片").Ghost().Disabled(st.png == nil).Clicked() {
-						if err := vivaapp.SetClipboardImage(st.png); err != nil {
-							st.msg, st.bad = "复制图片失败："+err.Error(), true
-						} else {
-							st.msg, st.bad = "二维码图片已复制到剪贴板", false
-						}
-					}
-					if ui.Button(c, "清空").Ghost().Clicked() {
-						st.content, st.msg, st.bad = "", "", false
-					}
-				})
-				if st.msg != "" {
-					line := ui.Wrap(c, st.msg)
-					if st.bad {
-						line.Color(c.Theme().Danger)
-					} else {
-						line.Muted()
-					}
-				}
 			})
 			if st.bmp.Width > 0 {
 				gx.SectionCard(c, "二维码", func() {
 					ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-						ui.Image(c, st.bmp).Size(float32(st.bmp.Width), float32(st.bmp.Height)).Shrink(0)
+						ui.Column(c).Gap(12).Items(ui.Center).Children(func() {
+							ui.Row(c).Pad(10).Radius(8).Border(1, c.Theme().Border).Items(ui.Center).Children(func() {
+								ui.Image(c, st.bmp).Size(float32(st.bmp.Width), float32(st.bmp.Height)).Shrink(0)
+							})
+							ui.Text(c, fmt.Sprintf("%d × %d px · 容错 %s", st.bmp.Width, st.bmp.Height, levelShort[st.level])).Muted()
+							ui.Flow(c).Gap(8).Items(ui.Center).Children(func() {
+								if ui.Button(c, "复制图片").Outline().Clicked() {
+									if err := vivaapp.SetClipboardImage(st.png); err != nil {
+										st.msg, st.bad = "复制图片失败："+err.Error(), true
+									} else {
+										st.msg, st.bad = "二维码图片已复制到剪贴板", false
+									}
+								}
+								if ui.Button(c, "复制内容").Ghost().Clicked() {
+									if err := ui.SetClipboardText(st.content); err != nil {
+										st.msg, st.bad = "复制失败："+err.Error(), true
+									} else {
+										st.msg, st.bad = "内容已复制到剪贴板", false
+									}
+								}
+							})
+						})
 					})
 				})
+			}
+			if st.msg != "" {
+				line := ui.Wrap(c, st.msg)
+				if st.bad {
+					line.Color(c.Theme().Danger)
+				} else {
+					line.Muted()
+				}
 			}
 		})
 	}

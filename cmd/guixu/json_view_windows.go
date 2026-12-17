@@ -16,6 +16,9 @@ import (
 // newJSONView 是内置的「JSON 格式化」工具页：输入 JSON，格式化 / 压缩 / 校验 / 复制。
 // 纯本地逻辑，不联网、不读写文件；页头/滚动走 gx.PageShell，状态由视图闭包持有
 // （与 newIPView 同款：装配层按 id 建一次视图，跨帧保留局部变量）。
+// jsonSample 演示「保留原顺序」：键故意不按字母排，切「排序键」才会重排。
+const jsonSample = `{"name":"归墟","version":"v0.2.0","tools":[{"id":"json","kind":"格式化"},{"id":"qrcode","kind":"二维码"}],"enabled":true,"count":2}`
+
 func newJSONView() func(ui.C) {
 	st := struct {
 		raw, out, msg string
@@ -60,36 +63,36 @@ func newJSONView() func(ui.C) {
 		shell.View(c, func(string) {
 			gx.SectionCard(c, "输入", func() {
 				ui.TextArea(c, &st.raw, "", "粘贴或输入 JSON…").FillWidth().Height(200).Mono()
-				ui.Flow(c).FillWidth().Gap(8).Items(ui.Start).Children(func() {
-					if ui.Button(c, "格式化").Clicked() {
-						compute("format")
-					}
-					if ui.Button(c, "压缩").Ghost().Clicked() {
-						compute("minify")
-					}
-					if ui.Button(c, "校验").Ghost().Clicked() {
-						compute("validate")
-					}
-					sortLabel := "排序键：关"
-					if st.sorted {
-						sortLabel = "排序键：开"
-					}
-					if ui.Button(c, sortLabel).Ghost().Clicked() {
-						st.sorted = !st.sorted
-						if strings.TrimSpace(st.raw) != "" {
+				ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+					ui.Flow(c).Grow(1).Gap(8).Items(ui.Start).Children(func() {
+						if ui.Button(c, "格式化").Clicked() {
 							compute("format")
 						}
-					}
-					if ui.Button(c, "复制结果").Outline().Disabled(st.out == "").Clicked() {
-						if err := ui.SetClipboardText(st.out); err != nil {
-							st.bad, st.msg = true, "复制失败："+err.Error()
-						} else {
-							st.bad, st.msg = false, "结果已复制到剪贴板"
+						if ui.Button(c, "压缩").Ghost().Clicked() {
+							compute("minify")
 						}
-					}
-					if ui.Button(c, "清空").Ghost().Clicked() {
-						st.raw, st.out, st.msg, st.bad = "", "", "", false
-					}
+						if ui.Button(c, "校验").Ghost().Clicked() {
+							compute("validate")
+						}
+						sortLabel := "排序键：关"
+						if st.sorted {
+							sortLabel = "排序键：开"
+						}
+						if ui.Button(c, sortLabel).Ghost().Clicked() {
+							st.sorted = !st.sorted
+							if strings.TrimSpace(st.raw) != "" {
+								compute("format")
+							}
+						}
+						if ui.Button(c, "载入示例").Ghost().Clicked() {
+							st.raw = jsonSample
+							compute("format")
+						}
+						if ui.Button(c, "清空").Ghost().Clicked() {
+							st.raw, st.out, st.msg, st.bad = "", "", "", false
+						}
+					})
+					ui.Text(c, fmt.Sprintf("%d 字符", len([]rune(st.raw)))).Muted()
 				})
 				if st.msg != "" {
 					line := ui.Wrap(c, st.msg)
@@ -98,10 +101,23 @@ func newJSONView() func(ui.C) {
 					} else {
 						line.Muted()
 					}
+				} else if st.raw == "" {
+					ui.Wrap(c, "粘贴 JSON 后点「格式化」，或点「载入示例」快速体验。").Muted()
 				}
 			})
 			if st.out != "" {
 				gx.SectionCard(c, "结果", func() {
+					ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+						ui.Text(c, fmt.Sprintf("%d 字符", len([]rune(st.out)))).Muted()
+						ui.Spacer(c).Grow(1)
+						if ui.Button(c, "复制结果").Outline().Clicked() {
+							if err := ui.SetClipboardText(st.out); err != nil {
+								st.bad, st.msg = true, "复制失败："+err.Error()
+							} else {
+								st.bad, st.msg = false, "结果已复制到剪贴板"
+							}
+						}
+					})
 					ui.TextArea(c, &st.out, "", "").FillWidth().Height(260).ReadOnly(true).Mono()
 				})
 			}
@@ -167,6 +183,9 @@ func writeJSONValue(buf *bytes.Buffer, dec *json.Decoder, depth int, indent stri
 	case '{':
 		buf.WriteByte('{')
 		if !dec.More() {
+			if err := closeDelim(dec, '}'); err != nil {
+				return err
+			}
 			buf.WriteByte('}')
 			return nil
 		}
@@ -195,12 +214,18 @@ func writeJSONValue(buf *bytes.Buffer, dec *json.Decoder, depth int, indent stri
 				return err
 			}
 		}
+		if err := closeDelim(dec, '}'); err != nil {
+			return err
+		}
 		buf.WriteByte('\n')
 		writeIndent(buf, depth, indent)
 		buf.WriteByte('}')
 	case '[':
 		buf.WriteByte('[')
 		if !dec.More() {
+			if err := closeDelim(dec, ']'); err != nil {
+				return err
+			}
 			buf.WriteByte(']')
 			return nil
 		}
@@ -214,11 +239,28 @@ func writeJSONValue(buf *bytes.Buffer, dec *json.Decoder, depth int, indent stri
 				return err
 			}
 		}
+		if err := closeDelim(dec, ']'); err != nil {
+			return err
+		}
 		buf.WriteByte('\n')
 		writeIndent(buf, depth, indent)
 		buf.WriteByte(']')
 	default:
 		return fmt.Errorf("意外的 JSON 分隔符 %v", delim)
+	}
+	return nil
+}
+
+// closeDelim 消费并核对一个闭合分隔符令牌。json.Decoder 把 '{' '}' '[' ']' 都当
+// 令牌发出；手写缩进时若不消费闭合符，其会滞留令牌流，令 formatJSON 的尾随检查
+// 误报「JSON 之后还有多余内容」——任何对象/数组都格式化不出来。
+func closeDelim(dec *json.Decoder, want byte) error {
+	t, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if d, ok := t.(json.Delim); !ok || byte(d) != want {
+		return fmt.Errorf("缺少配对的 %c", want)
 	}
 	return nil
 }
