@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"guixu/internal/spec"
 	"testing"
 )
 
@@ -14,7 +15,10 @@ func TestTransferNavigationAndCancel(t *testing.T) {
 	})
 	var progress *DownloadProgress
 	var done func(error)
-	m.SetVersionActions(VersionActions{Run: func(id, v string, _ bool, p *DownloadProgress, cb func(error)) { progress = p; done = cb }})
+	m.SetVersionActions(VersionActions{Run: func(id, v string, _ bool, _ spec.PackageVariant, _ bool, p *DownloadProgress, cb func(error)) {
+		progress = p
+		done = cb
+	}})
 	selected := "airsnip"
 	d := visualDriver(t, NewShell(), func(c ui.C) {
 		ui.Column(c).Fill().Children(func() { m.versionList(c, selected, m.remoteVersions(selected, false)) })

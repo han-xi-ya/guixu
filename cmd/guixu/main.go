@@ -111,6 +111,8 @@ func usage() {
                             登记了「官方摘要只发 MD5」特例位的家按官方 MD5 校验，落账记实测 SHA-256）
     --dry-run               只看计划（版本、资产、字节数、官方摘要），不写盘
     --set-active            装完认定它为生效版本
+    --variant slim|standalone  选择精简版或独立版（默认自动选择）
+    --switch-variant        切换指定已安装版本的安装包，只替换主程序，保留随行数据
     --keep-zip              保留下载下来的 zip（默认装完即删）
 
   guixu uninstall <id> <版本> [--root 目录]    默认只预览；--confirm <id>@<版本> 才执行
@@ -187,10 +189,16 @@ func printSpec(s spec.Spec) {
 	fmt.Printf("  说明     %s\n", s.Description)
 	fmt.Printf("  来源     %s %s/%s\n", s.Source.Kind, s.Source.Owner, s.Source.Name)
 	fmt.Printf("  资产     %s (%s)\n", s.Asset.Pattern, s.Asset.Kind)
+	if s.Asset.DotNetDesktopPattern != "" {
+		fmt.Printf("           检测到 .NET %d 桌面运行时则优先使用 %s\n", s.Asset.DotNetDesktopMajor, s.Asset.DotNetDesktopPattern)
+	}
 	fmt.Printf("  落位     前缀=%q 锚点=%s 根目录=%v\n",
 		s.Layout.TreePrefix, s.Layout.Anchor, s.Layout.AnchorAtRoot)
 	fmt.Printf("  进程     exe=%s 窗口类=%s 信使=%s\n",
 		s.Process.Exe, s.Process.WindowClass, s.Process.Messenger)
+	if s.Process.QuitPipe != "" {
+		fmt.Printf("           优雅退出管道=%s\n", s.Process.QuitPipe)
+	}
 	if s.MCP != nil {
 		fmt.Printf("  MCP      服务=%s 键名=%s 参数=%s\n",
 			s.MCP.Exe, s.MCP.Name, strings.Join(s.MCP.Args, " "))
@@ -243,6 +251,9 @@ func quirksOf(s spec.Spec) string {
 	}
 	if q.MSIX {
 		out = append(out, "MSIX 包")
+	}
+	if q.PreserveVersionData {
+		out = append(out, "数据随版本，卸载前须备份并移走")
 	}
 	if q.MD5OnlyDigest {
 		out = append(out, "官方摘要只发 MD5（弱一档特例位）")
@@ -689,10 +700,10 @@ func hostFor(root string, keepZip bool) *engine.Host {
 
 // runInstall 从上游自己装 —— 归墟的主装链（取数 → 官方摘要 → 解包 → 落位 → 记账）。
 func runInstall(args []string) error {
-	var root, dummy string
-	dry, setActive, keep := false, false, false
-	vals := map[string]*string{"--root": &root, "--id": &dummy}
-	bools := map[string]*bool{"--dry-run": &dry, "--set-active": &setActive, "--keep-zip": &keep}
+	var root, dummy, variant string
+	var dry, setActive, keep, switchVariant bool
+	vals := map[string]*string{"--root": &root, "--id": &dummy, "--variant": &variant}
+	bools := map[string]*bool{"--dry-run": &dry, "--set-active": &setActive, "--keep-zip": &keep, "--switch-variant": &switchVariant}
 	pos, err := parseArgs(args, vals, bools)
 	if err != nil {
 		return err
@@ -713,6 +724,8 @@ func runInstall(args []string) error {
 		return fmt.Errorf("%s 没有登记 spec —— 没有来源与资产匹配式就无从取数（差异只许在 internal/spec）", id)
 	}
 	h := hostFor(root, keep)
+	h.SwitchVariant = switchVariant
+	h.Variant = spec.PackageVariant(variant)
 	plan, err := h.Install(s, version, dry)
 	if err != nil {
 		return err
@@ -734,8 +747,6 @@ func runInstall(args []string) error {
 		if n := repointHostedMCPAt(h.OwnRoot, id); n != "" {
 			fmt.Println("  " + n)
 		}
-	} else {
-		fmt.Println("  生效版本未认定 —— 装好不等于生效，要认定加 --set-active")
 	}
 	return nil
 }

@@ -6,19 +6,21 @@ import (
 	"guixu/internal/dataroot"
 	"guixu/internal/engine"
 	"guixu/internal/platform/windows/procexec"
+	"guixu/internal/spec"
 	"guixu/internal/ui"
 )
 
 func wireVersionActions(m *ui.Model, inv *app.Invalidator) {
 	m.SetVersionActions(ui.VersionActions{
 		OpenRelease: procexec.OpenRelease,
-		Run: func(id, version string, uninstall bool, transfer *ui.DownloadProgress, done func(error)) {
+		Run: func(id, version string, uninstall bool, variant spec.PackageVariant, replace bool, transfer *ui.DownloadProgress, done func(error)) {
 			go func() {
 				var err error
 				if uninstall {
 					_, err = engine.UninstallSlot(dataroot.Root()).Uninstall(id, version, id+"@"+version)
 				} else {
 					host := engine.DefaultHost()
+					host.Variant, host.SwitchVariant = variant, replace
 					host.DownloadContext = transfer.Context()
 					host.OnDownload = func(done, total int64) {
 						if transfer.Report(done, total) {

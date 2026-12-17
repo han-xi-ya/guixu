@@ -49,7 +49,9 @@ type RemoteRow struct {
 	// DigestText 是可信度档：官方摘要 / 无摘要。
 	DigestText string
 	// Asset 是选中的资产名（没有可装资产时是这条发布里最像的那个文件名）。
-	Asset string
+	Asset            string
+	Packages         []spec.PackageChoice
+	InstalledPackage string
 	// ArchText / FormText 是架构与包形态档（从资产名推，不写死任何软件名）。
 	ArchText string
 	FormText string
@@ -179,6 +181,7 @@ func (h *Host) ListRemote(s spec.Spec) (*RemoteList, error) {
 	dataDir := dataDirText(s)
 
 	specErr := installSpecOK(s)
+	preferred := preferredHostedPattern(s)
 	seen := map[string]bool{}
 	for _, r := range rel {
 		norm := NormalizeVersion(r.TagName)
@@ -202,7 +205,7 @@ func (h *Host) ListRemote(s spec.Spec) (*RemoteList, error) {
 			// 不支持落位的形态仍展示严格匹配的上游资产和官方摘要。
 			a, perr = artifact.Pick(r.Assets, s.Asset.Pattern)
 		} else {
-			a, perr = pickHosted(s, r)
+			a, perr = pickHosted(s, r, preferred)
 		}
 		if perr != nil {
 			if msi, ok := perr.(msiAlternative); ok {
@@ -251,6 +254,16 @@ func (h *Host) ListRemote(s spec.Spec) (*RemoteList, error) {
 		row.Active = active != "" && norm == active
 		if row.Installed {
 			row.InstallSizeBytes, row.InstallSizeText = installSize(h.OwnRoot, s.ID, norm)
+		}
+		if s.Asset.DotNetDesktopPattern != "" {
+			var receipt ledger.TakeoverRecord
+			if e := led.Entries[s.ID]; e != nil {
+				receipt = e.Takeovers[norm]
+			}
+			row.InstalledPackage = installedPackageLabel(s, norm, receipt.Asset)
+			if specErr == nil && !r.Draft && previewSource == "" && !out.FromCache {
+				row.Packages = hostedPackageChoices(s, r, preferred, row.Installed, receipt)
+			}
 		}
 		row.DataDirText = dataDir
 		out.Rows = append(out.Rows, row)

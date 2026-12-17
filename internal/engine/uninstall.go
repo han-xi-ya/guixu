@@ -221,13 +221,21 @@ func commitRemoval(dir *os.Root, version, residue string, write func() error) er
 }
 
 func (r removal) idleTree(target string, s spec.Spec) error {
+	anchor, err := AnchorPath(target, s)
+	if err != nil {
+		return err
+	}
+	anchorPath := filepath.Join(target, anchor)
 	exes := map[string][]string{}
-	err := filepath.Walk(target, func(path string, fi fs.FileInfo, err error) error {
+	err = filepath.Walk(target, func(path string, fi fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 		if !pathinfo.Plain(fi) {
 			return fmt.Errorf("落位中有链接或重解析点：%s", path)
+		}
+		if s.Quirks.PreserveVersionData && path != target && !strings.EqualFold(path, anchorPath) {
+			return fmt.Errorf("版本目录含随行文件 %s；请先退出软件，将随行数据完整备份到版本目录外并移走，再卸载", path)
 		}
 		if !fi.IsDir() && strings.EqualFold(filepath.Ext(fi.Name()), ".exe") {
 			key := strings.ToLower(fi.Name())
@@ -238,12 +246,8 @@ func (r removal) idleTree(target string, s spec.Spec) error {
 	if err != nil {
 		return err
 	}
-	anchor, err := AnchorPath(target, s)
-	if err != nil {
-		return err
-	}
 	if s.Quirks.PortableProfileDir {
-		if err := checkDBXLocalData(filepath.Dir(filepath.Join(target, anchor))); err != nil {
+		if err := checkDBXLocalData(filepath.Dir(anchorPath)); err != nil {
 			return err
 		}
 	}

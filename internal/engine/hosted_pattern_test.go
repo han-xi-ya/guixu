@@ -29,7 +29,7 @@ func TestHostedPatternTiers(t *testing.T) {
 			for _, name := range tc.files {
 				r.Assets = append(r.Assets, artifact.Asset{Name: name, URL: "https://example.invalid/" + name})
 			}
-			got, err := pickHosted(s, r)
+			got, err := pickHosted(s, r, "")
 			if (err != nil) != (tc.want == "") || got.Name != tc.want {
 				t.Fatalf("pickHosted = %q, %v; want %q", got.Name, err, tc.want)
 			}
@@ -42,7 +42,7 @@ func TestHostedBrokenPrimaryDoesNotSelectOldName(t *testing.T) {
 	r := artifact.Release{TagName: "v1", Assets: []artifact.Asset{
 		{Name: "new.zip"}, {Name: "old.zip", URL: "https://example.invalid/old.zip"},
 	}}
-	if a, err := pickHosted(s, r); err == nil {
+	if a, err := pickHosted(s, r, ""); err == nil {
 		t.Fatalf("primary has no download URL; picked %q", a.Name)
 	}
 }

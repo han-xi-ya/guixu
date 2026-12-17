@@ -321,8 +321,8 @@ func TestOrphanHostingVisible(t *testing.T) {
 
 func TestWorkbenchSearchAndOpenHosted(t *testing.T) {
 	root := isolateRoot(t)
-	s, _ := spec.Get("airsnip")
-	seed(t, root, s.ID, "1.1.2", ledger.KindFetch, true)
+	s, _ := spec.Get("papertodo")
+	seed(t, root, s.ID, "3.40", ledger.KindFetch, true)
 	m, shell := NewModel(), NewShell()
 	m.moduleCatalogSelected = false // 本测走软件管理面（默认页是模块目录）
 	d := workbenchDriver(t, func(c ui.C) {
@@ -366,9 +366,9 @@ func TestWorkbenchSearchAndOpenHosted(t *testing.T) {
 		t.Fatal("无匹配时没有回显原始检索词")
 	}
 	click(gfx.RoleButton, "清空搜索")
-	typeText("AIRSNIP")
+	typeText("便签")
 	text := screenText(t, d)
-	if !strings.Contains(text, s.NameCN) || !strings.Contains(strings.ReplaceAll(text, "\n", ""), s.Description) ||
+	if !strings.Contains(text, s.NameCN) || !strings.Contains(text, "切换版本不会自动迁移") ||
 		strings.Contains(text, "上游安装包") || strings.Contains(text, "未托管") {
 		t.Fatalf("检索结果错误或工作台混入详情：%s", text)
 	}
@@ -379,14 +379,16 @@ func TestWorkbenchSearchAndOpenHosted(t *testing.T) {
 	if m.workbenchQuery != "" {
 		t.Fatal("有匹配时清空搜索没有复位")
 	}
-	typeText("AIRSNIP")
+	typeText("PAPERTODO")
 	click(gfx.RoleButton, "打开"+s.NameCN)
 	if err := d.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	if m.SelectedID() != s.ID || !strings.Contains(screenText(t, d), "所选版本：1.1.2") {
+	if m.SelectedID() != s.ID || !strings.Contains(screenText(t, d), "所选版本：3.40") {
 		t.Fatalf("点击没有进入所选软件的托管页：%s", screenText(t, d))
 	}
+	frame := visualFrame(t, d)
+	visualHit(t, frame, gfx.RoleButton, "版本管理")
 	shell.GoTo(PageHome)
 	if err := d.Paint(); err != nil {
 		t.Fatal(err)

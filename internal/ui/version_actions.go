@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"github.com/vivaui/viva/ui"
+	"guixu/internal/spec"
 )
 
 // Run completes on the UI thread. Uninstall is dispatched only after confirmation.
 type VersionActions struct {
-	Run         func(id, version string, uninstall bool, transfer *DownloadProgress, done func(error))
+	Run         func(id, version string, uninstall bool, variant spec.PackageVariant, replace bool, transfer *DownloadProgress, done func(error))
 	OpenRelease func(string) error
 }
 
@@ -17,7 +18,7 @@ func (m *Model) SetVersionActions(actions VersionActions) { m.versionActions = a
 func (m *Model) versionList(c ui.C, id string, state *remoteVersionsState) {
 	t := VersionTable{Rows: state.Rows, Source: state.Source, FetchErr: state.FetchErr, Notice: state.Notice,
 		FetchedAt: state.FetchedAt, FromCache: state.FromCache, Loading: state.loading}
-	run := func(v string, uninstall bool) {
+	run := func(v string, uninstall bool, variant spec.PackageVariant, replace bool) {
 		if m.versionBusy || state.loading {
 			return
 		}
@@ -26,6 +27,8 @@ func (m *Model) versionList(c ui.C, id string, state *remoteVersionsState) {
 		action := "安装"
 		if uninstall {
 			action = "卸载"
+		} else if replace {
+			action = "切换安装包"
 		}
 		target := id + " " + v
 		state.operationText = "正在" + action + "：" + target
@@ -33,7 +36,7 @@ func (m *Model) versionList(c ui.C, id string, state *remoteVersionsState) {
 			state.transfer = new(DownloadProgress)
 			state.transfer.ctx, state.transfer.cancel = context.WithCancel(context.Background())
 		}
-		m.versionActions.Run(id, v, uninstall, state.transfer, func(err error) {
+		m.versionActions.Run(id, v, uninstall, variant, replace, state.transfer, func(err error) {
 			if state.transfer != nil && state.transfer.cancel != nil {
 				state.transfer.cancel()
 			}
@@ -58,11 +61,12 @@ func (m *Model) versionList(c ui.C, id string, state *remoteVersionsState) {
 					state.confirmVersion = ""
 				}
 				if button(c.Key("confirm-remove"), "确认卸载", buttonInline).DestructiveOutline().Clicked() {
-					run(v, true)
+					run(v, true, "", false)
 				}
 			})
 		} else {
-			t.OnInstall = func(v string) { run(v, false) }
+			t.OnInstall = func(v string) { run(v, false, "", false) }
+			t.OnPackage = func(v string, variant spec.PackageVariant, replace bool) { run(v, false, variant, replace) }
 			t.OnUninstall = func(v string) { state.confirmVersion = v }
 		}
 	}

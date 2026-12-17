@@ -100,6 +100,9 @@ type Host struct {
 	KeepZip bool
 	// Now 注入时钟（测试要确定性）。
 	Now func() time.Time
+	// SwitchVariant opts in to replacing an idle single-file install with another package of the same version.
+	SwitchVariant bool
+	Variant       spec.PackageVariant
 }
 
 // DefaultHost 按当前数据根造一个执行体。
@@ -210,6 +213,10 @@ func (h *Host) candidatesOf(s spec.Spec, version string) (candidateSet, error) {
 	if h.Art == nil {
 		return candidateSet{}, fmt.Errorf("取数客户端没配（Host.Art 为空）")
 	}
+	selection, preferred, err := variantSpec(s, h.Variant, preferredHostedPattern(s))
+	if err != nil {
+		return candidateSet{}, err
+	}
 	rel, fromCache, err := h.sourceReleases(s)
 	if err != nil {
 		return candidateSet{}, err
@@ -232,7 +239,7 @@ func (h *Host) candidatesOf(s spec.Spec, version string) (candidateSet, error) {
 			}
 			continue
 		}
-		a, err := pickHosted(s, r)
+		a, err := pickHosted(selection, r, preferred)
 		var sha string
 		if err == nil {
 			sha, err = officialDigest(s, a)
@@ -348,6 +355,12 @@ func (h *Host) Plan(s spec.Spec, version string) (*InstallPlan, error) {
 // dryRun=true 时只返回计划（与 Plan 同一份算法）。
 // version 传空串表示"装上游最新"。
 func (h *Host) Install(s spec.Spec, version string, dryRun bool) (*InstallPlan, error) {
+	if h.SwitchVariant && (h.Variant == "" || NormalizeVersion(version) == "") {
+		return nil, errors.New("切换安装包需要明确的版本号和安装包")
+	}
+	if h.SwitchVariant && s.Asset.DotNetDesktopPattern == "" {
+		return nil, errors.New("此软件不支持切换安装包")
+	}
 	plan, err := h.Plan(s, version)
 	if err != nil {
 		return nil, err
@@ -365,9 +378,14 @@ func (h *Host) Install(s spec.Spec, version string, dryRun bool) (*InstallPlan, 
 }
 
 func (h *Host) place(s spec.Spec, plan *InstallPlan, book *ledger.OwnLedger) (err error) {
-	// 闸 ⓪：账上登记过的不覆盖；同版本异摘要要报漂移（不静默）；
-	// 账上没登记的脏落位（记账前崩的半态）就地回收，随后干净重跑。
-	if err := checkExisting(plan, book); err != nil {
+	var previous ledger.TakeoverRecord
+	if h.SwitchVariant {
+		previous, err = variantReceipt(s, plan, book)
+	} else {
+		// 未记账的半态通常就地回收；程序有随行数据的家先由机主核对。
+		err = checkExisting(s, plan, book)
+	}
+	if err != nil {
 		return err
 	}
 	// 崩溃/断电让上一单的临时落位成了孤儿：写锁在手，它们必是死单遗骸，
@@ -520,11 +538,17 @@ func (h *Host) place(s spec.Spec, plan *InstallPlan, book *ledger.OwnLedger) (er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := book.CommitPlacement(h.OwnRoot, plan.ID, plan.Version, staging, ledger.TakeoverRecord{
+	receipt := ledger.TakeoverRecord{
 		Kind: ledger.KindFetch, Tag: plan.Tag, Asset: plan.Asset, URL: plan.URL,
 		ZipSHA256: plan.BookSHA256(), ExeSHA256: exeSHA, UpstreamDigest: plan.UpstreamDigest(),
 		Files: files, Bytes: bytes, At: h.now().Format(time.RFC3339),
-	}); err != nil {
+	}
+	if h.SwitchVariant {
+		err = replaceVariant(h.OwnRoot, plan, book, previous, receipt, staging)
+	} else {
+		err = book.CommitPlacement(h.OwnRoot, plan.ID, plan.Version, staging, receipt)
+	}
+	if err != nil {
 		return err
 	}
 	plan.Files = files
@@ -692,7 +716,7 @@ func isVersionGloss(s string) bool {
 // **落位未记账的半态**（盘上有目录、账上没登记 = 改名之后写账之前被打断）
 // 不算装：账是唯一事实源，这块目录无从复核采信（包已删，摘要对不回字节），
 // 就地回收，随后同 id+版本 干净重跑整条链（红线 B2"记账与落位要么都成要么都不算装"）。
-func checkExisting(plan *InstallPlan, book *ledger.OwnLedger) error {
+func checkExisting(s spec.Spec, plan *InstallPlan, book *ledger.OwnLedger) error {
 	if _, err := os.Lstat(plan.To); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -704,6 +728,9 @@ func checkExisting(plan *InstallPlan, book *ledger.OwnLedger) error {
 				Book: bookDigestForDisplay(rec, plan), Upstream: plan.SHA256}
 		}
 		return &AlreadyThereError{Path: plan.To}
+	}
+	if s.Quirks.PreserveVersionData {
+		return fmt.Errorf("发现未登记的落位 %s，可能含随行数据；请先核对并移走，不会自动覆盖", plan.To)
 	}
 	return reclaimUnplaced(plan.To)
 }

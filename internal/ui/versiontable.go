@@ -6,6 +6,7 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"guixu/internal/spec"
 )
 
 // 远端版本表：把 `guixu versions <id>` 那张表搬上屏（对齐清单 P0-1 / P0-2）。
@@ -55,7 +56,9 @@ type VersionRow struct {
 	// DigestText 是可信度档（官方摘要 / 无摘要）。
 	DigestText string
 	// Asset 是选中的资产名。
-	Asset string
+	Asset            string
+	Packages         []spec.PackageChoice
+	InstalledPackage string
 	// ArchText / FormText 是架构与包形态档。
 	ArchText string
 	FormText string
@@ -122,6 +125,7 @@ type VersionTable struct {
 
 	// 回调：nil = 对应那颗钮整件不实例化。
 	OnInstall       func(version string)
+	OnPackage       func(version string, variant spec.PackageVariant, replace bool)
 	OnUninstall     func(version string)
 	OnCancelInstall func(version string)
 	OnOpenURL       func(url string)
@@ -329,6 +333,9 @@ func (r VersionRow) eachBadge(show func(string, badgeTone)) {
 	if r.Active {
 		show("当前选择", badgeAccent)
 	}
+	if r.InstalledPackage != "" {
+		show(r.InstalledPackage, badgeNeutral)
+	}
 	if r.Running {
 		show("运行中", badgeNeutral)
 	}
@@ -410,10 +417,22 @@ func (t *VersionTable) actions(c ui.C, r VersionRow, width float32) {
 			if button(c, "卸载", buttonInline).DestructiveOutline().Clicked() {
 				t.OnUninstall(r.Version)
 			}
-		case !r.Installed && r.Installable() && t.OnInstall != nil:
+		case len(r.Packages) == 0 && !r.Installed && r.Installable() && t.OnInstall != nil:
 			if button(c, "安装", buttonInline).Clicked() {
 				t.OnInstall(r.Version)
 			}
+		}
+		if !downloading {
+			t.eachPackage(r, func(p spec.PackageChoice, label string) {
+				hint := p.SizeText
+				if p.BlockedNote != "" {
+					hint = p.BlockedNote
+				}
+				b := button(c, label, buttonInline).Disabled(p.BlockedNote != "").Tooltip(hint)
+				if b.Clicked() {
+					t.OnPackage(r.Version, p.Variant, r.Installed)
+				}
+			})
 		}
 		// 不可装的行没有安装钮（那是死钮）；它的拒因已经在状态列上屏。
 		if r.ReleaseURL != "" && t.OnOpenURL != nil {
@@ -614,8 +633,16 @@ func (t *VersionTable) actionNames(r VersionRow) []string {
 		out = append(out, "取消")
 	case r.Installed && t.OnUninstall != nil:
 		out = append(out, "卸载")
-	case !r.Installed && r.Installable() && t.OnInstall != nil:
+	case len(r.Packages) == 0 && !r.Installed && r.Installable() && t.OnInstall != nil:
 		out = append(out, "安装")
+	}
+	if !downloading {
+		t.eachPackage(r, func(p spec.PackageChoice, label string) {
+			if p.BlockedNote != "" {
+				label += "（" + p.BlockedNote + "）"
+			}
+			out = append(out, label)
+		})
 	}
 	if r.ReleaseURL != "" && t.OnOpenURL != nil {
 		out = append(out, "↗ 打开发布页")
@@ -631,6 +658,19 @@ func (t *VersionTable) actionNames(r VersionRow) []string {
 		return nil
 	}
 	return out
+}
+
+func (t *VersionTable) eachPackage(r VersionRow, visit func(spec.PackageChoice, string)) {
+	if t.OnPackage == nil {
+		return
+	}
+	verb := "安装"
+	if r.Installed {
+		verb = "切换"
+	}
+	for _, p := range r.Packages {
+		visit(p, verb+p.Label)
+	}
 }
 
 // captionText 是标题旁那句汇总（版数 + 取数时间 + 缓存标记）；无话可说返回空串。

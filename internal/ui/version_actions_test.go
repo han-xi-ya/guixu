@@ -7,6 +7,7 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"guixu/internal/spec"
 )
 
 func TestHostedVersionActionsVisual(t *testing.T) {
@@ -26,7 +27,7 @@ func TestHostedVersionActionsVisual(t *testing.T) {
 	var progress *DownloadProgress
 	m.SetVersionActions(VersionActions{
 		OpenRelease: func(url string) error { opened = url; return nil },
-		Run: func(target, version string, uninstall bool, transfer *DownloadProgress, cb func(error)) {
+		Run: func(target, version string, uninstall bool, _ spec.PackageVariant, _ bool, transfer *DownloadProgress, cb func(error)) {
 			progress = transfer
 			if target != id || version != v || done != nil {
 				t.Fatalf("错误或重复的操作：%s@%s", target, version)
@@ -96,5 +97,50 @@ func TestHostedVersionActionsVisual(t *testing.T) {
 	visualLabel(t, visualFrame(t, d), "卸载失败："+id+" "+v+" · 版本正在使用")
 	if loads != 3 {
 		t.Fatalf("完成操作后未重新取数：%d", loads)
+	}
+}
+
+func TestPackageChoiceVisual(t *testing.T) {
+	for _, tc := range []struct {
+		label   string
+		variant spec.PackageVariant
+		replace bool
+	}{
+		{"安装精简版", spec.PackageSlim, false},
+		{"安装独立版", spec.PackageStandalone, false},
+		{"切换独立版", spec.PackageStandalone, true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			isolateRoot(t)
+			m := &Model{}
+			const id, version = "papertodo", "3.40"
+			m.SetRemoteLoader(func(_ string, deliver func(RemoteVersions)) {
+				row := VersionRow{Version: version, Installed: tc.replace, Packages: []spec.PackageChoice{{Variant: spec.PackageStandalone, Label: "独立版"}}}
+				if tc.replace {
+					row.InstalledPackage = "精简版"
+				} else {
+					row.Packages = append(row.Packages, spec.PackageChoice{Variant: spec.PackageSlim, Label: "精简版"})
+				}
+				deliver(RemoteVersions{Rows: []VersionRow{row}})
+			})
+			called := false
+			m.SetVersionActions(VersionActions{Run: func(gotID, gotVersion string, uninstall bool, variant spec.PackageVariant, replace bool, p *DownloadProgress, done func(error)) {
+				if called || gotID != id || gotVersion != version || uninstall || variant != tc.variant || replace != tc.replace || p == nil {
+					t.Fatalf("wrong package action: %s@%s %s replace=%t", gotID, gotVersion, variant, replace)
+				}
+				called = true
+				done(nil)
+			}})
+			state := m.remoteVersions(id, false)
+			d := visualDriver(t, NewShell(), func(c ui.C) { m.versionList(c, id, state) })
+			h := visualHit(t, visualFrame(t, d), gfx.RoleButton, tc.label)
+			if err := d.Click(h.Bounds.X+h.Bounds.Width/2, h.Bounds.Y+h.Bounds.Height/2); err != nil {
+				t.Fatal(err)
+			}
+			visualFrame(t, d)
+			if !called {
+				t.Fatal("clicked package was not dispatched")
+			}
+		})
 	}
 }

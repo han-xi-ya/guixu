@@ -50,7 +50,7 @@ func hostedAssetExt(kind string) string {
 }
 
 // 安装和版本表共用此闸；旧命名仅在主匹配式零命中时启用。
-func pickHosted(s spec.Spec, r artifact.Release) (artifact.Asset, error) {
+func pickHosted(s spec.Spec, r artifact.Release, preferred string) (artifact.Asset, error) {
 	if !safeVersion(NormalizeVersion(r.TagName)) {
 		return artifact.Asset{}, fmt.Errorf("不安全的版本号：%q", r.TagName)
 	}
@@ -64,9 +64,9 @@ func pickHosted(s spec.Spec, r artifact.Release) (artifact.Asset, error) {
 		}
 	}
 	ext := hostedAssetExt(s.Asset.Kind)
-	for i, pattern := range [...]string{s.Asset.Pattern, s.Asset.LegacyPattern} {
-		if i == 1 && pattern == "" {
-			break
+	for i, pattern := range [...]string{preferred, s.Asset.Pattern, s.Asset.LegacyPattern} {
+		if pattern == "" {
+			continue
 		}
 		pattern = strings.ReplaceAll(pattern, "{version}", NormalizeVersion(r.TagName))
 		// 匹配式自身带扩展名时以它为准（如 msi 家的 legacy 便携 ZIP），否则按 kind 推。
@@ -97,6 +97,11 @@ func pickHosted(s spec.Spec, r artifact.Release) (artifact.Asset, error) {
 		}
 		if strings.TrimSpace(found.URL) == "" {
 			return artifact.Asset{}, fmt.Errorf("资产 %q 没有下载地址", found.Name)
+		}
+		if i == 0 {
+			if _, err := officialDigest(s, *found); err != nil {
+				continue // Prefer the smaller package only when it can be verified.
+			}
 		}
 		return *found, nil
 	}

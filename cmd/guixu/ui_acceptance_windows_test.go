@@ -133,7 +133,7 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 	}
 	if wr.version {
 		m.SetVersionActions(product.VersionActions{
-			Run: func(id, version string, uninstall bool, _ *product.DownloadProgress, done func(error)) {
+			Run: func(id, version string, uninstall bool, _ spec.PackageVariant, _ bool, _ *product.DownloadProgress, done func(error)) {
 				if uninstall {
 					spy.uninstalls = append(spy.uninstalls, id+"@"+version)
 					done(nil)

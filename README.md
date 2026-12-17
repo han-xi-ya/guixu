@@ -43,7 +43,7 @@ Oh My Pi 的安装管理顶部显示按 Windows 已保存 PATH 解析的「终�
 
 ![工作台 模块目录](assets/screenshots/gx-workbench.png)
 
-## 已登记托管（27 家）
+## 已登记托管（29 家）
 
 登记 ≠ 安装：不自动下载、启动或接管已在跑的实例。全量实况跑 `guixu spec`。
 
@@ -68,11 +68,13 @@ Oh My Pi 的安装管理顶部显示按 Windows 已保存 PATH 解析的「终�
 | MarkerOn 屏幕标注 | `markeron` | 桌面 | ifer47/markeron |
 | Motty | `motty` | 开发 | t8y2/motty |
 | OpenIDEA | `openidea` | 开发 | l0ng-ai/openidea |
+| PaperTodo 桌面便签 | `papertodo` | 桌面 | snownico0722/PaperTodo |
 | Paseo 编排器 | `paseo` | 开发 | getpaseo/paseo |
 | PicLite 图轻 | `piclite` | 桌面 | amiaoapp/PicLite |
 | Piik 屏幕分享 | `piik` | 投屏 | TNTcraftHIM/Piik |
 | QuickLook | `quicklook` | 桌面 | QL-Win/QuickLook |
 | Rufus | `rufus` | 系统 | pbatard/rufus |
+| Sculta 建模引擎 | `sculta` | 开发 | wrong-nebula/sculta |
 | sniplite 截图贴图 | `sniplite` | 桌面 | MrTangLuyao/sniplite |
 | TranslucentTB | `translucenttb` | 桌面 | TranslucentTB/TranslucentTB |
 | ZenLink | `zenlink` | 投屏 | zenvyzenshiro/zenlink |
@@ -91,6 +93,8 @@ Oh My Pi 的安装管理顶部显示按 Windows 已保存 PATH 解析的「终�
 | `rar` | 系统 bsdtar 解出；带版本号的主程序归一为锚点定名 |
 
 ZIP 家不许拿 MSI 顶包，反之亦然。首次安装成功自动认定生效；卸载后只剩一版自动选中；装其他版本不覆盖已有选择。
+
+PaperTodo 在「版本管理」可选精简版或独立版，不随归墟分发。精简版需要 x64 .NET 10 桌面运行时，独立版自带运行时。CLI 默认优先选兼容的精简版，也可用 `--variant slim` 或 `--variant standalone` 指定。退出 PaperTodo 后，同一版本可切换安装包（CLI 加 `--switch-variant`），只换程序，不动便签。不同版本的数据互不迁移；目录有随行文件时，归墟拒绝卸载和清理旧版。
 
 ## 数据目录
 

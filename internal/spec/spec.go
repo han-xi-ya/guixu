@@ -39,6 +39,24 @@ type AssetRule struct {
 	LegacyPattern string `json:"legacyPattern,omitempty"`
 	// Kind 取值 zip / bareExe / msi / rar / msix / nsis / rar5（msi、rar 走系统工具解出落位；其余无实证不实现）。
 	Kind string `json:"kind"`
+	// DotNetDesktopPattern is the smaller amd64 package for machines with the required desktop runtime.
+	DotNetDesktopPattern string `json:"dotNetDesktopPattern,omitempty"`
+	DotNetDesktopMajor   int    `json:"dotNetDesktopMajor,omitempty"`
+}
+
+type PackageVariant string
+
+const (
+	PackageSlim       PackageVariant = "slim"
+	PackageStandalone PackageVariant = "standalone"
+)
+
+// PackageChoice is a verified release asset offered for installation or a same-version switch.
+type PackageChoice struct {
+	Variant     PackageVariant
+	Label       string
+	SizeText    string
+	BlockedNote string
 }
 
 // Layout 说清"装到哪儿、靠什么认"。
@@ -138,6 +156,9 @@ type Quirks struct {
 	// 必须核对版本目录里没有随行数据，防止数据被版本树吞掉。
 	// 引擎只读这一位决定启动形状与数据核对，不硬编码软件名（红线 F7）。
 	PortableProfileDir bool `json:"portableProfileDir,omitempty"`
+
+	// PreserveVersionData protects files beside a portable single-file app from version cleanup.
+	PreserveVersionData bool `json:"preserveVersionData,omitempty"`
 
 	// MD5OnlyDigest 表示**官方发布清单只给 MD5，从不给 SHA-256**。
 	//
