@@ -19,6 +19,18 @@ type DownloadProgress struct {
 
 func (p *DownloadProgress) Context() context.Context { return p.ctx }
 
+// Percent 是最新采样的整数进度（未报到或总量未知给 0）；封顶 99 由消费方按
+// "完成=已落位"的事实判，这里只换算不装样子。
+func (p *DownloadProgress) Percent() int {
+	p.mu.Lock()
+	done, total, reported := p.done, p.total, p.reported
+	p.mu.Unlock()
+	if !reported || total <= 0 {
+		return 0
+	}
+	return int(float64(done) / float64(total) * 100)
+}
+
 // Report returns true when a frame needs scheduling. A mirror starts again at zero.
 func (p *DownloadProgress) Report(done, total int64) bool {
 	p.mu.Lock()

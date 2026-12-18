@@ -239,6 +239,10 @@ func (t *VersionTable) View(c ui.C) {
 	})
 }
 
+// Content 是不自带滚动区的版本表面：独立管理页在页面外壳的滚动区里画它
+// （View 给托管控制台——那边有自己的滚动容器）。headerAction 可 nil。
+func (t *VersionTable) Content(c ui.C, headerAction func()) { t.content(c, headerAction) }
+
 // content uses the enclosing page's scroll viewport, including for tall local sections.
 func (t *VersionTable) content(c ui.C, headerAction func()) {
 	th := c.Theme()
