@@ -154,8 +154,8 @@ func TestListRemoteFillsInstalledFacts(t *testing.T) {
 		t.Errorf("落位体积=%d/%q，期望 3072 与「约 3.0 KB · 2 个文件」",
 			run.InstallSizeBytes, run.InstallSizeText)
 	}
-	if run.DataDirText != "存在 · 约 5 B · 1 个文件" {
-		t.Errorf("数据目录=%q", run.DataDirText)
+	if run.DataDirText != dda+" · 存在 · 约 5 B · 1 个文件" {
+		t.Errorf("数据目录=%q，期望「%s · 存在 · 约 5 B · 1 个文件」", run.DataDirText, dda)
 	}
 
 	// 没落位的行：体积留空（界面上整格不实例化），时长也不许出现
@@ -238,23 +238,24 @@ func TestDataDirTextStates(t *testing.T) {
 	s := base
 	s.Process.DataRelocate = ""
 	s.Quirks.DataRelocate = false
-	if got := dataDirText(s); got != "" {
+	if got := dataDirText(s, ""); got != "" {
 		t.Errorf("没声明改道给了 %q，期望留空", got)
 	}
 	// ② Quirks 说会改道、却没填位置：未知（没得量）
 	s = base
 	s.Process.DataRelocate = ""
 	s.Quirks.DataRelocate = true
-	if got := dataDirText(s); got != "未知" {
+	if got := dataDirText(s, ""); got != "未知" {
 		t.Errorf("只有怪癖位没路径 gave %q，期望「未知」", got)
 	}
-	// ③ 声明了但盘上没有：未知 —— 不许演成"没有数据"
+	// ③ 声明了但盘上没有：给出路径 + 未知（路径照给，状态不许演成"没数据"）
+	missing := filepath.Join(t.TempDir(), "definitely-missing")
 	s = base
-	s.Process.DataRelocate = filepath.Join(t.TempDir(), "definitely-missing")
-	if got := dataDirText(s); got != "未知" {
-		t.Errorf("不存在 gave %q，期望「未知」", got)
+	s.Process.DataRelocate = missing
+	if got := dataDirText(s, ""); got != missing+" · 未知" {
+		t.Errorf("不存在 gave %q，期望「%s · 未知」", got, missing)
 	}
-	// ④ %VAR% 写法要展开（Windows 用 %VAR%，os.ExpandEnv 只认 $VAR）
+	// ④ %VAR% 写法要展开（Windows 用 %VAR%，os.ExpandEnv 只认 $VAR），并显示路径
 	dir := t.TempDir()
 	nested := filepath.Join(dir, "nested")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
@@ -266,14 +267,41 @@ func TestDataDirTextStates(t *testing.T) {
 	t.Setenv("GUIXU_SLICE3_DIR", dir)
 	s = base
 	s.Process.DataRelocate = `%GUIXU_SLICE3_DIR%\nested`
-	got := dataDirText(s)
-	if !strings.HasPrefix(got, "存在 · 约 2.0 MB") || !strings.Contains(got, "1 个文件") {
-		t.Errorf("百分号变量展开后的数据目录档=%q，期望「存在 · 约 2.0 MB · 1 个文件」", got)
+	got := dataDirText(s, "")
+	if !strings.Contains(got, nested) || !strings.Contains(got, "存在 · 约 2.0 MB") || !strings.Contains(got, "1 个文件") {
+		t.Errorf("百分号变量展开后的数据目录档=%q，期望含「%s · 存在 · 约 2.0 MB · 1 个文件」", got, nested)
 	}
-	// ⑤ 存在但空着：照实说"存在 · 约 0 B · 0 个文件"（存在≠有内容，各说各的）
+	// ⑤ 存在但空着：路径 · 存在 · 约 0 B · 0 个文件（存在≠有内容，各说各的）
+	empty := t.TempDir()
 	s = base
-	s.Process.DataRelocate = t.TempDir()
-	if got := dataDirText(s); got != "存在 · 约 0 B · 0 个文件" {
+	s.Process.DataRelocate = empty
+	if got := dataDirText(s, ""); got != empty+" · 存在 · 约 0 B · 0 个文件" {
 		t.Errorf("空目录档=%q", got)
+	}
+	// ⑥ SharedProfile 改道（dormant 机制）解析到 <root>/data/<id>
+	root := t.TempDir()
+	sp := base
+	sp.Process.DataRelocate = ""
+	sp.Quirks.SharedProfile = "x-data"
+	shared := dataroot.FeatureDataDirIn(root, sp.ID)
+	if err := os.MkdirAll(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "a"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := dataDirText(sp, root); got != shared+" · 存在 · 约 2 B · 1 个文件" {
+		t.Errorf("SharedProfile 档=%q，期望「%s · 存在 · 约 2 B · 1 个文件」", got, shared)
+	}
+	// ⑦ PortableProfileDir 改道解析到 <root>/<id>
+	pp := base
+	pp.Process.DataRelocate = ""
+	pp.Quirks.PortableProfileDir = true
+	ppDir := filepath.Join(root, pp.ID)
+	if err := os.MkdirAll(ppDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := dataDirText(pp, root); got != ppDir+" · 存在 · 约 0 B · 0 个文件" {
+		t.Errorf("PortableProfileDir 档=%q，期望「%s · 存在 · 约 0 B · 0 个文件」", got, ppDir)
 	}
 }

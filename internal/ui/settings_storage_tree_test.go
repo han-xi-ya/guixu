@@ -118,8 +118,18 @@ func TestStorageTreeSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame = d.Snapshot()
-	for _, name := range []string{"keyviz\\", "piik\\", "wechat\\", "fileshare\\", "motty\\"} {
+	var expanded []string
+	for _, l := range frame.Labels {
+		expanded = append(expanded, l.Value)
+	}
+	dataJoined := strings.Join(expanded, "\n")
+	for _, name := range []string{"keyviz\\", "piik\\", "wechat\\", "fileshare\\"} {
 		visualLabel(t, frame, name)
+	}
+	// motty 已改用软件默认 %APPDATA%\motty（不再声明 SharedProfile），
+	// 即便 data\motty 目录还在，也不该再出现在数据树里。
+	if strings.Contains(dataJoined, "motty\\") {
+		t.Fatalf("motty 已迁出 bundle，不该再出现在 data 树：\n%s", dataJoined)
 	}
 	row := visualLabel(t, frame, "fileshare\\").Bounds
 	for _, hit := range frame.Hits {

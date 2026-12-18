@@ -61,8 +61,8 @@ func Validate(s Spec) error {
 		if err := require("mcp.name", s.MCP.Name); err != nil {
 			return err
 		}
-		if s.MCP.HostScoped && (s.Quirks.SharedProfile == "" || s.MCP.Exe != s.Process.Exe || s.MCP.UnsetProfileEnv == "") {
-			return fmt.Errorf("spec %q 的单主机 MCP 必须使用同一程序及便携资料", s.ID)
+		if s.MCP.HostScoped && (s.MCP.Exe != s.Process.Exe || s.MCP.UnsetProfileEnv == "") {
+			return fmt.Errorf("spec %q 的单主机 MCP 必须使用同一程序并清掉资料环境变量", s.ID)
 		}
 	}
 	return nil

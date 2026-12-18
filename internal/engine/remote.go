@@ -177,8 +177,8 @@ func (h *Host) ListRemote(s spec.Spec) (*RemoteList, error) {
 		active = e.ActiveVersion
 	}
 
-	// 数据改道位是**每家一个**的实况（与版本无关），量一次全行共用。
-	dataDir := dataDirText(s)
+	// 数据目录是**每家一个**的实况（与版本无关），量一次全行共用。
+	dataDir := dataDirText(s, h.OwnRoot)
 
 	specErr := installSpecOK(s)
 	preferred := preferredHostedPattern(s)
@@ -468,32 +468,43 @@ func installSize(root, id, version string) (bytes int64, text string) {
 	return b, fmt.Sprintf("%s · %d 个文件", say, files)
 }
 
-// dataDirText 说这一家数据改道位的实况（存在与否 + 体积）。
+// dataDirText 说这一家数据目录的实况:解析出真实路径 + 体积。
 //
-// 只吃 spec：Process.DataRelocate 是改道位置声明，Quirks.DataRelocate 是
-// "它会改道"这一实证位；除此之外**不读任何别家的路径**（legacy-free-runtime）。
+// 只吃 spec,不硬编码软件名、不读别家路径(legacy-free-runtime)。解析优先级:
+//   - Quirks.SharedProfile → <root>/data/<id>(归墟 junction 改道)
+//   - Quirks.PortableProfileDir → <root>/<id>(归墟 env 改道)
+//   - Process.DataRelocate → 模板展开 %VAR% 后的路径(如 airsnip、motty 的 %APPDATA%\motty)
+//   - 仅 Quirks.DataRelocate 却没位置 → "未知"(没得量,不许演成"没有数据")
+//   - 都没声明 → ""(界面整件不实例化)
 //
-// 档位：
-//   - 没声明改道（位置为空且 Quirks 没置位）→ 留空：界面上整件不实例化；
-//   - spec 说会改道却没填位置 → "未知"（没得量，不许演成"没有数据"）；
-//   - 量得到 → "存在 · 约 X · N 个文件"；
-//   - 不存在 / 读不到 / 没数完 → "未知"：确认"没数出来"≠确认"里面没东西"。
-func dataDirText(s spec.Spec) string {
-	if s.Process.DataRelocate == "" {
+// 量得到 → "<路径> · 存在 · 约X · N个文件";知道路径但读不到/没数完 → "<路径> · 未知"
+// (读不到 ≠ 没数据,红线同口径)。
+func dataDirText(s spec.Spec, root string) string {
+	path := resolveDataDir(s, root)
+	if path == "" {
 		if s.Quirks.DataRelocate {
 			return "未知"
 		}
 		return ""
 	}
-	path, err := ledger.ResolveRoot(s.Process.DataRelocate)
-	if err != nil {
-		return "未知"
-	}
 	_, files, say, merr := measureTree(path)
 	if merr != nil {
-		// 不存在 / 读不到 / 没数完：都只说"未知"。
-		// "没数出来" ≠ 确认"里面没东西"（红线：读不到≠没装 的同一条）。
-		return "未知"
+		return path + " · 未知"
 	}
-	return fmt.Sprintf("存在 · %s · %d 个文件", say, files)
+	return fmt.Sprintf("%s · 存在 · %s · %d 个文件", path, say, files)
+}
+
+// resolveDataDir 按优先级算出这一家数据目录的绝对路径;无声明或解析失败返回空串。
+func resolveDataDir(s spec.Spec, root string) string {
+	switch {
+	case s.Quirks.SharedProfile != "":
+		return dataroot.FeatureDataDirIn(root, s.ID)
+	case s.Quirks.PortableProfileDir:
+		return filepath.Join(root, s.ID)
+	case s.Process.DataRelocate != "":
+		if p, err := ledger.ResolveRoot(s.Process.DataRelocate); err == nil {
+			return p
+		}
+	}
+	return ""
 }

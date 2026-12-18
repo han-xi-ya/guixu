@@ -307,6 +307,11 @@ func runGUI() error {
 			return fmt.Errorf("%s 数据未搬完：%w", id, err)
 		}
 	}
+	// motty 已从 junction(E 盘 bundle)改回软件默认 %APPDATA%\motty(C 盘):一次性迁回旧数据,
+	// 失败不阻断启动(下次再试,保守不覆盖)。
+	if err := migrateMottyProfile(root); err != nil {
+		fmt.Fprintln(os.Stderr, "motty 数据迁移未完成，下次启动再试：", err)
+	}
 
 	m := ui.NewModel()
 	// 内置 TaskbarTB 的落位搬家（2026-12-16 裁定）：老释放位挪进落位树。
