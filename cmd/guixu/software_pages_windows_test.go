@@ -56,7 +56,7 @@ func TestAddedSoftwarePages(t *testing.T) {
 				switch p.id {
 				case "frpc":
 					want = []string{"运行控制", "尚未选择客户端版本", "校验配置", "未运行"}
-					onVersions = []string{"版本托管", "下载并校验官方版本"}
+					onVersions = []string{"版本托管", "官方远程版本", "正在获取官方版本列表", "下载并校验官方版本"}
 				case "nanazip":
 					want = []string{"当前用户", "重新检测", "卸载"}
 					onVersions = []string{"本地安装包缓存", "官方稳定版", "正在获取官方稳定版列表"}

@@ -14,6 +14,9 @@ import (
 
 	vivaapp "github.com/vivaui/viva/app"
 	ui "github.com/vivaui/viva/ui"
+	"guixu/internal/artifact"
+	"guixu/internal/dataroot"
+	"guixu/internal/ledger"
 	"guixu/internal/spec"
 	gxui "guixu/internal/ui"
 )
@@ -21,10 +24,20 @@ import (
 // The owner cancels life on shutdown (not on navigation).
 func frpcPage(life context.Context, inv *vivaapp.Invalidator, root string) func(ui.C) {
 	store := frpcStore{filepath.Join(root, "frpc-managed")}
+	art := artifact.New()
+	art.CacheFile = dataroot.ReleasesCacheFileIn(root) // 清单落盘缓存：重启不冷拉，限流止血
+	fetch := func(ctx context.Context, a artifact.Asset, want, dst string, report func(int64, int64)) error {
+		_, err := art.FetchContext(ctx, a, want, dst, report)
+		return err
+	}
 	var versions []string
 	var tag, selected, path, msg string
 	var tab string // 右上角标签：空为控制台，否则为版本管理。
 	var op ipJob[string]
+	var list ipJob[[]frpcRelease]
+	var progress *gxui.DownloadProgress
+	var installing bool
+	var installNote string
 	var run *exec.Cmd
 	var exited chan error
 	var launching ipJob[*exec.Cmd]
@@ -37,9 +50,39 @@ func frpcPage(life context.Context, inv *vivaapp.Invalidator, root string) func(
 			msg = "读取本地版本失败"
 		}
 	}
+	loadList := func() {
+		list.start(inv.Invalidate, time.Minute, func(context.Context) ([]frpcRelease, error) {
+			rs, stale, err := art.Releases("fatedier", "frp")
+			if err != nil {
+				return nil, err
+			}
+			if stale {
+				return nil, errors.New("官方发布源不可达，请稍后重试")
+			}
+			return frpcUpstream(rs), nil
+		})
+	}
+	startInstall := func(rel frpcRelease) {
+		current := new(gxui.DownloadProgress)
+		progress, installing, installNote = current, true, ""
+		op.start(inv.Invalidate, 10*time.Minute, func(ctx context.Context) (string, error) {
+			return "", store.installAsset(ctx, rel.tag, rel.asset, rel.digest, fetch, func(n, t int64) {
+				if current.Report(n, t) {
+					inv.Invalidate()
+				}
+			})
+		})
+	}
 	return func(c ui.C) {
 		pending := op.done != nil
 		op.poll()
+		list.poll()
+		if pending && op.done == nil {
+			progress = nil
+			if installing {
+				installing, installNote = false, op.status
+			}
+		}
 		wasLaunching := launching.done != nil
 		launching.poll()
 		if wasLaunching && launching.done == nil {
@@ -72,19 +115,58 @@ func frpcPage(life context.Context, inv *vivaapp.Invalidator, root string) func(
 			if active == gxui.VersionsTab {
 				managementSection(c, "版本托管", func() {
 					ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, "官方版本标签").Bold().Grow(1)
+						ui.Text(c, "官方远程版本").Bold().Grow(1)
 						if len(versions) > 0 {
 							gxui.Badge(c, "本地 "+strconv.Itoa(len(versions))+" 个版本", gxui.BadgeNeutral)
 						}
+						if list.status != "" && gxui.Button(c.Key("reload"), "重新获取列表", gxui.ButtonInline).Ghost().Disabled(busy || list.done != nil).Clicked() {
+							loadList()
+						}
 					})
-					ui.TextField(c.Key("tag"), &tag, "官方版本标签", "v0.71.0")
+					if list.status == "" && !busy {
+						loadList() // 进标签首帧自动拉上游（幂等：在途/已完都不重发）
+					}
+					switch {
+					case list.done != nil:
+						ui.Wrap(c, "正在获取官方版本列表…").Muted()
+					case list.status == "已完成":
+						if len(list.value) == 0 {
+							ui.Wrap(c, "上游近 60 条发布里没有可托管的 Windows amd64 稳定版（需官方 SHA-256 归档）。").Muted()
+						}
+					case list.status != "":
+						ui.Wrap(c, "远程版本列表没拿到："+list.status).Color(c.Theme().Danger)
+					}
+					frpcRemoteRows(c, list.value, versions, busy || list.done != nil, startInstall)
+					if op.done != nil && progress != nil {
+						progress.View(c)
+						if gxui.Button(c.Key("cancel-dl"), "取消下载", gxui.ButtonInline).Outline().Clicked() {
+							op.cancel()
+						}
+					}
+					if installNote != "" {
+						ui.Wrap(c, "官方版本下载："+installNote).Muted()
+					}
+					ui.Divider(c).FillWidth()
+					ui.TextField(c.Key("tag"), &tag, "手输官方版本标签（列表之外的历史版本）", "v0.71.0")
 					if gxui.Button(c.Key("install"), "下载并校验官方版本", gxui.ButtonToolbar).Outline().Disabled(busy).Clicked() {
 						v := strings.TrimSpace(tag)
-						op.start(inv.Invalidate, 10*time.Minute, func(ctx context.Context) (string, error) { return "", store.install(ctx, v, nanaGet) })
+						current := new(gxui.DownloadProgress)
+						progress, installing, installNote = current, true, ""
+						op.start(inv.Invalidate, 10*time.Minute, func(ctx context.Context) (string, error) {
+							return "", store.installTag(ctx, v, nanaGet, fetch, func(n, t int64) {
+								if current.Report(n, t) {
+									inv.Invalidate()
+								}
+							})
+						})
 					}
-					for _, v := range versions {
-						if gxui.Button(c.Key(v), "选择 "+v, gxui.ButtonInline).Outline().Disabled(busy || selected == v).Clicked() {
-							selected = v
+					if len(versions) > 0 {
+						ui.Divider(c).FillWidth()
+						ui.Text(c, "选择本地版本").Bold()
+						for _, v := range versions {
+							if gxui.Button(c.Key(v), "选择 "+v, gxui.ButtonInline).Outline().Disabled(busy || selected == v).Clicked() {
+								selected = v
+							}
 						}
 					}
 				})
@@ -144,6 +226,38 @@ func frpcPage(life context.Context, inv *vivaapp.Invalidator, root string) func(
 						ui.Wrap(c, msg)
 					}
 				})
+			}
+		})
+	}
+}
+
+// frpcRemoteRows 画远程官方版本行：已装的给「已在本地」徽标，未装的给「下载并校验」；
+// rows 已由上游闸筛好排好（frpcUpstream），这里只管上屏。busy 含在途列表/在途下载。
+func frpcRemoteRows(c ui.C, rows []frpcRelease, versions []string, busy bool, download func(frpcRelease)) {
+	for i, rel := range rows {
+		if i >= frpcRemoteShown {
+			ui.Wrap(c, fmt.Sprintf("仅列最近 %d 条稳定版；更早版本可在下方手输标签安装。", frpcRemoteShown)).Muted().FontSize(12)
+			break
+		}
+		row := c.Key("remote-" + rel.tag)
+		installed := false
+		for _, v := range versions {
+			if v == rel.tag {
+				installed = true
+				break
+			}
+		}
+		ui.Row(row).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+			ui.Text(row, rel.tag).Bold()
+			if rel.date != "" {
+				ui.Text(row, rel.date).Muted().FontSize(12)
+			}
+			ui.Text(row, ledger.SizeText(rel.size)).Muted().FontSize(12)
+			ui.Spacer(row).Grow(1)
+			if installed {
+				gxui.Badge(row, "已在本地", gxui.BadgeNeutral)
+			} else if gxui.Button(row.Key("dl"), "下载并校验", gxui.ButtonInline).Outline().Disabled(busy).Clicked() {
+				download(rel)
 			}
 		})
 	}
