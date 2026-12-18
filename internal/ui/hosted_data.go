@@ -22,11 +22,11 @@ func (m *Model) SetHostedDataDir(fn func(id string) string) { m.hostedDataDir = 
 // 界面不认识具体软件）。rel 为相对数据根、斜杠分隔的路径；返回空串表示无说明。
 func (m *Model) SetHostedDataDescribe(fn func(id, rel string) string) { m.hostedDataDescribe = fn }
 
-// hostedDataDirTab 画一家托管软件的数据目录树，样式对齐「设置→存储」目录树：
+// hostedDataDirTab 画一家托管软件的数据目录树，样式对齐「设置→存储」并做了列对齐优化：
 //
-//	├─/└─ 连线、chip 体量、可展开；顶层文件直接列出、子目录默认收起；每条目带用途说明。
+//	├─/└─ 连线；目录=强调 chip、文件=等宽名；用途居中；体量与动作右对齐；行悬停底色。
 //
-// 根路径由装配层注入（m.hostedDataDir），打开走 m.OnOpenHostedDir，复制走剪贴板。
+// 顶层文件直接列出、子目录默认收起；打开走 m.OnOpenHostedDir，复制走剪贴板。
 func (m *Model) hostedDataDirTab(c ui.C, id, dir string) {
 	if m.hostedDataExpanded == nil {
 		m.hostedDataExpanded = map[string]bool{}
@@ -34,9 +34,10 @@ func (m *Model) hostedDataDirTab(c ui.C, id, dir string) {
 	bytes, files := dirSizeFiles(dir)
 	panelCard(c.Key("data-head")).Children(func() {
 		ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-			ui.Text(c, dir).Mono().Grow(1).Ellipsis()
+			ui.Text(c, "数据目录").FontSize(c.Theme().Metrics.ScaledText(17)).Bold()
+			ui.Spacer(c).Grow(1)
 			if m.OnOpenHostedDir != nil {
-				if button(c.Key("data-open"), "打开", buttonInline).Outline().Clicked() {
+				if button(c.Key("data-open"), "打开目录", buttonInline).Outline().Clicked() {
 					m.hostedDataNote = actionResult(m.OnOpenHostedDir(dir), "已请求打开该目录")
 				}
 			}
@@ -45,11 +46,12 @@ func (m *Model) hostedDataDirTab(c ui.C, id, dir string) {
 			}
 		})
 		ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-			if files == 0 {
-				ui.Text(c, "目录为空，或尚未生成（启动过该软件后再看）").Muted().FontSize(c.Theme().Metrics.ScaledText(font12))
-			} else {
+			ui.Text(c, dir).Mono().Grow(1).Ellipsis()
+			if files > 0 {
 				chip(c, humanBytes(bytes), false)
 				chip(c, fmt.Sprintf("%d 个文件", files), false)
+			} else {
+				ui.Text(c, "目录为空，或尚未生成（启动过该软件后再看）").Muted().FontSize(c.Theme().Metrics.ScaledText(font12))
 			}
 		})
 		if m.hostedDataNote != "" {
@@ -64,8 +66,8 @@ func (m *Model) hostedDataDirTab(c ui.C, id, dir string) {
 	m.hostedDataTree(c, id, dir, dir, entries, 0)
 }
 
-// hostedDataTree 递归一层：目录行可展开（默认收起）、文件行直接列出；都用 ├─/└─ 连线，
-// 每行带用途说明与打开/复制动作。目录排在文件前面。
+// hostedDataTree 递归一层：目录行可展开（默认收起）、文件行直接列出；目录排前、文件随后，
+// 都用 ├─/└─ 连线，每行带用途说明与右对齐的体量/动作。
 func (m *Model) hostedDataTree(c ui.C, id, root, dir string, entries []fs.DirEntry, depth int) {
 	var dirs, files []fs.DirEntry
 	for _, e := range entries {
@@ -96,14 +98,30 @@ func (m *Model) hostedDataTree(c ui.C, id, root, dir string, entries []fs.DirEnt
 			branch += "├─"
 		}
 		if e.IsDir() {
-			m.hostedDataDirRow(c, id, root, full, branch, purpose, depth)
+			dbytes, dcount := dirSizeFiles(full)
+			expanded := m.hostedDataExpanded[full]
+			m.hostedDataRow(c, branch, e.Name()+"\\", purpose, true, dbytes, dcount, func() {
+				if button(c.Key("dxp:"+full), expandLabel(expanded), buttonInline).Ghost().Clicked() {
+					m.hostedDataExpanded[full] = !expanded
+				}
+				if m.OnOpenHostedDir != nil && button(c.Key("dop:"+full), "打开", buttonInline).Ghost().Clicked() {
+					m.hostedDataNote = actionResult(m.OnOpenHostedDir(full), "已请求打开该目录")
+				}
+				if button(c.Key("dcp:"+full), "复制", buttonInline).Ghost().Clicked() {
+					m.hostedDataNote = actionResult(ui.SetClipboardText(full), "路径已复制")
+				}
+			})
+			if expanded {
+				if sub, err := os.ReadDir(full); err == nil {
+					m.hostedDataTree(c, id, root, full, sub, depth+1)
+				}
+			}
 		} else {
 			var sz int64
 			if info, err := e.Info(); err == nil {
 				sz = info.Size()
 			}
-			row := StorageTreeRow{Branch: branch, Name: e.Name(), Purpose: purpose, Bytes: sz, Files: 1, Measured: true}
-			row.Draw(c, func() {
+			m.hostedDataRow(c, branch, e.Name(), purpose, false, sz, 1, func() {
 				if button(c.Key("fcp:"+full), "复制路径", buttonInline).Ghost().Clicked() {
 					m.hostedDataNote = actionResult(ui.SetClipboardText(full), "路径已复制")
 				}
@@ -112,27 +130,33 @@ func (m *Model) hostedDataTree(c ui.C, id, root, dir string, entries []fs.DirEnt
 	}
 }
 
-func (m *Model) hostedDataDirRow(c ui.C, id, root, full, branch, purpose string, depth int) {
-	bytes, count := dirSizeFiles(full)
-	expanded := m.hostedDataExpanded[full]
-	name := filepath.Base(full) + "\\"
-	row := StorageTreeRow{Branch: branch, Name: name, Purpose: purpose, Bytes: bytes, Files: int64(count), Measured: count > 0}
-	row.Draw(c, func() {
-		if button(c.Key("dxp:"+full), expandLabel(expanded), buttonInline).Ghost().Clicked() {
-			m.hostedDataExpanded[full] = !expanded
+// hostedDataRow 一行：连线 + 名（目录强调 chip / 文件等宽）+ 用途（占位撑开）+ 体量 + 动作（右对齐）。
+func (m *Model) hostedDataRow(c ui.C, branch, name, purpose string, isDir bool, bytes int64, files int, actions func()) {
+	tk := tokensFor(*c.Theme())
+	row := ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).PadY(2)
+	row = row.Hover(ui.Look{}.Background(tk.RowHover))
+	row.Children(func() {
+		ui.Text(c, branch).Muted()
+		if isDir {
+			chip(c, name, true)
+		} else {
+			ui.Text(c, name).Mono().Color(tk.RowText).Ellipsis()
 		}
-		if m.OnOpenHostedDir != nil && button(c.Key("dop:"+full), "打开", buttonInline).Ghost().Clicked() {
-			m.hostedDataNote = actionResult(m.OnOpenHostedDir(full), "已请求打开该目录")
+		if purpose != "" {
+			ui.Text(c, purpose).Muted().FontSize(c.Theme().Metrics.ScaledText(font12)).Grow(1).Ellipsis()
+		} else {
+			ui.Spacer(c).Grow(1)
 		}
-		if button(c.Key("dcp:"+full), "复制", buttonInline).Ghost().Clicked() {
-			m.hostedDataNote = actionResult(ui.SetClipboardText(full), "路径已复制")
+		if isDir {
+			chip(c, humanBytes(bytes), false)
+			if files > 0 {
+				chip(c, fmt.Sprintf("%d 个文件", files), false)
+			}
+		} else {
+			ui.Text(c, humanBytes(bytes)).Muted().FontSize(c.Theme().Metrics.ScaledText(font12))
 		}
+		actions()
 	})
-	if expanded {
-		if sub, err := os.ReadDir(full); err == nil {
-			m.hostedDataTree(c, id, root, full, sub, depth+1)
-		}
-	}
 }
 
 func expandLabel(open bool) string {
