@@ -25,9 +25,6 @@ const frpcAssetPattern = "frp_*_windows_amd64.zip"
 // frpcMaxArchive 是压缩包体量的合理上限（实测十几 MiB；超限即清单异常）。
 const frpcMaxArchive = 256 << 20
 
-// frpcRemoteShown 是远程表列出的条数上限（上游取 60 条，屏面先列最近这些；更早的手输标签装）。
-const frpcRemoteShown = 15
-
 type frpcStore struct{ root string }
 
 // frpcGet 只取官方清单（api.github.com）；镜像永远拿不到判卷标准。

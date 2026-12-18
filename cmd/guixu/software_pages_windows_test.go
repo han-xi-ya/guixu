@@ -55,8 +55,8 @@ func TestAddedSoftwarePages(t *testing.T) {
 				want, onVersions := []string{"本地应用", "重新检测"}, []string{"上游发布", "官方发布页"}
 				switch p.id {
 				case "frpc":
-					want = []string{"运行控制", "尚未选择客户端版本", "校验配置", "未运行"}
-					onVersions = []string{"版本托管", "官方远程版本", "正在获取官方版本列表", "下载并校验官方版本"}
+					want = []string{"穿透项目", "项目列表", "新建项目", "从本机 TOML 导入"}
+					onVersions = []string{"版本托管", "远程可用版本", "正在获取版本…", "手输标签兜底", "下载并校验官方版本"}
 				case "nanazip":
 					want = []string{"当前用户", "重新检测", "卸载"}
 					onVersions = []string{"本地安装包缓存", "官方稳定版", "正在获取官方稳定版列表"}

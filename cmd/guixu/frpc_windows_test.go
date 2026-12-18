@@ -5,15 +5,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 	"guixu/internal/artifact"
@@ -125,20 +126,174 @@ func TestFrpcUpstreamList(t *testing.T) {
 	}
 }
 
-// TestFrpcRemoteRowsView 用假行验远程表上屏制式：已装给徽标不给按钮、
-// 未装给「下载并校验」，点击回调收到的是那一行的版本。
-func TestFrpcRemoteRowsView(t *testing.T) {
-	rows := []frpcRelease{
-		{tag: "v0.10.0", date: "2026-01-02", size: 20 << 20},
-		{tag: "v0.9.3", date: "2025-12-30", size: 19 << 20},
+// TestFrpcVersionRows 验装配层换算：统一版本表制式的一行映射——归一版本号、
+// 官方摘要档、已装/已选/在跑三态、体积实况，组件拿到的全是算好的字。
+func TestFrpcVersionRows(t *testing.T) {
+	store := frpcStore{filepath.Join(t.TempDir(), "versions")}
+	newest := frpcRelease{tag: "v0.10.0", date: "2026-01-02", size: 20 << 20,
+		asset: artifact.Asset{Name: "frp_0.10.0_windows_amd64.zip"}, digest: strings.Repeat("a", 64)}
+	older := newest
+	older.tag, older.asset.Name = "v0.9.3", "frp_0.9.3_windows_amd64.zip"
+	for _, tag := range []string{"v0.10.0", "v0.9.3"} {
+		dir := filepath.Join(store.root, tag)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "frpc.exe"), []byte("inert"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var got string
+	rows := frpcVersionRows([]frpcRelease{newest, older}, []string{"v0.10.0", "v0.9.3"}, "v0.10.0", map[string]bool{"v0.10.0": true}, store)
+	if len(rows) != 2 {
+		t.Fatalf("行数不符：%+v", rows)
+	}
+	r := rows[0]
+	if r.Version != "0.10.0" || r.Tag != "v0.10.0" || !r.Installed || !r.Active || !r.Running {
+		t.Fatalf("已装/已选/在跑映射不符：%+v", r)
+	}
+	if r.SizeText != "20.00 MiB" || r.DigestText != "官方摘要" || r.DigestHex == "" || r.ArchText != "x64" || r.FormText != "zip" || r.Published != "2026-01-02" {
+		t.Fatalf("文字档不符：%+v", r)
+	}
+	if r.ReleaseURL != "https://github.com/fatedier/frp/releases/tag/v0.10.0" || r.InstallSizeText != "5 B" {
+		t.Fatalf("发布链接/占用档不符：%+v", r)
+	}
+	if !rows[1].Installed || rows[1].Active || rows[1].Running {
+		t.Fatalf("未选行被连带点亮：%+v", rows[1])
+	}
+}
+
+// TestFrpcTemplateConfig 钉住配置自家位置：默认路径在数据根 data/frpc 下
+// （不预设 C 盘）；模板只在缺席时生成，已有配置一个字节不碰；生成的文件过校验闸。
+func TestFrpcTemplateConfig(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "guixudata")
+	p := frpcDefaultConfig(root)
+	if !strings.HasPrefix(p, root) || filepath.VolumeName(p) != filepath.VolumeName(root) {
+		t.Fatalf("默认配置必须落在数据根内：%s", p)
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("默认位置不该凭空有配置")
+	}
+	if err := frpcWriteTemplate(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := frpcConfig(p); err != nil || got != p {
+		t.Fatalf("生成的模板过不了校验闸：%v %v", got, err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil || !strings.Contains(string(b), "serverAddr") {
+		t.Fatalf("模板内容不符：%q %v", b, err)
+	}
+	// 已有配置绝不覆盖。
+	if err := os.WriteFile(p, []byte("serverAddr = \"mine\""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := frpcWriteTemplate(p); err == nil {
+		t.Fatal("覆盖了既有配置")
+	}
+	b, _ = os.ReadFile(p)
+	if string(b) != `serverAddr = "mine"` {
+		t.Fatalf("既有配置被改动：%q", b)
+	}
+}
+
+// TestFrpcDocgen 覆盖生成→解析回环与旧格式导入、校验闸。
+func TestFrpcDocgen(t *testing.T) {
+	p := frpcProject{ID: "p1", Name: "家里", Version: "v0.72.1", Server: frpcServer{
+		Addr: "frp.example.com", Port: 7000, Token: "s3cret", Protocol: "kcp", TLS: true, Encrypt: true, LogLevel: "debug",
+	}, Proxies: []frpcProxy{
+		{Name: "ssh", Type: "tcp", LocalPort: 22, RemotePort: 6022},
+		{Name: "web", Type: "http", LocalPort: 8080, Subdomain: "demo", Domains: "a.com, b.com"},
+		{Name: "visit", Type: "xtcp", Visitor: true, ServerName: "peer", BindPort: 6000},
+	}}
+	body, err := frpcGenerateTOML(&p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`serverAddr = 'frp.example.com'`, `serverPort = 7000`, `token = 's3cret'`, `protocol = 'kcp'`, `[[proxies]]`, `remotePort = 6022`, `[[visitors]]`, `serverName = 'peer'`, `useEncryption = true`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("生成缺 %q：\n%s", want, body)
+		}
+	}
+	back, err := frpcParseTOML(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Server.Addr != p.Server.Addr || back.Server.Token != p.Server.Token || back.Server.Encrypt != true {
+		t.Fatalf("回环丢字段：%+v", back.Server)
+	}
+	if len(back.Proxies) != 3 {
+		t.Fatalf("回环规则数不符：%+v", back.Proxies)
+	}
+	if back.Proxies[1].Domains != "a.com, b.com" || !back.Proxies[2].Visitor || back.Proxies[2].BindPort != 6000 {
+		t.Fatalf("回环细节不符：%+v", back.Proxies)
+	}
+	// 旧格式 [common] + snake_case 也能读回。
+	legacy := "[common]\nserver_addr = 'old.example.com'\nserver_port = 7000\ntoken = 'tk'\ntls_enable = true\n\n[[proxies]]\nname = 'p'\ntype = 'tcp'\nlocal_port = 3389\nremote_port = 33890\n"
+	lp, err := frpcParseTOML(legacy)
+	if err != nil || lp.Server.Addr != "old.example.com" || lp.Server.TLS != true || len(lp.Proxies) != 1 || lp.Proxies[0].RemotePort != 33890 {
+		t.Fatalf("旧格式解析不符：%+v %v", lp, err)
+	}
+	// 校验闸：坏端口、重名、访客端类型、tcp 缺远程端口。
+	bad := []func(*frpcProject){
+		func(q *frpcProject) { q.Server.Port = 70000 },
+		func(q *frpcProject) { q.Proxies[0].Name = "web" },
+		func(q *frpcProject) { q.Proxies[2].Type = "tcp" },
+		func(q *frpcProject) { q.Proxies[0].RemotePort = 0 },
+	}
+	for i, mutate := range bad {
+		q := p
+		q.Proxies = append([]frpcProxy(nil), p.Proxies...)
+		mutate(&q)
+		if _, err := frpcGenerateTOML(&q); err == nil {
+			t.Fatalf("第 %d 种坏配置没被拦", i)
+		}
+	}
+}
+
+// TestFrpcProjectStore 覆盖严格档：不存在=空库；损坏=驻留拒写；好档往返。
+func TestFrpcProjectStore(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "data", "frpc", "projects.json")
+	db := openFrpcProjects(file)
+	if db.loadErr != nil || len(db.projects) != 0 {
+		t.Fatalf("不存在应视为空库：%v %+v", db.loadErr, db.projects)
+	}
+	db.projects = append(db.projects, frpcProject{ID: newFrpcID(), Name: "家里", Server: frpcServer{Addr: "a", Port: 7000}})
+	if err := db.save(); err != nil {
+		t.Fatal(err)
+	}
+	again := openFrpcProjects(file)
+	if again.loadErr != nil || len(again.projects) != 1 || again.projects[0].Name != "家里" {
+		t.Fatalf("往返不符：%v %+v", again.loadErr, again.projects)
+	}
+	if err := os.WriteFile(file, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corrupt := openFrpcProjects(file)
+	if corrupt.loadErr == nil {
+		t.Fatal("损坏档必须报错驻留")
+	}
+	if err := corrupt.save(); err == nil {
+		t.Fatal("损坏态必须拒写（防以空库覆盖）")
+	}
+	if raw, _ := os.ReadFile(file); string(raw) != "{broken" {
+		t.Fatal("拒写必须原样保留损坏文件")
+	}
+}
+
+// TestFrpcPageShowsInstalledFirstFrame 钉死这次回归：已下载的版本在页面首帧
+// 就该出现在本地计数里，不许等任何在途动作完成才可见。
+func TestFrpcPageShowsInstalledFirstFrame(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "frpc-managed", "v0.72.1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "frpc.exe"), []byte("inert"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	inv := new(app.Invalidator)
-	view := func(c ui.C) {
-		frpcRemoteRows(c, rows, []string{"v0.9.3"}, false, func(rel frpcRelease) { got = rel.tag })
-	}
-	p := ui.NewPage(ui.PageConfig{Invalidator: inv, View: view})
-	s, err := headless.Open(ui.Configure(p, app.Config{Width: 400, Height: 300}), nil, headless.Options{})
+	p := ui.NewPage(ui.PageConfig{Invalidator: inv, View: frpcPage(t.Context(), inv, root)})
+	s, err := headless.Open(ui.Configure(p, app.Config{Width: 840, Height: 700}), nil, headless.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,34 +302,56 @@ func TestFrpcRemoteRowsView(t *testing.T) {
 	if err := d.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	f := d.Snapshot()
-	var words []string
-	for _, l := range f.Labels {
-		words = append(words, l.Value)
-	}
-	joined := strings.Join(words, "\n")
-	for _, want := range []string{"v0.10.0", "2026-01-02", "20.00 MiB", "已在本地"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("远程行缺少 %s：%v", want, words)
+	for _, h := range d.Snapshot().Hits {
+		if h.Label == "版本管理" {
+			if err := d.Click(h.Bounds.X+h.Bounds.Width/2, h.Bounds.Y+h.Bounds.Height/2); err != nil {
+				t.Fatal(err)
+			}
+			break
 		}
-	}
-	var dl []gfx.Hit
-	for _, h := range f.Hits {
-		if h.Label == "下载并校验" {
-			dl = append(dl, h)
-		}
-	}
-	if len(dl) != 1 {
-		t.Fatalf("只有未装的一行该有下载按钮：%v", dl)
-	}
-	if err := d.Click(dl[0].Bounds.X+dl[0].Bounds.Width/2, dl[0].Bounds.Y+dl[0].Bounds.Height/2); err != nil {
-		t.Fatal(err)
 	}
 	if err := d.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	if got != "v0.10.0" {
-		t.Fatalf("按钮回调拿错了行：%s", got)
+	var joined string
+	for _, l := range d.Snapshot().Labels {
+		joined += l.Value + "\n"
+	}
+	if !strings.Contains(joined, "本地 1 个版本") {
+		t.Fatalf("首帧切到版本管理就该见本地版本：%v", joined)
+	}
+}
+
+// TestFrpcDraftRoundTrip 覆盖草稿换算：往返不丢字段、坏端口拦截、
+// 版本候选含已绑但本地被删的档。
+func TestFrpcDraftRoundTrip(t *testing.T) {
+	p := frpcProject{ID: "p1", Name: "家里", Version: "v0.72.1", Server: frpcServer{
+		Addr: "a.example.com", Port: 7000, Token: "tk", Protocol: "kcp", TLS: true, Encrypt: true, LogLevel: "debug",
+	}, Proxies: []frpcProxy{
+		{Name: "ssh", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 6022},
+		{Name: "v1", Type: "xtcp", Visitor: true, ServerName: "peer", BindAddr: "127.0.0.1", BindPort: 6000},
+	}}
+	d := draftFrom(p)
+	back, err := d.toProject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Name != p.Name || back.Version != p.Version || back.Server.Port != 7000 || back.Server.Protocol != "kcp" || !back.Server.TLS || !back.Server.Encrypt {
+		t.Fatalf("服务端往返不符：%+v", back)
+	}
+	if len(back.Proxies) != 2 || back.Proxies[0].RemotePort != 6022 || !back.Proxies[1].Visitor || back.Proxies[1].BindPort != 6000 {
+		t.Fatalf("规则往返不符：%+v", back.Proxies)
+	}
+	d.port = "70000"
+	if _, err := d.toProject(); err == nil {
+		t.Fatal("坏端口没拦")
+	}
+	items := frpcVersionItems([]string{"v0.72.0"}, "v0.72.1")
+	if len(items) != 3 || items[0] != "" || items[2] != "v0.72.1" {
+		t.Fatalf("版本候选必须含空档与已绑档：%v", items)
+	}
+	if items := frpcVersionItems([]string{"v0.72.1"}, "v0.72.1"); len(items) != 2 {
+		t.Fatalf("已装档不得重复：%v", items)
 	}
 }
 
@@ -235,18 +412,54 @@ func TestFrpcConfigOffline(t *testing.T) {
 	if err := frpcVerify(context.Background(), exe, p); err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := frpcStart(context.Background(), context.Background(), exe, p)
-	if err != nil {
+	m := newFrpcManager(func() {})
+	settle := func(id string) frpcSnap {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			s := m.Snapshot(id)
+			if s.State == "stopped" || s.State == "failed" {
+				return s
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("实例 %s 未收敛：%+v", id, s)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if _, err := frpcLaunch(context.Background(), m, "p1", exe, p, "家里", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err = cmd.Wait(); err != nil {
-		t.Fatal("offline manual launch failed:", err)
+	if s := settle("p1"); s.State != "stopped" || s.Exit != 0 {
+		t.Fatalf("正常退出应收敛为 stopped/0：%+v", s)
 	}
+	// 校验不过：进程一个都不许起。
 	t.Setenv("GUIXU_TEST_FRPC_PATH", "")
 	if err := frpcVerify(context.Background(), exe, p); err == nil || strings.Contains(err.Error(), "fixture-sensitive-value") {
 		t.Fatal("verification failure not sanitized")
 	}
-	if cmd, err := frpcStart(context.Background(), context.Background(), exe, p); cmd != nil || err == nil {
+	if _, err := frpcLaunch(context.Background(), m, "p2", exe, p, "坏档", ""); err == nil {
 		t.Fatal("launched after validation failure")
 	}
+	if s := m.Snapshot("p2"); s.State != "stopped" {
+		t.Fatalf("校验失败不得留下实例：%+v", s)
+	}
+	// 绕过 launch 直接起（fixture 走 else 分支：吐敏感串后退出码 1）：
+	// 日志必须脱敏，状态必须落 failed。
+	other := filepath.Join(t.TempDir(), "other.toml")
+	if err := os.WriteFile(other, []byte("# fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start("p3", exe, other, []string{"fixture-sensitive-value"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := settle("p3"); s.State != "failed" || s.Exit != 1 {
+		t.Fatalf("异常退出应收敛为 failed/1：%+v", s)
+	}
+	joined := strings.Join(m.Logs("p3", 20), "\n")
+	if !strings.Contains(joined, "***") || strings.Contains(joined, "fixture-sensitive-value") {
+		t.Fatalf("日志未脱敏：%q", joined)
+	}
+	// StopAll 幂等：全部收敛后调用不炸。
+	m.StopAll()
 }
