@@ -8,11 +8,14 @@ import (
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"guixu/internal/platform/windows/procguard"
 )
 
 func TestReleaseFixture(t *testing.T) {
@@ -247,6 +250,68 @@ func TestReleaseSkipConfirmWhenPrefOff(t *testing.T) {
 	}
 	if err := cmd.Wait(); err == nil || ctx.Err() != nil {
 		t.Fatalf("expected fixture termination: %v", err)
+	}
+}
+
+// TestReleaseSortAndCounts 覆盖「可结束排最前」与分类计数口径：
+// 组内保持原端口序；UDP 与 TCP LISTEN 计监听，其余 TCP 连接态计使用中。
+func TestReleaseSortAndCounts(t *testing.T) {
+	rows := []releaseRow{
+		{releaseEndpoint: releaseEndpoint{protocol: "TCP", local: netip.MustParseAddrPort("127.0.0.1:53"), state: 2, pid: 4}, denied: "系统关键进程，永久拒杀"},
+		{releaseEndpoint: releaseEndpoint{protocol: "UDP", local: netip.MustParseAddrPort("0.0.0.0:5355"), pid: 6}},
+		{releaseEndpoint: releaseEndpoint{protocol: "TCP", local: netip.MustParseAddrPort("127.0.0.1:445"), state: 2, pid: 4}, denied: "系统关键进程，永久拒杀"},
+		{releaseEndpoint: releaseEndpoint{protocol: "TCP", local: netip.MustParseAddrPort("127.0.0.1:8080"), state: 5, pid: 7}, id: procguard.Identity{Path: `C:\dev\app.exe`}},
+	}
+	sortReleasableFirst(rows)
+	if rows[0].pid != 6 || rows[1].pid != 7 {
+		t.Fatalf("可释放的记录没有排到最前：%d %d", rows[0].pid, rows[1].pid)
+	}
+	if rows[2].local.Port() != 53 || rows[3].local.Port() != 445 {
+		t.Fatal("只读组内丢失原有端口序")
+	}
+	if st := countRelease(rows); st != (releaseCounts{total: 4, free: 2, readOnly: 2, listen: 3, active: 1}) {
+		t.Fatalf("分类计数不符：%+v", st)
+	}
+}
+
+// TestReleaseListOrderAndStats 无头验证页面：可结束的进程排在只读记录上方，
+// 统计条按当前结果如实计数。
+func TestReleaseListOrderAndStats(t *testing.T) {
+	rows := []releaseRow{
+		{releaseEndpoint: releaseEndpoint{protocol: "TCP", local: netip.MustParseAddrPort("127.0.0.1:53"), state: 2, pid: 4}, denied: "系统关键进程，永久拒杀"},
+		{releaseEndpoint: releaseEndpoint{protocol: "TCP", local: netip.MustParseAddrPort("127.0.0.1:8080"), state: 2, pid: 4242}, id: procguard.Identity{Path: `C:\dev\app.exe`}},
+		{releaseEndpoint: releaseEndpoint{protocol: "TCP", local: netip.MustParseAddrPort("127.0.0.1:3389"), state: 5, pid: 4}, denied: "系统关键进程，永久拒杀"},
+	}
+	query := func(uint16) ([]releaseRow, error) { return rows, nil }
+	inv := new(app.Invalidator)
+	p := ui.NewPage(ui.PageConfig{Invalidator: inv, View: portReleaseView(inv, query, nil)})
+	s, err := headless.Open(ui.Configure(p, app.Config{Width: 520, Height: 1000}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d := s.Driver()
+	if !waitForLabel(t, d, "可释放 1") {
+		t.Fatal("统计条缺少可释放计数")
+	}
+	for _, want := range []string{"只读 2", "监听 2", "使用中 1"} {
+		if !waitForLabel(t, d, want) {
+			t.Fatalf("统计条缺少：%s", want)
+		}
+	}
+	killY, readY := float32(-1), float32(-1)
+	for _, h := range d.Snapshot().Hits {
+		if h.Label == "结束进程…" {
+			killY = h.Bounds.Y
+		}
+	}
+	for _, l := range d.Snapshot().Labels {
+		if l.Value == "只读" && (readY < 0 || l.Bounds.Y < readY) {
+			readY = l.Bounds.Y
+		}
+	}
+	if killY < 0 || readY < 0 || killY >= readY {
+		t.Fatalf("可结束的进程没有排在只读记录上方：结束进程 y=%v，首个只读 y=%v", killY, readY)
 	}
 }
 

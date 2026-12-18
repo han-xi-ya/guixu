@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +50,40 @@ func releaseStarted(r releaseRow) string {
 		return "未获取"
 	}
 	return t.Local().Format("2006-01-02 15:04")
+}
+
+// releaseKills 判定该记录能否走「结束进程」闸——与 action() 画「只读」还是画按钮同口径。
+func releaseKills(r releaseRow) bool { return r.denied == "" }
+
+// sortReleasableFirst 把可结束的进程排到列表最前，只读记录压后；组内保持原有端口序。
+func sortReleasableFirst(rows []releaseRow) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		return releaseKills(rows[i]) && !releaseKills(rows[j])
+	})
+}
+
+// releaseCounts 是端口查询结果的分类计数（本页口径）。
+type releaseCounts struct {
+	total, free, readOnly, listen, active int
+}
+
+// countRelease 统计：可释放 / 只读 / 监听（TCP LISTEN 与 UDP 已绑定）/ 使用中（其余 TCP 连接态）。
+func countRelease(rows []releaseRow) releaseCounts {
+	var s releaseCounts
+	for _, r := range rows {
+		s.total++
+		if releaseKills(r) {
+			s.free++
+		} else {
+			s.readOnly++
+		}
+		if r.protocol == "UDP" || r.state == 2 {
+			s.listen++
+		} else {
+			s.active++
+		}
+	}
+	return s
 }
 
 // quickPorts 与 旧实现PortKillView QUICK_PORTS 同档：常用开发端口一键查。
@@ -105,6 +140,7 @@ func portReleaseView(inv *app.Invalidator, query func(uint16) ([]releaseRow, err
 			if err != nil {
 				msg += " 读取失败：" + err.Error()
 			} else {
+				sortReleasableFirst(r) // 能结束的排最前，只读压后
 				msg += fmt.Sprintf(" 共 %d 条", len(r))
 			}
 			done <- result{rows: r, status: strings.TrimSpace(msg)}
@@ -233,6 +269,15 @@ func portReleaseView(inv *app.Invalidator, query func(uint16) ([]releaseRow, err
 					}
 					return
 				}
+				st := countRelease(rows)
+				ui.Flow(c.Key("port-stats")).FillWidth().Gap(10).Items(ui.Center).PadY(4).Children(func() {
+					ui.Text(c, fmt.Sprintf("可释放 %d", st.free)).Bold().Color(c.Theme().Primary)
+					ui.Text(c, fmt.Sprintf("只读 %d", st.readOnly)).Muted()
+					ui.Text(c, fmt.Sprintf("监听 %d", st.listen))
+					if st.active > 0 {
+						ui.Text(c, fmt.Sprintf("使用中 %d", st.active))
+					}
+				})
 				if wide {
 					ui.Row(c.Key("port-head")).FillWidth().Gap(10).Pad(8).Background(c.Theme().Muted).Children(func() {
 						ui.Text(c, "协议").Width(44).Muted()
