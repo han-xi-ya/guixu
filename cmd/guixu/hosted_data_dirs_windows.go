@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 
 	"guixu/internal/dataroot"
@@ -261,7 +262,8 @@ var airsnipDataDesc = map[string]string{
 	"config.toml": "截图工具配置",
 }
 
-// hostedDataDescribe 按 id 选表返回条目用途；Motty 崩溃日志给通用说明。
+// hostedDataDescribe 按 id 选表返回条目用途；精确表未命中时按扩展名/目录名给通用简介，
+// 保证每个目录、每个文件都有一句话说明（不硬凑，宁可通用也不留空）。
 func hostedDataDescribe(id, rel string) string {
 	var m map[string]string
 	switch id {
@@ -295,14 +297,101 @@ func hostedDataDescribe(id, rel string) string {
 		m = crossdeskDataDesc
 	case spec.AppIPhoneMirror:
 		m = iphoneMirrorDataDesc
-	default:
-		return ""
 	}
-	if d, ok := m[rel]; ok {
-		return d
+	if m != nil {
+		if d, ok := m[rel]; ok {
+			return d
+		}
 	}
 	if id == spec.AppMotty && strings.HasPrefix(rel, "logs/crash-") {
 		return "崩溃日志"
+	}
+	return genericDataDescribe(rel)
+}
+
+// dirHints：常见目录名 → 用途（无扩展名的条目多半是目录）。
+var dirHints = map[string]string{
+	"logs": "日志目录", "log": "日志目录", "cache": "缓存", "data": "数据目录", "config": "配置目录",
+	"plugins": "插件", "plugin-data": "插件数据", "plugin-settings": "插件设置", "agents": "智能体定义",
+	"agent-requests": "智能体请求", "projects": "项目记录", "schedules": "定时任务", "worktrees": "工作树",
+	"history": "历史记录", "temp": "临时文件", "profiles": "订阅/配置集", "providers": "规则与代理集",
+	"scripts": "脚本", "mitm": "中间人模块", "drivers": "驱动", "driver-kit": "驱动套件", "models": "模型",
+	"backups": "备份", "icons": "图标", "native": "内嵌原生库", "lang": "语言包", "platform-tools": "adb 平台工具",
+	"trusted-devices": "可信设备", "identity": "身份", "update": "更新缓存", "updates": "更新缓存",
+	"bin-usage": "回收站记录", "thumbs": "缩略图缓存", "index": "索引", "lsp": "语言服务器数据",
+	"tools": "工具链", "scratches": "临时草稿", "automations": "自动化", "consoles": "控制台", "mcp": "MCP 数据",
+	"creations": "创作内容", "uploads": "上传内容", "loops": "循环任务", "desktop-attachments": "桌面附件",
+	"paseo-attachments": "附件", "terminal-worker": "终端工作进程", "runtime": "运行时状态", "state": "状态",
+	"sessions": "会话", "components": "组件", "packages": "驱动包", "operations": "驱动操作记录",
+	"local storage": "界面本地存储", "session storage": "界面会话存储", "code cache": "代码缓存",
+	"gpucache": "GPU 缓存", "ebwebview": "WebView2 缓存", "network": "网络状态缓存",
+	"blob_storage": "临时二进制存储", "dictionaries": "词典", "shared dictionary": "共享词典",
+	"gradle": "Gradle 构建缓存", "creation": "创作内容",
+}
+
+// genericDataDescribe 按目录名或扩展名推断用途，兜底让每条都有简介。
+func genericDataDescribe(rel string) string {
+	base := rel
+	if i := strings.LastIndex(rel, "/"); i >= 0 {
+		base = rel[i+1:]
+	}
+	lower := strings.ToLower(base)
+	if d, ok := dirHints[lower]; ok {
+		return d
+	}
+	if strings.Contains(lower, ".db-shm") {
+		return "SQLite 共享内存"
+	}
+	if strings.Contains(lower, ".db-wal") {
+		return "SQLite 预写日志"
+	}
+	if strings.Contains(lower, "crash") {
+		return "崩溃日志 / 转储"
+	}
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".db", ".sqlite", ".sqlite3":
+		return "数据库文件（SQLite）"
+	case ".json":
+		return "配置 / 数据（JSON）"
+	case ".toml":
+		return "配置文件（TOML）"
+	case ".yaml", ".yml":
+		return "配置文件（YAML）"
+	case ".ini", ".cfg":
+		return "配置文件（INI）"
+	case ".log":
+		return "日志文件"
+	case ".lock":
+		return "锁 / 标记文件"
+	case ".pid":
+		return "运行进程号"
+	case ".mmdb":
+		return "GeoIP / 归属数据库"
+	case ".dat", ".bin":
+		return "二进制数据文件"
+	case ".exe":
+		return "可执行 / 更新包"
+	case ".bak", ".old":
+		return "备份文件"
+	case ".js":
+		return "脚本（JavaScript）"
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico":
+		return "图片"
+	case ".css":
+		return "样式表"
+	case ".html":
+		return "网页文件"
+	case ".md":
+		return "说明文档"
+	case ".txt":
+		return "文本说明"
+	case ".key":
+		return "密钥文件"
+	case ".blockmap":
+		return "更新差量索引"
+	}
+	if !strings.Contains(base, ".") {
+		return "子目录"
 	}
 	return ""
 }
