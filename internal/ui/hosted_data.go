@@ -7,9 +7,16 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/ui"
 )
+
+// hostedDirStat 缓存一个目录的体量统计，避免每帧重走大目录（OpenIDEA/Paseo 有上万文件）。
+type hostedDirStat struct {
+	bytes int64
+	files int
+}
 
 // hostedDataTab 是托管页第三页签的名字（仅当该家已声明数据目录时出现）。
 const hostedDataTab = "数据目录"
@@ -44,7 +51,7 @@ func (m *Model) hostedDataDirTab(c ui.C, id string, dirs []HostedDataDir) {
 // hostedDataSection 画一个数据目录：标题行（标签 + 打开目录/复制路径）、路径行（路径 + 体量），
 // 下面是 ├─/└─ 树（顶层文件直接列出、子目录默认收起、每条目带用途）。
 func (m *Model) hostedDataSection(c ui.C, id string, dd HostedDataDir) {
-	bytes, files := dirSizeFiles(dd.Path)
+	bytes, files := m.dirStat(dd.Path)
 	panelCard(c.Key("data-" + dd.Label)).Children(func() {
 		ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
 			ui.Text(c, dd.Label).FontSize(c.Theme().Metrics.ScaledText(15)).Bold()
@@ -108,7 +115,7 @@ func (m *Model) hostedDataTree(c ui.C, id, root, dir string, entries []fs.DirEnt
 			branch += "├─"
 		}
 		if e.IsDir() {
-			dbytes, dcount := dirSizeFiles(full)
+			dbytes, dcount := m.dirStat(full)
 			expanded := m.hostedDataExpanded[full]
 			m.hostedDataRow(c, branch, e.Name()+"\\", purpose, true, dbytes, dcount, func() {
 				if button(c.Key("dxp:"+full), expandLabel(expanded), buttonInline).Ghost().Clicked() {
@@ -181,6 +188,23 @@ func actionResult(err error, ok string) string {
 		return "操作失败：" + err.Error()
 	}
 	return ok
+}
+
+// dirStat 带 3 秒 TTL 的目录体量缓存：大目录（OpenIDEA 2 万文件）不逐帧重走。
+func (m *Model) dirStat(dir string) (int64, int) {
+	if m.hostedDataSizes == nil {
+		m.hostedDataSizes = map[string]hostedDirStat{}
+	}
+	if time.Since(m.hostedDataSizesAt) > 3*time.Second {
+		m.hostedDataSizes = map[string]hostedDirStat{}
+		m.hostedDataSizesAt = time.Now()
+	}
+	if st, ok := m.hostedDataSizes[dir]; ok {
+		return st.bytes, st.files
+	}
+	b, f := dirSizeFiles(dir)
+	m.hostedDataSizes[dir] = hostedDirStat{bytes: b, files: f}
+	return b, f
 }
 
 // dirSizeFiles 统计目录内常规文件的总字节与个数（不跟随符号链接；够用即可）。

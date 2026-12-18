@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/ui"
 
@@ -63,6 +64,8 @@ type Model struct {
 	hostedDataDescribe func(id, rel string) string
 	OnOpenHostedDir    func(path string) error
 	hostedDataExpanded map[string]bool
+	hostedDataSizes    map[string]hostedDirStat
+	hostedDataSizesAt  time.Time
 	hostedDataNote     string
 	aboutOpen          bool
 	// rows 是表格的数据源。

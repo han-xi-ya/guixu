@@ -50,11 +50,22 @@ const (
 // 装配层按 id 接线、且自身在 spec 登记的托管软件 id。
 // 这里再给一份导出常量，只为让装配层的接线表引用常量而非字面量（单源仍在 spec 文件）。
 const (
-	AppFrpc     = "frpc"     // frpc 穿透控制台
-	AppPiik     = "piik"     // Piik 屏幕分享服务控制台
-	AppMotty    = "motty"    // Motty：数据走软件默认 %APPDATA%\motty；旧 junction 迁移用
-	AppCCSwitch = "ccswitch" // CC Switch：主数据在 %USERPROFILE%\.cc-switch
-	AppFlClash  = "flclash"  // FlClash：数据在 %APPDATA%\com.follow\clash
-	AppPaseo    = "paseo"    // Paseo：守护数据在 %USERPROFILE%\.paseo
-	AppAirsnip  = "airsnip"  // AirSnip 轻截：配置在 %APPDATA%\airsnip
+	AppFrpc         = "frpc"         // frpc 穿透控制台
+	AppPiik         = "piik"         // Piik 屏幕分享服务控制台
+	AppMotty        = "motty"        // Motty：数据走软件默认 %APPDATA%\motty；旧 junction 迁移用
+	AppCCSwitch     = "ccswitch"     // CC Switch：主数据在 %USERPROFILE%\.cc-switch
+	AppFlClash      = "flclash"      // FlClash：数据在 %APPDATA%\com.follow\clash
+	AppPaseo        = "paseo"        // Paseo：守护数据在 %USERPROFILE%\.paseo
+	AppAirsnip      = "airsnip"      // AirSnip 轻截：配置在 %APPDATA%\airsnip
+	AppDbx          = "dbx"          // DBX：归墟改道主数据在 <root>\dbx
+	AppArgus        = "argus"        // Argus 任务管理器
+	AppArke         = "arke"         // Arke 文件管理器
+	AppCrossdesk    = "crossdesk"    // CrossDesk 远程桌面
+	AppEscrcpy      = "escrcpy"      // escrcpy 安卓投屏
+	AppGoNavi       = "gonavi"       // GoNavi：配置在 %USERPROFILE%\.gonavi
+	AppIPhoneMirror = "iphonemirror" // iPhoneMirror 苹果投屏
+	AppKeyviz       = "keyviz"       // Keyviz 按键可视化
+	AppMangoDisk    = "mangodisk"    // MangoDisk
+	AppOpenIDEA     = "openidea"     // OpenIDEA：数据在 ai.l0ng.openidea
+	AppZenLink      = "zenlink"      // ZenLink
 )
