@@ -27,11 +27,11 @@ func TestHostedDataDirTab(t *testing.T) {
 
 	m := NewModel()
 	m.Select("motty")
-	m.SetHostedDataDir(func(id string) string {
+	m.SetHostedDataDirs(func(id string) []HostedDataDir {
 		if id == "motty" {
-			return base
+			return []HostedDataDir{{Path: base, Label: "程序数据"}}
 		}
-		return ""
+		return nil
 	})
 	m.SetHostedDataDescribe(func(_, rel string) string {
 		switch rel {
@@ -102,7 +102,7 @@ func TestHostedDataDirTab(t *testing.T) {
 func TestHostedDataDirTabHiddenWithoutDir(t *testing.T) {
 	m := NewModel()
 	m.Select("airsnip")
-	m.SetHostedDataDir(func(string) string { return "" })
+	m.SetHostedDataDirs(func(string) []HostedDataDir { return nil })
 	d := visualDriver(t, NewShell(), m.Hosted)
 	frame := visualFrame(t, d)
 	for _, h := range frame.Hits {

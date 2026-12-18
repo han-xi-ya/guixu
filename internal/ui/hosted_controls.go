@@ -65,12 +65,12 @@ func (m *Model) hostedControls(c ui.C, id string) {
 	if registered {
 		name, subtitle = s.NameCN, s.Description
 	}
-	dir := ""
-	if m.hostedDataDir != nil {
-		dir = m.hostedDataDir(id)
+	var dirs []HostedDataDir
+	if m.hostedDataDirs != nil {
+		dirs = m.hostedDataDirs(id)
 	}
 	tabs := ManagedTabs()
-	if dir != "" {
+	if len(dirs) > 0 {
 		tabs = append(append([]string{}, tabs...), hostedDataTab)
 	} else if m.hostedTab == hostedDataTab {
 		m.hostedTab = "" // 换到没有已声明数据目录的家：收起失效页签
@@ -103,7 +103,7 @@ func (m *Model) hostedControls(c ui.C, id string) {
 		case managedVersions:
 			m.hostedVersions(c, id, registered, e)
 		case hostedDataTab:
-			m.hostedDataDirTab(c, id, dir)
+			m.hostedDataDirTab(c, id, dirs)
 		default:
 			m.hostedConsole(c, id, registered, e, name, s)
 		}

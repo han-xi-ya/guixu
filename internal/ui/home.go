@@ -59,7 +59,7 @@ type Model struct {
 	archives                                              map[string]*archivePanel
 	hostedTab                                             string // 空值为控制台，否则为版本管理/数据目录。
 	// 托管页「数据目录」页签：装配层注入解析器与打开回调，界面只搬运、不自己算路径。
-	hostedDataDir      func(id string) string
+	hostedDataDirs     func(id string) []HostedDataDir
 	hostedDataDescribe func(id, rel string) string
 	OnOpenHostedDir    func(path string) error
 	hostedDataExpanded map[string]bool

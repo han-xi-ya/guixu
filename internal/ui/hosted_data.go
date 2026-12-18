@@ -14,39 +14,52 @@ import (
 // hostedDataTab 是托管页第三页签的名字（仅当该家已声明数据目录时出现）。
 const hostedDataTab = "数据目录"
 
-// SetHostedDataDir 注入"某家已声明数据目录的绝对路径"解析器（装配层算路径，界面只搬运）。
-// 返回空串表示这家没有已声明的数据目录 → 不显示「数据目录」页签。
-func (m *Model) SetHostedDataDir(fn func(id string) string) { m.hostedDataDir = fn }
+// HostedDataDir 是一家托管软件的一个数据目录：绝对路径 + 人话标签（如"主数据"）。
+type HostedDataDir struct {
+	Path  string
+	Label string
+}
+
+// SetHostedDataDirs 注入"某家已声明的数据目录列表"解析器（装配层算路径，界面只搬运）。
+// 返回空切片表示这家没有已声明的数据目录 → 不显示「数据目录」页签。
+func (m *Model) SetHostedDataDirs(fn func(id string) []HostedDataDir) { m.hostedDataDirs = fn }
 
 // SetHostedDataDescribe 注入"某家数据目录里某个相对路径条目是干什么的"说明器（装配层给，
-// 界面不认识具体软件）。rel 为相对数据根、斜杠分隔的路径；返回空串表示无说明。
+// 界面不认识具体软件）。rel 相对所属数据目录根、斜杠分隔；返回空串表示无说明。
 func (m *Model) SetHostedDataDescribe(fn func(id, rel string) string) { m.hostedDataDescribe = fn }
 
-// hostedDataDirTab 画一家托管软件的数据目录树，样式对齐「设置→存储」并做了列对齐优化：
-//
-//	├─/└─ 连线；目录=强调 chip、文件=等宽名；用途居中；体量与动作右对齐；行悬停底色。
-//
-// 顶层文件直接列出、子目录默认收起；打开走 m.OnOpenHostedDir，复制走剪贴板。
-func (m *Model) hostedDataDirTab(c ui.C, id, dir string) {
+// hostedDataDirTab 逐个数据目录画一节（页头 + 树），末尾统一显示操作反馈。
+func (m *Model) hostedDataDirTab(c ui.C, id string, dirs []HostedDataDir) {
 	if m.hostedDataExpanded == nil {
 		m.hostedDataExpanded = map[string]bool{}
 	}
-	bytes, files := dirSizeFiles(dir)
-	panelCard(c.Key("data-head")).Children(func() {
+	for _, dd := range dirs {
+		m.hostedDataSection(c, id, dd)
+	}
+	if m.hostedDataNote != "" {
+		ui.Text(c, m.hostedDataNote).Muted().FontSize(c.Theme().Metrics.ScaledText(font12))
+	}
+}
+
+// hostedDataSection 画一个数据目录：标题行（标签 + 打开目录/复制路径）、路径行（路径 + 体量），
+// 下面是 ├─/└─ 树（顶层文件直接列出、子目录默认收起、每条目带用途）。
+func (m *Model) hostedDataSection(c ui.C, id string, dd HostedDataDir) {
+	bytes, files := dirSizeFiles(dd.Path)
+	panelCard(c.Key("data-" + dd.Label)).Children(func() {
 		ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-			ui.Text(c, "数据目录").FontSize(c.Theme().Metrics.ScaledText(17)).Bold()
+			ui.Text(c, dd.Label).FontSize(c.Theme().Metrics.ScaledText(15)).Bold()
 			ui.Spacer(c).Grow(1)
 			if m.OnOpenHostedDir != nil {
-				if button(c.Key("data-open"), "打开目录", buttonInline).Outline().Clicked() {
-					m.hostedDataNote = actionResult(m.OnOpenHostedDir(dir), "已请求打开该目录")
+				if button(c.Key("data-open:"+dd.Path), "打开目录", buttonInline).Outline().Clicked() {
+					m.hostedDataNote = actionResult(m.OnOpenHostedDir(dd.Path), "已请求打开该目录")
 				}
 			}
-			if button(c.Key("data-copy"), "复制路径", buttonInline).Ghost().Clicked() {
-				m.hostedDataNote = actionResult(ui.SetClipboardText(dir), "路径已复制")
+			if button(c.Key("data-copy:"+dd.Path), "复制路径", buttonInline).Ghost().Clicked() {
+				m.hostedDataNote = actionResult(ui.SetClipboardText(dd.Path), "路径已复制")
 			}
 		})
 		ui.Row(c).FillWidth().Gap(space8).Items(ui.Center).Children(func() {
-			ui.Text(c, dir).Mono().Grow(1).Ellipsis()
+			ui.Text(c, dd.Path).Mono().Grow(1).Ellipsis()
 			if files > 0 {
 				chip(c, humanBytes(bytes), false)
 				chip(c, fmt.Sprintf("%d 个文件", files), false)
@@ -54,16 +67,13 @@ func (m *Model) hostedDataDirTab(c ui.C, id, dir string) {
 				ui.Text(c, "目录为空，或尚未生成（启动过该软件后再看）").Muted().FontSize(c.Theme().Metrics.ScaledText(font12))
 			}
 		})
-		if m.hostedDataNote != "" {
-			ui.Text(c, m.hostedDataNote).Muted().FontSize(c.Theme().Metrics.ScaledText(font12))
+		entries, err := os.ReadDir(dd.Path)
+		if err != nil {
+			ui.Wrap(c, "读不到该目录（可能还没启动过该软件，或权限不足）。").Muted()
+			return
 		}
+		m.hostedDataTree(c, id, dd.Path, dd.Path, entries, 0)
 	})
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		ui.Wrap(c, "读不到该目录（可能还没启动过该软件，或权限不足）。").Muted()
-		return
-	}
-	m.hostedDataTree(c, id, dir, dir, entries, 0)
 }
 
 // hostedDataTree 递归一层：目录行可展开（默认收起）、文件行直接列出；目录排前、文件随后，

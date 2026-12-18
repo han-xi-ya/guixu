@@ -28,7 +28,6 @@ import (
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 	"guixu/internal/dataroot"
-	"guixu/internal/engine"
 	"guixu/internal/environment/detect"
 	"guixu/internal/platform/windows/taskbartb"
 	"guixu/internal/platform/windows/wifiprofiles"
@@ -122,15 +121,9 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 	inv := new(app.Invalidator)
 	m := product.NewModel()
 	// 托管页「数据目录」页签：验收里注入解析器（路径按临时根算），打开用桩（不真开资源管理器）。
-	m.SetHostedDataDir(func(id string) string {
-		s, ok := spec.Get(id)
-		if !ok {
-			return ""
-		}
-		return engine.DataDirPath(s, dataroot.Root())
-	})
+	m.SetHostedDataDirs(hostedDataDirsProvider)
 	m.OnOpenHostedDir = func(string) error { return nil }
-	m.SetHostedDataDescribe(mottyDataDescribe)
+	m.SetHostedDataDescribe(hostedDataDescribe)
 	spy := &acceptanceSpy{}
 	shell := product.NewShell()
 	settings := product.NewSettings(root)
