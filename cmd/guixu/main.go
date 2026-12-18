@@ -504,6 +504,7 @@ func runGUI() error {
 		return engine.DataDirPath(s, dataroot.Root())
 	})
 	m.OnOpenHostedDir = procexec.OpenDirectory
+	m.SetHostedDataDescribe(mottyDataDescribe)
 	// 账本备份/恢复与只读预检不进设置页（机主 2026-12-11 裁定：存储页只留目录树）——
 	// 能力仍在 CLI：guixu export-ledger / import-ledger / check。
 	defer shell.CloseAppearance()

@@ -130,6 +130,7 @@ func newAcceptanceApp(t *testing.T, root string, wr acceptanceWiring) *acceptanc
 		return engine.DataDirPath(s, dataroot.Root())
 	})
 	m.OnOpenHostedDir = func(string) error { return nil }
+	m.SetHostedDataDescribe(mottyDataDescribe)
 	spy := &acceptanceSpy{}
 	shell := product.NewShell()
 	settings := product.NewSettings(root)

@@ -16,9 +16,9 @@ func TestHostedDataDirTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	for f, c := range map[string]string{
-		"logs/motty.log": "log",
 		"config.db":      "db",
 		"vault.json":     "v",
+		"logs/motty.log": "log",
 	} {
 		if err := os.WriteFile(filepath.Join(base, filepath.FromSlash(f)), []byte(c), 0o600); err != nil {
 			t.Fatal(err)
@@ -30,6 +30,15 @@ func TestHostedDataDirTab(t *testing.T) {
 	m.SetHostedDataDir(func(id string) string {
 		if id == "motty" {
 			return base
+		}
+		return ""
+	})
+	m.SetHostedDataDescribe(func(_, rel string) string {
+		switch rel {
+		case "config.db":
+			return "主机配置"
+		case "logs":
+			return "运行日志目录"
 		}
 		return ""
 	})
@@ -45,32 +54,43 @@ func TestHostedDataDirTab(t *testing.T) {
 		}
 		visualFrame(t, d)
 	}
-
-	// 有数据目录 → 出现「数据目录」页签。
-	click("数据目录")
-	frame := visualFrame(t, d)
-	visualLabel(t, frame, "logs\\") // 目录级直接成行
-	// 文件默认折叠：能看到"文件"分组与"N 个"折叠钮，但看不到具体文件名。
-	visualLabel(t, frame, "文件")
-	for _, l := range frame.Labels {
-		if l.Value == "config.db" || l.Value == "vault.json" {
-			t.Fatalf("文件不该在折叠前就出现：%s", l.Value)
+	has := func(v string) bool {
+		for _, l := range visualFrame(t, d).Labels {
+			if l.Value == v {
+				return true
+			}
 		}
+		return false
 	}
-	click("展开 2 个")
-	frame = visualFrame(t, d)
-	visualLabel(t, frame, "config.db")
-	visualLabel(t, frame, "vault.json")
 
+	click("数据目录")
+	// 顶层文件默认展开、目录成行、用途标注出现。
+	if !has("config.db") || !has("vault.json") {
+		t.Fatal("顶层文件应默认列出")
+	}
+	if !has("logs\\") {
+		t.Fatal("目录行缺失")
+	}
+	if !has("主机配置") || !has("运行日志目录") {
+		t.Fatal("用途说明没显示")
+	}
+	// 目录默认收起：其内文件不出现。
+	if has("motty.log") {
+		t.Fatal("未展开时目录内文件不该出现")
+	}
+	// 展开 logs 目录 → 里面文件出现。
+	click("展开")
+	if !has("motty.log") {
+		t.Fatal("展开目录后应列出其内文件")
+	}
 	// 打开：任一「打开」把路径交给注入回调，且落在该家数据目录内。
-	h := visualHit(t, frame, gfx.RoleButton, "打开")
+	h := visualHit(t, visualFrame(t, d), gfx.RoleButton, "打开")
 	if err := d.Click(h.Bounds.X+h.Bounds.Width/2, h.Bounds.Y+h.Bounds.Height/2); err != nil {
 		t.Fatal(err)
 	}
 	if opened == "" || !strings.HasPrefix(opened, base) {
 		t.Fatalf("打开回调收到 %q，期望在 %s 内", opened, base)
 	}
-
 	// 复制路径：根行「复制路径」写入剪贴板。
 	click("复制路径")
 	if got, err := app.ClipboardText(); err != nil || got != base {
