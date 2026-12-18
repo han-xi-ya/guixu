@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"guixu/internal/platform/windows/procenv"
 	"guixu/internal/platform/windows/sysdir"
 )
 
@@ -19,7 +19,7 @@ type terminalCommand struct {
 }
 
 func savedTerminalEnvironment() ([]string, error) {
-	return windows.GetCurrentProcessToken().Environ(false)
+	return procenv.Current()
 }
 
 func terminalEnv(env []string, key string) string {

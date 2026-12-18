@@ -28,15 +28,16 @@ import (
 var (
 	modUser32 = syscall.NewLazyDLL("user32.dll")
 
-	procEnumWindows   = modUser32.NewProc("EnumWindows")
-	procGetWindowPID  = modUser32.NewProc("GetWindowThreadProcessId")
-	procGetClassName  = modUser32.NewProc("GetClassNameW")
-	procPostMessage   = modUser32.NewProc("PostMessageW")
-	procIsVisible     = modUser32.NewProc("IsWindowVisible")
-	procGetTitleLen   = modUser32.NewProc("GetWindowTextLengthW")
-	procIsIconic      = modUser32.NewProc("IsIconic")
-	procShowWindow    = modUser32.NewProc("ShowWindow")
-	procSetForeground = modUser32.NewProc("SetForegroundWindow")
+	procEnumWindows    = modUser32.NewProc("EnumWindows")
+	procGetWindowPID   = modUser32.NewProc("GetWindowThreadProcessId")
+	procGetClassName   = modUser32.NewProc("GetClassNameW")
+	procPostMessage    = modUser32.NewProc("PostMessageW")
+	procIsVisible      = modUser32.NewProc("IsWindowVisible")
+	procGetTitleLen    = modUser32.NewProc("GetWindowTextLengthW")
+	procIsIconic       = modUser32.NewProc("IsIconic")
+	procShowWindow     = modUser32.NewProc("ShowWindow")
+	procSetForeground  = modUser32.NewProc("SetForegroundWindow")
+	procSendMsgTimeout = modUser32.NewProc("SendMessageTimeoutW")
 )
 
 // Win32 标准消息号与 ShowWindow 命令。
@@ -48,6 +49,22 @@ const (
 	swShow     = 5
 	postFailed = 0
 )
+
+// BroadcastEnvironment 通知全体顶层窗口"环境变量已变"
+// （HWND_BROADCAST · WM_SETTINGCHANGE · "Environment"）。
+// 逐窗 150ms 超时（SMTO_ABORTIFHUNG），卡死的窗口拖不住广播。
+func BroadcastEnvironment() error {
+	name, err := syscall.UTF16PtrFromString("Environment")
+	if err != nil {
+		return err
+	}
+	var result uintptr
+	ret, _, err := procSendMsgTimeout.Call(0xFFFF, 0x001A, 0, uintptr(unsafe.Pointer(name)), 0x0002, 150, uintptr(unsafe.Pointer(&result)))
+	if ret == 0 {
+		return err
+	}
+	return nil
+}
 
 // enumCtx 是一次枚举的上下文。
 type enumCtx struct {

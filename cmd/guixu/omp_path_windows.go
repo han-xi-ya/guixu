@@ -9,12 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unsafe"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
 	"guixu/internal/environment/detect"
+	"guixu/internal/platform/windows/msgwin"
 )
 
 const ompPathReceipt = "OMPPathOverride"
@@ -344,14 +343,4 @@ func (s *ompPathStore) apply(preview ompPathPlan, undo bool) (error, error) {
 	return nil, nil
 }
 
-var envBroadcast = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")
-
-func notifyEnvironment() error {
-	name, _ := windows.UTF16PtrFromString("Environment")
-	var result uintptr
-	ok, _, err := envBroadcast.Call(0xffff, 0x001a, 0, uintptr(unsafe.Pointer(name)), 0x0002, 150, uintptr(unsafe.Pointer(&result)))
-	if ok == 0 {
-		return err
-	}
-	return nil
-}
+func notifyEnvironment() error { return msgwin.BroadcastEnvironment() }
