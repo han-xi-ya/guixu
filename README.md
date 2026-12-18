@@ -23,7 +23,7 @@ Go + [Viva](https://github.com/vivaui/viva) 原生 GPU 渲染——无 WebView�
 | **桌面影音** | 快捷轮盘、任务栏透明（内置）、AirSnip 轻截、sniplite 截图贴图、Keyviz、MarkerOn、QuickLook、Arke 文件管理器、Bili23 Downloader、果核看图、PicLite |
 | **开发工具** | DBX、Motty、CC Switch、GoNavi、OpenIDEA、Paseo、环境检查、AI 命令行、内置终端、JSON 格式化、二维码生成 |
 | **投屏互联** | escrcpy（安卓）、iPhoneMirror、ZenLink、Piik 屏幕分享、CrossDesk |
-| **网络工具** | FlClash、frpc 管理、测网速、局域网设备发现、公网 IP、WLAN 已存网络、端口扫描、端口查杀、局域网快传、微信 ClawBot |
+| **网络工具** | FlClash、frpc 穿透（项目化）、测网速、局域网设备发现、公网 IP、WLAN 已存网络、端口扫描、端口查杀、局域网快传、微信 ClawBot |
 | **系统工具** | Argus 任务管理器、BC 卸载、HEU KMS、Rufus、MangoDisk、WSL 管理、NanaZip / EarTrumpet 包页 |
 | **设置** | 开机与退出（含**归墟本体桌面快捷方式**）、通知与日志、强杀确认、外观主题（三档配色 + 色板 + 界面字体）、存储目录树、关于与更新 |
 
@@ -46,6 +46,8 @@ Oh My Pi 的安装管理顶部显示按 Windows 已保存 PATH 解析的「终�
 **MCP 登记跟版口径**：AI 客户端（Claude Code / Codex / omp）的 mcpServers 里若有 command/args 指向归墟托管目录 `<数据根>\versions\<软件>\` 的登记，在装/卸/切生效版/一键升级后自动改指生效版目录（版本段后的相对路径保留，/ 与 \ 风格照旧）；与桌面链同一时机、同一纪律——没认定生效版就不动，别家路径、裸命令名、含注释的 JSON 档一律不碰，写前备份 `.guixu-bak`。
 
 **Motty → 接入 OMP**：先在 Motty 对指定 SSH 主机开启 MCP 主机授权，再回归墟选择该主机接入。归墟登记只读权限，不改 Motty 授权，不需要常开 Motty 窗口。首次迁移旧资料前须退出 Motty 及其 MCP 后台；迁移后托管版本共用 `<数据根>\data\motty`，卸载版本不删除它。多个版本各有资料时不自动合并。升降级前建议在 Motty 导出备份；过旧的 Motty 不一定能读取新版资料格式。
+
+**网络工具 → frpc 穿透**：以「穿透项目」为一等公民——一份配置 = 一个项目 = 一个实例。版本管理标签与托管页共用同一张版本表列官方发布（只列带官方 SHA-256 的稳定版，数值降序），下载走直连+加速镜像回退、摘要硬校验、字节进度可取消；控制台里结构化新建项目（服务端、传输协议、TLS/加密/压缩、含访客端的隧道规则），或从本机 TOML 导入（v0.53+ 与 v0.x 旧格式都认）。TOML 由项目生成并落在 `<数据根>\data\frpc\`，启动前必过 `frpc verify` 官方校验闸；多实例并行，运行日志 Token 脱敏后上屏，退出归墟带走全部子进程。**释放端口页**把可结束的进程排在最前，并给出可释放/只读/监听/使用中的分类计数。
 
 **工作台 · 模块目录** —— 托管软件与内置模块按类别一屏纵览：
 

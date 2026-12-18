@@ -32,7 +32,7 @@ func frpcPage(life context.Context, inv *vivaapp.Invalidator, root string) func(
 		_, err := art.FetchContext(ctx, a, want, dst, report)
 		return err
 	}
-	db := openFrpcProjects(filepath.Join(root, "data", "frpc", "projects.json"))
+	db := openFrpcProjects(filepath.Join(root, "data", spec.AppFrpc, "projects.json"))
 	mgr := newFrpcManager(inv.Invalidate)
 	var versions []string
 	var tag, selected, msg string
@@ -106,7 +106,7 @@ func frpcPage(life context.Context, inv *vivaapp.Invalidator, root string) func(
 			msg = "生成配置失败：" + err.Error()
 			return
 		}
-		cfg := filepath.Join(root, "data", "frpc", "gen", p.ID+".toml")
+		cfg := filepath.Join(root, "data", spec.AppFrpc, "gen", p.ID+".toml")
 		if err = os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
 			msg = "建配置目录失败：" + err.Error()
 			return
@@ -728,7 +728,9 @@ func frpcLaunch(ctx context.Context, mgr *frpcManager, id, exe, cfg, name, token
 
 // frpcDefaultConfig 是配置的归墟自家位置：<数据根>\data\frpc\frpc.toml
 // （data/<功能> 布局口径；不预设 C 盘路径，机主换盘搬家跟着数据根走）。
-func frpcDefaultConfig(root string) string { return filepath.Join(root, "data", "frpc", "frpc.toml") }
+func frpcDefaultConfig(root string) string {
+	return filepath.Join(root, "data", spec.AppFrpc, "frpc.toml")
+}
 
 // frpcTemplateText 是首次生成用的最小模板：只给骨架注释，隧道由机主自己填。
 const frpcTemplateText = `# 归墟 frpc 模板 —— 填好服务器地址后回本页「从本机 TOML 导入」。
