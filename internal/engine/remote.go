@@ -508,3 +508,7 @@ func resolveDataDir(s spec.Spec, root string) string {
 	}
 	return ""
 }
+
+// DataDirPath 导出给装配层：返回这一家已声明数据目录的绝对路径（无声明返回空串）。
+// 界面据此决定是否显示「数据目录」页签并画树（界面不自己算路径，红线单源）。
+func DataDirPath(s spec.Spec, root string) string { return resolveDataDir(s, root) }

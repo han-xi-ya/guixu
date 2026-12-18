@@ -57,8 +57,13 @@ type Model struct {
 	shortcutPanel                                         func(ui.C, string) string
 	consoleExtras                                         map[string]func(ui.C)
 	archives                                              map[string]*archivePanel
-	hostedTab                                             string // 空值为控制台，否则为版本管理。
-	aboutOpen                                             bool
+	hostedTab                                             string // 空值为控制台，否则为版本管理/数据目录。
+	// 托管页「数据目录」页签：装配层注入解析器与打开回调，界面只搬运、不自己算路径。
+	hostedDataDir      func(id string) string
+	OnOpenHostedDir    func(path string) error
+	hostedDataExpanded map[string]bool
+	hostedDataNote     string
+	aboutOpen          bool
 	// rows 是表格的数据源。
 	//
 	// 用 ui.TableRows（= [][]string 的具名类型）而不是 [][]string：

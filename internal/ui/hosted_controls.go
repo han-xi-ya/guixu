@@ -65,12 +65,22 @@ func (m *Model) hostedControls(c ui.C, id string) {
 	if registered {
 		name, subtitle = s.NameCN, s.Description
 	}
+	dir := ""
+	if m.hostedDataDir != nil {
+		dir = m.hostedDataDir(id)
+	}
+	tabs := ManagedTabs()
+	if dir != "" {
+		tabs = append(append([]string{}, tabs...), hostedDataTab)
+	} else if m.hostedTab == hostedDataTab {
+		m.hostedTab = "" // 换到没有已声明数据目录的家：收起失效页签
+	}
 	shell := PageShell{
 		ID:      id,
 		Logo:    func(c ui.C) { Logo(c, id, 32) },
 		Title:   name,
 		Summary: subtitle,
-		Tabs:    ManagedTabs(),
+		Tabs:    tabs,
 		Tab:     &m.hostedTab,
 		Loader: func() {
 			if m.remoteLoader != nil && registered {
@@ -78,19 +88,25 @@ func (m *Model) hostedControls(c ui.C, id string) {
 			}
 		},
 		Scroll: func(tab string) string {
-			if tab == managedVersions {
+			switch tab {
+			case managedVersions:
 				return "滚动版本管理"
+			case hostedDataTab:
+				return "滚动数据目录"
 			}
 			return "滚动托管详情"
 		},
 	}
 	e := m.own.Entries[id]
 	shell.View(c, func(tab string) {
-		if tab == managedVersions {
+		switch tab {
+		case managedVersions:
 			m.hostedVersions(c, id, registered, e)
-			return
+		case hostedDataTab:
+			m.hostedDataDirTab(c, id, dir)
+		default:
+			m.hostedConsole(c, id, registered, e, name, s)
 		}
-		m.hostedConsole(c, id, registered, e, name, s)
 	})
 }
 

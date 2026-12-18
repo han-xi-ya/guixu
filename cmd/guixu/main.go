@@ -495,6 +495,15 @@ func runGUI() error {
 	settings.PostSystemResult = func(fn func()) { invalidator.Post(fn) }
 	settings.OnOpenSystemTool = systemtools.Open
 	settings.OnOpenDataDir = procexec.OpenDirectory
+	// 托管页「数据目录」页签：路径由装配层解析（界面不自己算），打开复用 procexec。
+	m.SetHostedDataDir(func(id string) string {
+		s, ok := spec.Get(id)
+		if !ok {
+			return ""
+		}
+		return engine.DataDirPath(s, dataroot.Root())
+	})
+	m.OnOpenHostedDir = procexec.OpenDirectory
 	// 账本备份/恢复与只读预检不进设置页（机主 2026-12-11 裁定：存储页只留目录树）——
 	// 能力仍在 CLI：guixu export-ledger / import-ledger / check。
 	defer shell.CloseAppearance()
