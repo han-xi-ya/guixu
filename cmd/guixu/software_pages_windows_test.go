@@ -25,7 +25,9 @@ func TestAddedSoftwarePages(t *testing.T) {
 		pages = append(pages, softwarePage{id: "frpc", title: "frpc", view: frpcPage(t.Context(), inv, t.TempDir())})
 		ids := map[string]bool{}
 		for _, p := range pages {
-			if _, exists := spec.Get(p.id); exists || ids[p.id] {
+			// 已登记为 Hidden 的功能页（如 frpc）不在托管导航里，专属页照常测；
+			// 只拦与可见托管目录重名的页。
+			if s, exists := spec.Get(p.id); (exists && !s.Hidden) || ids[p.id] {
 				t.Fatalf("重复目录 %s", p.id)
 			}
 			ids[p.id] = true
