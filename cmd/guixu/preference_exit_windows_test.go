@@ -142,7 +142,7 @@ func TestNativePreferenceQuitProcess(t *testing.T) {
 	err = runPreferenceWindow(panel, shell, app.Config{Title: title, Width: 320, Height: 240, Icon: icon}, vivaui.PageConfig{
 		Theme: &palette, Invalidator: inv,
 		View: func(c vivaui.C) { vivaui.Text(c, "退出回归") },
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("native loop returned error: %v", err)
 	}

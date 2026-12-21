@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	vivaapp "github.com/vivaui/viva/app"
@@ -406,6 +407,10 @@ func runGUI() error {
 	settings.OnOpenRepo = procexec.OpenRelease
 	settings.OnCheckUpdate = selfUpdateCheck
 	wireSelfUpdate(settings, func() { _ = lock.Release() })
+	// 系统通知开关在 UI 线程改、监听协程读：用原子量传递，避免跨线程裸读 Prefs。
+	notifyPref := new(atomic.Bool)
+	notifyPref.Store(settings.Prefs.Notify)
+	bg := new(windowBackground)
 	// 微信 ClawBot：账号账与受管附件目录都在数据根；监听随窗口起停。
 	wxSvc := wx.NewService(
 		wx.NewStore(filepath.Join(root, "state", spec.FeatureWechat+".json")),
@@ -421,6 +426,10 @@ func runGUI() error {
 		return filepath.Join(home, "Downloads")
 	}
 	wxSvc.OnUpdate = func() { invalidator.Invalidate() }
+	// 入站消息在后台（收进托盘/最小化/失去焦点）且通知开关打开时发系统气泡。
+	wxSvc.OnInbound = func(m wx.InboundMessage) {
+		sendWechatNotification(wxSvc, notifyPref.Load(), bg, m)
+	}
 	wxSvc.Start()
 	go func() {
 		<-appLife.Done()
@@ -509,6 +518,7 @@ func runGUI() error {
 		if err := shell.ApplyAppearance(p); err != nil {
 			settings.PrefsErr = err.Error()
 		}
+		notifyPref.Store(p.Notify)
 		invalidator.Invalidate()
 	}
 	palette := shell.Palette()
@@ -543,7 +553,7 @@ func runGUI() error {
 			termPage.checkProfiles()
 		}
 		wasTerminal = isTerminal
-	}})
+	}}, bg)
 }
 
 func remoteVersions(host *engine.Host, id string) ui.RemoteVersions {

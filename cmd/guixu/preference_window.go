@@ -14,7 +14,7 @@ import (
 	"guixu/internal/ui"
 )
 
-func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Config, page vivaui.PageConfig) error {
+func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Config, page vivaui.PageConfig, bg *windowBackground) error {
 	defer traymenu.Close() // 原生循环异常返回、开窗失败也必须等待菜单收工。
 	p := struct {
 		*ui.SettingsPanel
@@ -107,6 +107,9 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 		config.OnCloseRequest = func(_ func()) {
 			if p.TrayAvailable && p.Prefs.CloseToTray {
 				w.Hide()
+				if bg != nil {
+					bg.setActive(false)
+				}
 				record(windowHidden)
 				go workset.Trim() // 收进托盘即交还工作集：驻留数字不该挂着图形高点
 			} else {
@@ -120,7 +123,18 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 				kickPresence() // 从最小化回来：补一轮在场
 			}
 		}
-		config.OnActivate = func() { kickPresence() } // 切回归墟窗口 = 刷新在场，零轮询
+		config.OnActivate = func() { // 切回归墟窗口 = 刷新在场，零轮询
+			if bg != nil {
+				bg.setActive(true)
+			}
+			kickPresence()
+		}
+		config.OnDeactivate = func() gfx.EventResult {
+			if bg != nil {
+				bg.setActive(false)
+			}
+			return gfx.EventResult{}
+		}
 		onClosed := config.OnClosed
 		config.OnClosed = func() {
 			stopping = true
@@ -137,9 +151,15 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 		if err != nil {
 			return err
 		}
+		if bg != nil {
+			bg.attach(w)
+		}
 		restore := func() {
 			hidden := w.Hidden()
 			w.Show()
+			if bg != nil {
+				bg.setActive(true)
+			}
 			if hidden {
 				record(windowRestored)
 			}
@@ -174,6 +194,9 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 				return
 			}
 			w.Hide()
+			if bg != nil {
+				bg.setActive(false)
+			}
 			go workset.Trim()
 		}
 		// Quit 本身允许任意 goroutine；统一投回主循环，串行记录和关停。

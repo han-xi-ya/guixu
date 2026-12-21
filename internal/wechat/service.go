@@ -85,6 +85,9 @@ type Service struct {
 	DownloadsDir func() string
 	// OnUpdate 在任何界面可见状态变化后回调（消息/令牌/监听态/发送结果）。
 	OnUpdate func()
+	// OnInbound 在入站消息写入聊天流后回调（监听协程上；装配层据此发系统通知）。
+	// 必须在 Start 之前接好；nil 时消息照常进聊天流与缓冲。
+	OnInbound func(InboundMessage)
 }
 
 // NewService 造服务；构造无网络 IO。openDir 给受管附件明文目录
@@ -365,6 +368,12 @@ func (s *Service) listenerFor(acc Account) *Listener {
 				AttachmentID: m.AttachmentID, Downloadable: m.Downloadable,
 				AttachmentError: m.AttachmentError, Time: m.Time,
 			})
+			// 入站消息同样要催帧，且在落账之后：只靠 OnToken 催帧会在追加前唤醒界面，
+			// 且无 context_token 的消息（部分入站事件）不会触发 OnToken。
+			s.notify()
+			if s.OnInbound != nil {
+				s.OnInbound(m)
+			}
 		}
 		l.OnToken = func(_, _, _, _ string) { s.notify() }
 		s.listeners[acc.ID] = l
@@ -417,6 +426,14 @@ func (s *Service) RefreshContextToken(accountID string) (string, error) {
 	}
 	s.notify()
 	return token, nil
+}
+
+// RemarkName 返回账号备注名（系统通知标题用；未知账号返回空串）。
+func (s *Service) RemarkName(accountID string) string {
+	if acc, ok := s.store.AccountByID(accountID); ok {
+		return acc.RemarkName
+	}
+	return ""
 }
 
 // resolveAccount 归一"账号 + 目标"：空账号取第一枚已绑定；空目标按
