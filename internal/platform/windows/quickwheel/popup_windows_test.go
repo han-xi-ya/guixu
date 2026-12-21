@@ -185,6 +185,34 @@ func TestFloatingHitKeepsParentAcrossGap(t *testing.T) {
 	}
 }
 
+// 满员分组子环张开时，悬停主环上的另一组必须切过去；只有子环与主环之间的
+// 过渡缝才沿用“宽帽盖住邻格不收起”的旧保护。
+func TestMoveSwitchesGroupDespiteWideChildCaps(t *testing.T) {
+	cleanup := func() {
+		for _, id := range []uintptr{releaseTimer, animTimer, hoverTimer, 1, 2, 3, 4, 5, 6, 7, 8} {
+			popUser.NewProc("KillTimer").Call(0, id)
+		}
+	}
+	defer cleanup()
+	items := make([]Item, 4)
+	for i := range items {
+		items[i].Children = make([]Item, 16)
+	}
+	p := popup{size: 512, items: items, open: 1, entered: 1}
+	p.move(0, 256+120, 256) // 东侧主环扇区（第 2 组）
+	if p.entered != 2 || p.pending != 2 {
+		t.Fatalf("主环悬停未切组：entered=%d pending=%d，要 2/2", p.entered, p.pending)
+	}
+	if p.hover != 2 || p.childHover != 0 {
+		t.Fatalf("悬停高亮不对：hover=%d childHover=%d，要 2/0", p.hover, p.childHover)
+	}
+	gap := popup{size: 512, items: items, open: 1, entered: 1}
+	gap.move(0, 256+165, 256) // 主环与子环之间的过渡缝
+	if gap.entered != 1 {
+		t.Fatalf("过渡缝不应切走展开的分组：entered=%d，要 1", gap.entered)
+	}
+}
+
 func TestWideCapHitAcrossNorth(t *testing.T) {
 	p := popup{size: 512, items: make([]Item, 8), open: 1}
 	p.items[0].Children = make([]Item, 8)

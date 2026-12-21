@@ -409,15 +409,21 @@ func (p *popup) move(h uintptr, x, y int) {
 		group = 0
 	}
 	if p.open != 0 && main != 0 && main != p.open {
-		// Wide caps can overhang a neighboring sector. Crossing it on the
-		// way to a child must not collapse the cap under the pointer.
-		n := len(p.items[p.open-1].Children)
-		start, _ := capAngles(p.open-1, n, 0, len(p.items))
-		_, end := capAngles(p.open-1, n, n-1, len(p.items))
+		// Wide caps can overhang a neighboring sector in the gap between the
+		// main ring and the child ring. Do not switch the open cap while the
+		// pointer crosses that gap on the way to a child. Inside the main ring
+		// the pointer is on a real sector, so hovering another group must switch.
 		r := float64(p.size) / 2
-		a := math.Atan2(float64(x)-r, r-float64(y))
-		if math.Mod(a-start+4*math.Pi, 2*math.Pi) < end-start {
-			group = p.open
+		dx, dy := float64(x)-r, float64(y)-r
+		d := math.Hypot(dx, dy) * 256 / r
+		if d > 161 && d < 169 {
+			n := len(p.items[p.open-1].Children)
+			start, _ := capAngles(p.open-1, n, 0, len(p.items))
+			_, end := capAngles(p.open-1, n, n-1, len(p.items))
+			a := math.Atan2(dx, -dy)
+			if math.Mod(a-start+4*math.Pi, 2*math.Pi) < end-start {
+				group = p.open
+			}
 		}
 	}
 	if group != p.entered {
