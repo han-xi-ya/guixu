@@ -8,11 +8,14 @@ package migrate
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"guixu/internal/dataroot"
 	"guixu/internal/engine"
 	"guixu/internal/ledger"
+	"guixu/internal/platform/windows/pathinfo"
 	"guixu/internal/spec"
 )
 
@@ -38,10 +41,13 @@ type Plan struct {
 	To string
 	// Anchor 是复核用的锚点相对路径（可能在单层包装目录里）。
 	Anchor string
-	Files  int
-	Bytes  int64
-	DryRun bool
-	Done   bool
+	// SingleFile 表示源是单个可执行文件（spec.Quirks.SingleFileImport），
+	// 落位时按锚点名复制这一个文件，不再整目录搬运。
+	SingleFile bool
+	Files      int
+	Bytes      int64
+	DryRun     bool
+	Done       bool
 }
 
 // String 给人看的一行计划。
@@ -66,10 +72,34 @@ func (a *Mover) PlanFor(s spec.Spec, version string) (*Plan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("源路径解析不了：%w", err)
 	}
+	norm := engine.NormalizeVersion(version)
+	dst := dataroot.VersionDirIn(a.OwnRoot, s.ID, norm)
+	if engine.NonEmptyDir(dst) {
+		return nil, &engine.AlreadyThereError{Path: dst}
+	}
+	info, statErr := os.Lstat(src)
+	if statErr == nil && info.Mode().IsRegular() {
+		if !s.Quirks.SingleFileImport {
+			return nil, fmt.Errorf("源是文件，但 %s 不是单文件便携形态，请选包含程序文件的版本目录：%s", s.ID, src)
+		}
+		if !pathinfo.Plain(info) {
+			return nil, fmt.Errorf("源文件是链接或重解析点，拒绝导入：%s", src)
+		}
+		if info.Size() == 0 {
+			return nil, fmt.Errorf("源文件为空，不算可导入的版本：%s", src)
+		}
+		if s.Layout.Anchor == "" || !filepath.IsLocal(s.Layout.Anchor) {
+			return nil, fmt.Errorf("spec %q 没声明可用的落位锚点", s.ID)
+		}
+		return &Plan{
+			ID: s.ID, Version: norm, From: src, Source: "指定", To: dst,
+			Anchor: filepath.Clean(s.Layout.Anchor), Files: 1, Bytes: info.Size(),
+			SingleFile: true,
+		}, nil
+	}
 	if !engine.NonEmptyDir(src) {
 		return nil, fmt.Errorf("源目录不存在或是空目录：%s", src)
 	}
-	norm := engine.NormalizeVersion(version)
 	anchor, err := engine.AnchorPath(src, s)
 	if err != nil {
 		return nil, err
@@ -77,10 +107,6 @@ func (a *Mover) PlanFor(s spec.Spec, version string) (*Plan, error) {
 	files, bytes, err := engine.CountTree(src)
 	if err != nil {
 		return nil, err
-	}
-	dst := dataroot.VersionDirIn(a.OwnRoot, s.ID, norm)
-	if engine.NonEmptyDir(dst) {
-		return nil, &engine.AlreadyThereError{Path: dst}
 	}
 	return &Plan{
 		ID: s.ID, Version: norm, From: src, Source: "指定", To: dst,
@@ -102,7 +128,11 @@ func (a *Mover) place(s spec.Spec, plan *Plan, book *ledger.OwnLedger) (err erro
 	}
 	defer finish(&err)
 
-	if err := engine.CopyTree(plan.From, tmp); err != nil {
+	if plan.SingleFile {
+		if err := engine.CopyFile(plan.From, filepath.Join(tmp, s.Layout.Anchor)); err != nil {
+			return fmt.Errorf("复制失败（未落位）: %w", err)
+		}
+	} else if err := engine.CopyTree(plan.From, tmp); err != nil {
 		return fmt.Errorf("复制失败（未落位）: %w", err)
 	}
 	files, bytes, err := engine.CountTree(tmp)
