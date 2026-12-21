@@ -7,7 +7,7 @@ func init() {
 		Owner:       "TNTcraftHIM", Repo: "Piik",
 		AssetPattern: "piik-app-windows-amd64.zip", AssetKind: "zip",
 		Exe:      "piik-app.exe",
-		Required: []string{"runtime/native/piik-capture.exe", "runtime/tunnel/cloudflared.exe"},
+		Required: []string{"runtime/tunnel/cloudflared.exe"},
 	}.Spec()
 	s.Process.SessionOwned = true
 	mustRegister(s)
