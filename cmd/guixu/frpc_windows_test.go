@@ -18,6 +18,8 @@ import (
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 	"guixu/internal/artifact"
+	"guixu/internal/ledger"
+	"guixu/internal/spec"
 )
 
 func TestFrpcOfficialFixture(t *testing.T) {
@@ -53,7 +55,7 @@ func TestFrpcOfficialFixture(t *testing.T) {
 	}
 	var done, total int64
 	report := func(n, t int64) { done, total = n, t }
-	store := frpcStore{filepath.Join(t.TempDir(), "versions")}
+	store := newFrpcStore(t.TempDir())
 	if err := store.installAsset(context.Background(), "../escape", asset, digest, fetch, report); err == nil {
 		t.Fatal("accepted invalid version")
 	}
@@ -66,14 +68,23 @@ func TestFrpcOfficialFixture(t *testing.T) {
 	if done != int64(archive.Len()) || total != asset.Size {
 		t.Fatalf("进度未按字节上报：done=%d total=%d", done, total)
 	}
-	entries, err := os.ReadDir(filepath.Join(store.root, "v1.2.3"))
+	entries, err := os.ReadDir(filepath.Join(store.root, "1.2.3"))
 	if err != nil || len(entries) != 1 || entries[0].Name() != "frpc.exe" {
 		t.Fatal(entries, err)
+	}
+	// 落位树同一套账：装完必须能在自己的账里查到 fetch 凭据。
+	book, err := ledger.ReadOwnLedger(store.dataRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := book.Entries[spec.AppFrpc].Takeovers["1.2.3"]
+	if !ok || rec.Kind != ledger.KindFetch || rec.Tag != "v1.2.3" || rec.ZipSHA256 != digest || rec.ExeSHA256 == "" || rec.Files != 1 {
+		t.Fatalf("frpc 落位凭据不符：%+v", rec)
 	}
 	if err := store.installAsset(context.Background(), "v1.2.3", asset, digest, fetch, report); err == nil || !strings.Contains(err.Error(), "已在本地") {
 		t.Fatalf("重复安装必须被拒：%v", err)
 	}
-	other := frpcStore{filepath.Join(t.TempDir(), "versions")}
+	other := newFrpcStore(t.TempDir())
 	if err := other.installAsset(context.Background(), "v1.2.3", asset, strings.Repeat("0", 64), fetch, report); err == nil {
 		t.Fatal("accepted corrupt release")
 	}
@@ -94,7 +105,7 @@ func TestFrpcOfficialFixture(t *testing.T) {
 	}, fetch, report); err != nil {
 		t.Fatal(err)
 	}
-	if vs, err := other.versions(); err != nil || len(vs) != 1 || vs[0] != "v1.2.3" {
+	if vs, err := other.versions(); err != nil || len(vs) != 1 || vs[0] != "1.2.3" {
 		t.Fatal(vs, err)
 	}
 }
@@ -129,13 +140,13 @@ func TestFrpcUpstreamList(t *testing.T) {
 // TestFrpcVersionRows 验装配层换算：统一版本表制式的一行映射——归一版本号、
 // 官方摘要档、已装/已选/在跑三态、体积实况，组件拿到的全是算好的字。
 func TestFrpcVersionRows(t *testing.T) {
-	store := frpcStore{filepath.Join(t.TempDir(), "versions")}
+	store := newFrpcStore(t.TempDir())
 	newest := frpcRelease{tag: "v0.10.0", date: "2026-01-02", size: 20 << 20,
 		asset: artifact.Asset{Name: "frp_0.10.0_windows_amd64.zip"}, digest: strings.Repeat("a", 64)}
 	older := newest
 	older.tag, older.asset.Name = "v0.9.3", "frp_0.9.3_windows_amd64.zip"
-	for _, tag := range []string{"v0.10.0", "v0.9.3"} {
-		dir := filepath.Join(store.root, tag)
+	for _, version := range []string{"0.10.0", "0.9.3"} {
+		dir := filepath.Join(store.root, version)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +154,7 @@ func TestFrpcVersionRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows := frpcVersionRows([]frpcRelease{newest, older}, []string{"v0.10.0", "v0.9.3"}, "v0.10.0", map[string]bool{"v0.10.0": true}, store)
+	rows := frpcVersionRows([]frpcRelease{newest, older}, []string{"0.10.0", "0.9.3"}, "0.10.0", map[string]bool{"0.10.0": true}, store)
 	if len(rows) != 2 {
 		t.Fatalf("行数不符：%+v", rows)
 	}
@@ -284,7 +295,7 @@ func TestFrpcProjectStore(t *testing.T) {
 // 就该出现在本地计数里，不许等任何在途动作完成才可见。
 func TestFrpcPageShowsInstalledFirstFrame(t *testing.T) {
 	root := t.TempDir()
-	dir := filepath.Join(root, "frpc-managed", "v0.72.1")
+	dir := filepath.Join(root, "versions", "frpc", "0.72.1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -346,18 +357,18 @@ func TestFrpcDraftRoundTrip(t *testing.T) {
 	if _, err := d.toProject(); err == nil {
 		t.Fatal("坏端口没拦")
 	}
-	items := frpcVersionItems([]string{"v0.72.0"}, "v0.72.1")
-	if len(items) != 3 || items[0] != "" || items[2] != "v0.72.1" {
+	items := frpcVersionItems([]string{"0.72.0"}, "0.72.1")
+	if len(items) != 3 || items[0] != "" || items[2] != "0.72.1" {
 		t.Fatalf("版本候选必须含空档与已绑档：%v", items)
 	}
-	if items := frpcVersionItems([]string{"v0.72.1"}, "v0.72.1"); len(items) != 2 {
+	if items := frpcVersionItems([]string{"0.72.1"}, "0.72.1"); len(items) != 2 {
 		t.Fatalf("已装档不得重复：%v", items)
 	}
 }
 
 func TestFrpcVersionsOrder(t *testing.T) {
-	store := frpcStore{filepath.Join(t.TempDir(), "versions")}
-	for _, name := range []string{"v0.9.0", "v0.10.0", "v1.0.0", "not-a-version"} {
+	store := newFrpcStore(t.TempDir())
+	for _, name := range []string{"0.9.0", "0.10.0", "1.0.0", "not-a-version"} {
 		dir := filepath.Join(store.root, name)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -370,7 +381,7 @@ func TestFrpcVersionsOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(got, ",") != "v1.0.0,v0.10.0,v0.9.0" {
+	if strings.Join(got, ",") != "1.0.0,0.10.0,0.9.0" {
 		t.Fatalf("本地版本必须数值降序：%v", got)
 	}
 }
@@ -462,4 +473,56 @@ func TestFrpcConfigOffline(t *testing.T) {
 	}
 	// StopAll 幂等：全部收敛后调用不炸。
 	m.StopAll()
+}
+
+// TestFrpcLegacyDirMigratesToVersions 钉住旧落位迁移：frpc-managed/vX.Y.Z
+// 必须一次性搬进 versions/frpc/X.Y.Z，并在归墟账里留下 adopt 凭据。
+func TestFrpcLegacyDirMigratesToVersions(t *testing.T) {
+	root := t.TempDir()
+	oldDir := filepath.Join(root, "frpc-managed", "v0.72.1")
+	if err := os.MkdirAll(oldDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldDir, "frpc.exe"), []byte("inert"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := frpcMigrateLegacy(root); err != nil {
+		t.Fatal(err)
+	}
+	store := newFrpcStore(root)
+	got, err := store.versions()
+	if err != nil || len(got) != 1 || got[0] != "0.72.1" {
+		t.Fatalf("迁移后的落位版本不符：%v %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "frpc-managed")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("旧 frpc-managed 目录应已清空移除：%v", err)
+	}
+	book, err := ledger.ReadOwnLedger(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := book.Entries[spec.AppFrpc]
+	if e == nil || len(e.Versions) != 1 || e.Versions[0] != "0.72.1" {
+		t.Fatalf("迁移未记账：%+v", e)
+	}
+	rec := e.Takeovers["0.72.1"]
+	if rec.Kind != ledger.KindAdopt || rec.FromDir != oldDir || rec.Files != 1 || rec.ExeSHA256 == "" {
+		t.Fatalf("迁移凭据不符：%+v", rec)
+	}
+	if e.ActiveVersion != "0.72.1" {
+		t.Fatalf("首个迁移版本应认定生效：%q", e.ActiveVersion)
+	}
+
+	// 旧项目库里的 vX.Y.Z 绑定读入即归一成落位版本号。
+	projFile := filepath.Join(root, "data", "frpc", "projects.json")
+	if err := os.MkdirAll(filepath.Dir(projFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projFile, []byte(`{"projects":[{"id":"p1","name":"家里","version":"v0.72.1","server":{"addr":"a","port":7000}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db := openFrpcProjects(projFile)
+	if db.loadErr != nil || len(db.projects) != 1 || db.projects[0].Version != "0.72.1" {
+		t.Fatalf("旧版本绑定未归一：%v %+v", db.loadErr, db.projects)
+	}
 }

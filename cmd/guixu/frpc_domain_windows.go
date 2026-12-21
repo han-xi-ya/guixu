@@ -50,7 +50,7 @@ type frpcProxy struct {
 	Encrypt     bool   `json:"encrypt,omitempty"`   // 规则级传输加密
 }
 
-// frpcProject 一个穿透项目；Version 绑定归墟托管的 frpc 标签（vX.Y.Z）。
+// frpcProject 一个穿透项目；Version 绑定归墟落位树里的版本号（X.Y.Z，不带前导 v）。
 type frpcProject struct {
 	ID        string      `json:"id"`
 	Name      string      `json:"name"`
@@ -94,6 +94,8 @@ func (db *frpcProjectDB) reload() error {
 		if data.Projects[i].ID == "" {
 			data.Projects[i].ID = newFrpcID()
 		}
+		// 旧项目库里存的是上游标签 vX.Y.Z：读入即归一成落位版本号。
+		data.Projects[i].Version = frpcCanonicalVersion(data.Projects[i].Version)
 	}
 	db.projects = data.Projects
 	return nil

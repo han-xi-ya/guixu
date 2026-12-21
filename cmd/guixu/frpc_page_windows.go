@@ -25,7 +25,8 @@ import (
 // 多实例运行 + 日志抽屉；版本托管标签走统一远程版本表。
 // The owner cancels life on shutdown (not on navigation).
 func frpcPage(life context.Context, inv *vivaapp.Invalidator, root string) func(ui.C) {
-	store := frpcStore{filepath.Join(root, "frpc-managed")}
+	store := newFrpcStore(root)
+	migrateErr := frpcMigrateLegacy(root)
 	art := artifact.New()
 	art.CacheFile = dataroot.ReleasesCacheFileIn(root) // 清单落盘缓存：重启不冷拉，限流止血
 	fetch := func(ctx context.Context, a artifact.Asset, want, dst string, report func(int64, int64)) error {
@@ -36,6 +37,9 @@ func frpcPage(life context.Context, inv *vivaapp.Invalidator, root string) func(
 	mgr := newFrpcManager(inv.Invalidate)
 	var versions []string
 	var tag, selected, msg string
+	if migrateErr != nil {
+		msg = "迁移旧 frpc 目录失败：" + migrateErr.Error()
+	}
 	path := frpcDefaultConfig(root) // 导入与模板的默认位置：归墟自己的数据目录
 	var tab string                  // 右上角标签：空为控制台，否则为版本管理。
 	var op ipJob[string]
@@ -780,8 +784,9 @@ func frpcVersionRows(rels []frpcRelease, versions []string, selected string, run
 			FormText:   "zip",
 			ReleaseURL: "https://github.com/fatedier/frp/releases/tag/" + rel.tag,
 		}
+		version := frpcCanonicalVersion(rel.tag)
 		for _, v := range versions {
-			if v != rel.tag {
+			if v != version {
 				continue
 			}
 			r.Installed = true

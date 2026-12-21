@@ -124,9 +124,9 @@ guixudata\
     └── fileshare\  局域网快传默认分享根目录及收件箱 inbox\
 ```
 
-（内置的 TaskbarTB 也在 versions\ 里：versions\taskbartb\<版本>\，字节随归墟产物嵌入、释放后按路径托管启停。）
+（内置的 TaskbarTB 与 frpc 穿透的版本也在 versions\ 里：versions\taskbartb\<版本>\、versions\frpc\<版本>\，与托管软件同一棵树、同一套账；操作面在各自专属页。）
 
-升级后首次打开归墟，会把旧的 `piik\`、`wechat\`、`fileshare\` 移入同一数据根的 `data\`。如果新旧位置同时存在，会报错并保留两边，不覆盖。
+升级后首次打开归墟，会把旧的 `piik\`、`wechat\`、`fileshare\` 移入同一数据根的 `data\`，并把旧的 `frpc-managed\vX.Y.Z\` 迁入 `versions\frpc\X.Y.Z\`。如果新旧位置同时存在，会报错并保留两边，不覆盖。
 
 默认在 exe 同级；设置 → 存储目录可改绑新目录（只改下次启动位置，不搬文件），目录树实时显示各级大小、文件数与用途。
 
