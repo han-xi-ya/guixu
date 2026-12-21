@@ -9,6 +9,7 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
+	gx "guixu/internal/ui"
 )
 
 // Only the UI thread reads or writes busy and the form.
@@ -32,7 +33,7 @@ func (p *instancePathPicker) buttons(c ui.C, inv *app.Invalidator, form *instanc
 			}
 		})
 	}
-	if form.needsDir() && ui.Button(c.Key("pick-target"), "选择父目录并输入新目录名").Disabled(busy || p.busy).Clicked() {
+	if form.needsDir() && gx.Button(c.Key("pick-target"), "选择父目录并输入新目录名", gx.ButtonInline).Outline().Disabled(busy || p.busy).Clicked() {
 		choose(true)
 	}
 	if form.needsFile() {
@@ -40,7 +41,7 @@ func (p *instancePathPicker) buttons(c ui.C, inv *app.Invalidator, form *instanc
 		if form.importing() {
 			label = "选择导入归档"
 		}
-		if ui.Button(c.Key("pick-archive"), label).Disabled(busy || p.busy).Clicked() {
+		if gx.Button(c.Key("pick-archive"), label, gx.ButtonInline).Outline().Disabled(busy || p.busy).Clicked() {
 			choose(false)
 		}
 	}

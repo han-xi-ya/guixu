@@ -142,14 +142,14 @@ func TestPageWheel(t *testing.T) {
 				t.Log("未观察到纵向溢出或位移")
 			}
 			check(t)
-			tabs := map[string][]string{"settings": {"外观主题", "常规偏好", "存储目录", "系统管理", "关于与更新"}, "wsl": {"WSL 本体", "集成"}}
+			tabs := map[string][]string{"settings": {"外观主题", "常规偏好", "存储目录", "系统管理", "关于与更新"}, "wsl": {"发行版", "添加", "版本", "端口", "USB", "维护"}}
 			if _, ok := spec.Get(p.id); ok {
 				tabs[p.id] = []string{"版本管理"}
 			}
 			for _, tab := range tabs[p.id] {
 				t.Run(tab, func(t *testing.T) {
 					for _, h := range frame().Hits {
-						if h.Role == gfx.RoleButton && h.Label == tab {
+						if (h.Role == gfx.RoleButton || h.Role == gfx.RoleTab) && h.Label == tab {
 							if err := d.Click(h.Bounds.X+h.Bounds.Width/2, h.Bounds.Y+h.Bounds.Height/2); err != nil {
 								t.Fatal(err)
 							}

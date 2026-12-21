@@ -15,6 +15,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	"guixu/internal/platform/windows/fileinfo"
 	"guixu/internal/platform/windows/pathinfo"
+	gx "guixu/internal/ui"
 )
 
 type instancePlan struct{ op, name, base, newName, dir, file string }
@@ -257,7 +258,7 @@ func (p instancePlan) execute(ctx context.Context) (string, error) {
 		return run("--unregister", p.name)
 	case "移动":
 		return run("--manage", p.name, "--move", p.dir)
-	case "导入 tar", "导入 VHDX":
+	case "导入 tar", "导入 tar.gz", "导入 VHDX":
 		if err = os.Mkdir(p.dir, 0700); err != nil {
 			return "", err
 		}
@@ -270,27 +271,32 @@ func (p instancePlan) execute(ctx context.Context) (string, error) {
 	return "", errors.New("未知操作")
 }
 
-func newWslInstancesWithStage(inv *app.Invalidator, stage *wslStageMonitor) func(ui.C) {
+func newWslInstancesWithStage(inv *app.Invalidator, stage *wslStageMonitor, dirty *bool) func(ui.C) {
 	var list ipJob[map[string]string]
 	var job ipJob[string]
 	var form instancePlan
 	var pending *instancePlan
 	var phrase, msg string
 	var history wslExports
-	facts, factsRecheck := newDistroFactsView(inv)
+	panel := newWslFactsPanel(inv)
 	var paths instancePathPicker
 	groups := []struct {
 		label   string
 		actions []string
 	}{
 		{"日常使用", []string{"打开终端", "打开文件夹", "启动", "设为默认"}},
-		{"备份与导入", []string{"导出 tar", "导出 tar.gz", "导出 VHDX", "导入 tar", "导入 tar.gz", "导入 VHDX"}},
+		{"备份", []string{"导出 tar", "导出 tar.gz", "导出 VHDX"}},
 		{"存储管理", []string{"移动", "克隆", "压缩"}},
 		{"停止与移除", []string{"重启", "终止", "注销"}},
 	}
 	group := 0
 	var stageActive bool
 	return func(c ui.C) {
+		if dirty != nil && *dirty {
+			*dirty = false
+			list.restart(inv.Invalidate, time.Minute, func(context.Context) (map[string]string, error) { return lifecycleLocations() })
+			panel.recheck()
+		}
 		list.poll()
 		wasJob := job.done != nil
 		job.poll()
@@ -300,136 +306,297 @@ func newWslInstancesWithStage(inv *app.Invalidator, stage *wslStageMonitor) func
 			// 动作落定：动作前抓的实例清单与实例详情都按旧现场作废，立刻各重探一次——
 			// 运行状态自动跟上实测，不逼人手点刷新；手动刷新钮保留兜底。
 			list.restart(inv.Invalidate, time.Minute, func(context.Context) (map[string]string, error) { return lifecycleLocations() })
-			factsRecheck()
+			panel.recheck()
 		}
+		panel.frame()
+		names := make([]string, 0, len(list.value))
+		for n := range list.value {
+			names = append(names, n)
+		}
+		slices.Sort(names)
 		busy := pending != nil || list.done != nil || job.done != nil || paths.busy || stage.snapshot().active
-		managementSection(c, "发行版实例", func() {
-			if ui.Button(c.Key("refresh"), "刷新已注册实例").Disabled(busy).Clicked() || list.status == "" {
-				list.start(inv.Invalidate, time.Minute, func(context.Context) (map[string]string, error) { return lifecycleLocations() })
-				form.selectInstance("", "")
-				msg = ""
-				busy = true
-			}
-			ui.Wrap(c, list.status)
-			names := make([]string, 0, len(list.value))
-			for n := range list.value {
-				names = append(names, n)
-			}
-			slices.Sort(names)
-			for _, n := range names {
-				if ui.Button(c.Key("d:"+n), n).Disabled(busy || n == form.name).Clicked() {
-					form.selectInstance(n, list.value[n])
+		managementSection(c, "本机发行版", func() {
+			ui.Row(c.Key("head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				if list.done != nil {
+					gx.Badge(c, "正在经本机 wsl.exe 读取发行版现状…", gx.BadgeNeutral)
+				} else if list.status == "已完成" {
+					gx.Badge(c, fmt.Sprintf("%d 个发行版", len(names)), gx.BadgeNeutral)
+				}
+				ui.Spacer(c).Grow(1)
+				if gx.Button(c.Key("refresh"), "刷新已注册实例", gx.ButtonToolbar).Outline().Disabled(busy).Clicked() || list.status == "" {
+					list.start(inv.Invalidate, time.Minute, func(context.Context) (map[string]string, error) { return lifecycleLocations() })
+					form.selectInstance("", "")
 					msg = ""
-				}
-			}
-			if form.name != "" {
-				ui.Wrap(c, "当前发行版："+form.name+"  "+form.base)
-			} else if list.status == "已完成" && len(names) == 0 {
-				ui.Wrap(c, "本机还没有发行版。可到「控制台与安装」安装，或在「备份与导入」恢复归档。")
-			} else if len(names) > 0 {
-				ui.Wrap(c, "先选择要操作的发行版。导入备份不需要选择。")
-			}
-			ui.Flow(c.Key("groups")).Gap(6).Children(func() {
-				for i, g := range groups {
-					if ui.Button(c.KeyInt(i), g.label).Outline().Disabled(busy || i == group).Clicked() {
-						group, msg = i, ""
-						form.selectOperation("")
-					}
+					busy = true
+					panel.recheck()
 				}
 			})
-			ui.Flow(c.Key("actions")).Gap(6).Children(func() {
-				for _, op := range groups[group].actions {
-					importing := (instancePlan{op: op}).importing()
-					if ui.Button(c.Key("o:"+op), op).Disabled(busy || form.op == op || (!importing && form.name == "")).Clicked() {
-						form.selectOperation(op)
-						msg = ""
-					}
-				}
-			})
-			if form.op == "" || pending != nil {
-				return
-			}
-			c := c.Key("form:" + form.op)
-			ui.Wrap(c, "准备操作："+form.op)
-			if form.importing() || form.op == "克隆" {
-				ui.TextField(c.Key("new"), &form.newName, "新实例名", "Ubuntu-copy")
-			}
-			if form.needsDir() {
-				ui.TextField(c.Key("dir"), &form.dir, "目标目录（必须不存在）", `D:\WSL\Ubuntu-copy`)
-			}
-			if form.needsFile() {
-				ui.TextField(c.Key("archive"), &form.file, "归档完整路径（注销、克隆、压缩会先创建 tar 备份）", `D:\Backup\ubuntu.tar`)
-			}
-			paths.buttons(c, inv, &form, busy, &msg)
-			if ui.Button(c.Key("preview"), "预览操作").Disabled(busy || paths.busy || form.op == "").Clicked() {
-				if e := form.check(list.value); e != nil {
-					msg = e.Error()
+			if list.done == nil && list.status != "" && list.status != "已完成" {
+				if strings.HasPrefix(list.status, "失败") {
+					ui.Wrap(c, list.status).Color(c.Theme().Danger)
 				} else {
-					snapshot := form
-					pending = &snapshot
-					phrase, msg = "", ""
+					ui.Wrap(c, list.status).Muted()
 				}
 			}
-			ui.Wrap(c, msg)
+			if list.status == "已完成" && len(names) == 0 {
+				wslCallout(c.Key("empty"), wslToneNeutral, func(c ui.C) {
+					ui.Wrap(c, "WSL 已安装但还没有发行版 —— 到「添加实例」页挑一个来源（官方商店 / tar / VHDX 盘）。").FontSize(12)
+				})
+			}
+			if len(names) > 0 {
+				ui.Container(c.Key("distro-table")).FillWidth().Children(func() {
+					wide := c.AtLeast(ui.Width(760))
+					if wide {
+						ui.Row(c.Key("th")).FillWidth().Gap(8).PadX(8).PadY(4).Radius(6).Background(c.Theme().Muted).Items(ui.Center).Children(func() {
+							ui.Text(c, "发行版").FontSize(11).Muted().Width(160)
+							ui.Text(c, "状态").FontSize(11).Muted().Width(84)
+							ui.Text(c, "版本").FontSize(11).Muted().Width(64)
+							ui.Text(c, "路径").FontSize(11).Muted().Grow(1)
+							ui.Text(c, "操作").FontSize(11).Muted().Width(300).Shrink(0)
+						})
+					}
+					for idx, n := range names {
+						if idx > 0 {
+							ui.Divider(c).FillWidth()
+						}
+						selected := n == form.name
+						fact, hasFact := panel.fact(n)
+						rk := c.Key("d:" + n)
+						if wide {
+							row := ui.Row(rk).FillWidth().Items(ui.Center).Gap(8).PadX(8).PadY(6)
+							if selected {
+								row = row.Background(c.Theme().Primary.WithAlpha(0.08).Over(c.Theme().Card))
+							}
+							row.Children(func() {
+								ui.Flow(rk.Key("name-col")).Width(160).Gap(4).Items(ui.Center).Children(func() {
+									ui.Text(rk, n).Bold().Mono().Ellipsis()
+									if hasFact && fact.isDefault {
+										gx.Badge(rk, "默认", gx.BadgeAccent)
+									}
+								})
+								ui.Column(rk.Key("state-col")).Width(84).Children(func() {
+									if hasFact {
+										if fact.running {
+											gx.Badge(rk, "运行中", gx.BadgeAccent)
+										} else {
+											gx.Badge(rk, "已停止", gx.BadgeNeutral)
+										}
+									} else {
+										ui.Text(rk, "—").Muted()
+									}
+								})
+								ui.Column(rk.Key("ver-col")).Width(64).Children(func() {
+									if hasFact && fact.generation != "" {
+										ui.Text(rk, fact.generation).Mono().FontSize(12)
+									} else {
+										ui.Text(rk, "—").Muted()
+									}
+								})
+								ui.Text(rk, list.value[n]).FontSize(12).Muted().Mono().Grow(1).Shrink(1).Ellipsis()
+								ui.Flow(rk.Key("row-ops")).Width(300).Shrink(0).Gap(4).Items(ui.Center).Children(func() {
+									for _, q := range []struct {
+										label, op string
+										danger    bool
+									}{
+										{"终端", "打开终端", false},
+										{"导出", "导出 tar.gz", false},
+										{"重启", "重启", false},
+										{"注销", "注销", true},
+									} {
+										b := gx.Button(rk.Key("q:"+q.op), q.label, gx.ButtonInline)
+										if q.danger {
+											b = b.DestructiveOutline()
+										} else {
+											b = b.Outline()
+										}
+										if b.Disabled(busy).Clicked() && (!selected || form.op != q.op) {
+											if !selected {
+												form.selectInstance(n, list.value[n])
+											}
+											form.selectOperation(q.op)
+											msg = ""
+										}
+									}
+									more := "更多"
+									if selected {
+										more = "收起"
+									}
+									if gx.Button(rk.Key("manage"), more, gx.ButtonInline).Outline().Disabled(busy).Clicked() {
+										if selected {
+											form.selectInstance("", "")
+										} else {
+											form.selectInstance(n, list.value[n])
+										}
+										msg = ""
+									}
+								})
+							})
+						} else {
+							row := ui.Column(rk).FillWidth().Gap(4).Pad(8)
+							if selected {
+								row = row.Background(c.Theme().Primary.WithAlpha(0.08).Over(c.Theme().Card))
+							}
+							row.Children(func() {
+								ui.Flow(rk.Key("head")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+									ui.Text(rk, n).Bold().Mono()
+									if hasFact && fact.isDefault {
+										gx.Badge(rk, "默认", gx.BadgeAccent)
+									}
+									if hasFact {
+										if fact.running {
+											gx.Badge(rk, "运行中", gx.BadgeAccent)
+										} else {
+											gx.Badge(rk, "已停止", gx.BadgeNeutral)
+										}
+										if fact.generation != "" {
+											gx.Badge(rk, fact.generation, gx.BadgeNeutral)
+										}
+									}
+									manageLabel := "操作"
+									if selected {
+										manageLabel = "收起"
+									}
+									if gx.Button(rk.Key("manage"), manageLabel, gx.ButtonInline).Outline().Disabled(busy).Clicked() {
+										if selected {
+											form.selectInstance("", "")
+										} else {
+											form.selectInstance(n, list.value[n])
+										}
+										msg = ""
+									}
+								})
+								ui.Wrap(rk, list.value[n]).FontSize(12).Muted().Mono().Ellipsis()
+							})
+						}
+						if !selected {
+							continue
+						}
+						ek := c.Key("edit:" + n)
+						ui.Column(ek).FillWidth().Gap(8).Pad(10).Radius(8).Background(c.Theme().Muted).Border(1, c.Theme().Border).Children(func() {
+							prevGroup := group
+							ui.Tabs(ek.Key("groups"), &group, []int{0, 1, 2, 3}, func(i int) string { return groups[i].label }).Line().Disabled(busy)
+							if group != prevGroup {
+								msg = ""
+								form.selectOperation("")
+							}
+							ui.Flow(ek.Key("actions")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+								for _, op := range groups[group].actions {
+									b := gx.Button(ek.Key("o:"+op), op, gx.ButtonInline)
+									if form.op != op {
+										b = b.Outline()
+									}
+									if b.Disabled(busy).Clicked() && form.op != op {
+										form.selectOperation(op)
+										msg = ""
+									}
+								}
+							})
+							if form.op == "" {
+								ui.Wrap(ek, "选择上面的动作后填写参数并预览。").FontSize(12).Muted()
+							} else {
+								fk := ek.Key("form:" + form.op)
+								ui.Column(fk).FillWidth().Gap(6).Pad(8).Radius(6).Background(c.Theme().Card).Border(1, c.Theme().Border).Children(func() {
+									ui.Text(fk, "准备操作："+form.op).Bold()
+									if form.op == "克隆" {
+										wslField(fk.Key("new"), "新实例名", &form.newName, "Ubuntu-copy", 0)
+									}
+									if form.needsDir() {
+										wslField(fk.Key("dir"), "目标目录（必须不存在）", &form.dir, `D:\WSL\Ubuntu-copy`, 0)
+									}
+									if form.needsFile() {
+										wslField(fk.Key("archive"), "归档完整路径（注销、克隆、压缩会先创建 tar 备份）", &form.file, `D:\Backup\ubuntu.tar`, 0)
+									}
+									ui.Flow(fk.Key("pick")).FillWidth().Gap(6).Children(func() {
+										paths.buttons(fk, inv, &form, busy, &msg)
+									})
+									if gx.Button(fk.Key("preview"), "预览操作", gx.ButtonToolbar).Disabled(busy || paths.busy || form.op == "").Clicked() {
+										if e := form.check(list.value); e != nil {
+											msg = e.Error()
+										} else {
+											snapshot := form
+											pending = &snapshot
+											phrase, msg = "", ""
+										}
+									}
+								})
+							}
+							if msg != "" {
+								ui.Wrap(ek, msg).FontSize(12).Color(c.Theme().Danger)
+							}
+							ui.Divider(ek).FillWidth()
+							ui.Text(ek, "实例详情").FontSize(12).Bold()
+							if hasFact {
+								panel.details(ek, fact)
+							} else if fail := panel.failure(); fail != "" {
+								ui.Wrap(ek, fail).FontSize(12).Color(c.Theme().Danger)
+							} else {
+								ui.Wrap(ek, "正在读取实例详情…").FontSize(12).Muted()
+							}
+						})
+					}
+				})
+			}
+			if form.name == "" && len(names) > 0 {
+				ui.Wrap(c, "点「操作」展开发行版的动作与详情。").FontSize(12).Muted()
+			}
 		})
 		if pending != nil {
 			p := *pending
 			managementSection(c, "执行前确认", func() {
-				detail := p.op + "：" + p.subject()
-				if !p.importing() {
-					detail += "\n实例目录：" + p.base
-				}
-				if p.needsDir() {
-					detail += "\n目标目录：" + p.dir
-				}
-				if p.op == "克隆" {
-					detail += "\n克隆名：" + p.newName
-				}
-				if p.needsFile() {
-					detail += "\n归档：" + p.file
-				}
-				ui.Wrap(c, detail)
-				switch p.op {
-				case "打开终端", "打开文件夹":
-					ui.Wrap(c, "访问所选发行版可能会启动它。")
-				case "重启", "终止":
-					ui.Wrap(c, "此操作会中断所选发行版的全部进程，请先保存工作。其他发行版不会被终止。")
-				case "注销", "移动":
-					ui.Wrap(c, "注销会在备份成功后永久删除实例；移动前请独立备份。取消不会回滚已完成的步骤。")
-				case "克隆", "压缩":
-					ui.Wrap(c, "检查和备份阶段可取消；进入导入或原地压缩后不可取消。已生成的备份将保留。")
-				}
-				want := p.op + " " + p.subject()
-				ui.TextField(c.Key("phrase"), &phrase, "输入确认文字："+want, "")
-				if ui.Button(c.Key("back"), "取消预览").Clicked() {
+				switch wslPlanConfirm(c, p, &phrase) {
+				case wslPlanCancel:
 					pending = nil
-				} else if ui.Button(c.Key("go"), "执行已预览的操作").Disabled(phrase != want).Clicked() {
+				case wslPlanExecute:
 					pending = nil
-					// Capture the plan, not the editable form. Record completion even
-					// if the user has navigated away before the next frame.
 					if p.op != "打开终端" && p.op != "打开文件夹" {
-						list.value = nil
 						form.selectInstance("", "")
 					}
 					if p.staged() {
 						stage.start(p, inv.Invalidate)
-						return
+					} else {
+						job.start(inv.Invalidate, 24*time.Hour, func(ctx context.Context) (string, error) {
+							result, err := p.execute(ctx)
+							if err == nil && p.exporting() {
+								inv.Post(func() { history.record(p.name, p.file) })
+							}
+							return result, err
+						})
 					}
-					job.start(inv.Invalidate, 24*time.Hour, func(ctx context.Context) (string, error) {
-						result, err := p.execute(ctx)
-						if err == nil && p.exporting() {
-							inv.Post(func() { history.record(p.name, p.file) })
-						}
-						return result, err
-					})
 				}
 			})
 		}
-		if job.cancel != nil && ui.Button(c.Key("stop"), "请求取消").Clicked() {
-			job.cancel()
+		if job.status != "" || job.value != "" {
+			tone := wslToneNeutral
+			switch {
+			case strings.HasPrefix(job.status, "失败"):
+				tone = wslToneDanger
+			case job.status == "已完成":
+				tone = wslToneAccent
+			}
+			wslCallout(c.Key("job"), tone, func(c ui.C) {
+				if job.status != "" {
+					switch {
+					case job.status == "正在执行…":
+						gx.Badge(c, "任务进行中", gx.BadgeWarning)
+					case job.status == "已完成":
+						gx.Badge(c, "已完成", gx.BadgeAccent)
+					case strings.HasPrefix(job.status, "失败"):
+						gx.Badge(c, "失败", gx.BadgeDanger)
+					default:
+						wslStatusBadge(c, job.status)
+					}
+				}
+				if strings.HasPrefix(job.status, "失败") {
+					ui.Wrap(c, job.status).FontSize(12).Color(c.Theme().Danger)
+				}
+				if job.value != "" {
+					ui.Wrap(c, job.value).FontSize(12)
+				}
+				if job.cancel != nil && gx.Button(c.Key("stop"), "请求取消", gx.ButtonToolbar).Outline().Clicked() {
+					job.cancel()
+				}
+			})
 		}
-		ui.Wrap(c, job.status+" "+job.value)
-		history.view(c.Key("export-history"))
-		facts(c.Key("distro-facts"))
+		history.view(c)
 	}
 }

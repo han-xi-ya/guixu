@@ -12,6 +12,7 @@ import (
 
 	"github.com/vivaui/viva/ui"
 	"guixu/internal/platform/windows/pathinfo"
+	gx "guixu/internal/ui"
 )
 
 type instanceRunner func(context.Context, string, ...string) (string, error)
@@ -48,10 +49,41 @@ func (m *wslStageMonitor) banner(c ui.C) {
 		return
 	}
 	managementSection(c, s.title, func() {
-		ui.Wrap(c, s.phase+"\n"+s.detail)
-		if s.active && ui.Button(c.Key("cancel"), "请求取消").Disabled(!s.cancellable).Clicked() {
-			m.requestCancel()
+		tone := wslToneNeutral
+		switch {
+		case strings.HasPrefix(s.phase, "失败"):
+			tone = wslToneDanger
+		case s.active:
+			tone = wslToneWarning
+		case strings.HasPrefix(s.phase, "已取消"):
+			tone = wslToneNeutral
+		case s.detail != "":
+			tone = wslToneAccent
 		}
+		wslCallout(c, tone, func(c ui.C) {
+			ui.Row(c.Key("head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				label := "已结束"
+				btone := gx.BadgeNeutral
+				switch {
+				case s.active:
+					label, btone = "进行中", gx.BadgeWarning
+				case strings.HasPrefix(s.phase, "失败"):
+					label, btone = "失败", gx.BadgeDanger
+				case strings.HasPrefix(s.phase, "已取消"):
+					label, btone = "已取消", gx.BadgeNeutral
+				case strings.HasPrefix(s.phase, "已完成"):
+					label, btone = "已完成", gx.BadgeAccent
+				}
+				gx.Badge(c, label, btone)
+				ui.Text(c, s.phase).Bold().Grow(1).Ellipsis()
+			})
+			if s.detail != "" {
+				ui.Wrap(c, s.detail).FontSize(12).Muted()
+			}
+			if s.active && gx.Button(c.Key("cancel"), "请求取消", gx.ButtonToolbar).Outline().Disabled(!s.cancellable).Clicked() {
+				m.requestCancel()
+			}
+		})
 	})
 }
 func (m *wslStageMonitor) start(p instancePlan, wake func()) {

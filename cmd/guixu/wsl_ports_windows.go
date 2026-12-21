@@ -22,6 +22,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 	"guixu/internal/platform/windows/sysdir"
+	gx "guixu/internal/ui"
 )
 
 // Keep ownership as an open socket, not a port-number ledger: a port can be
@@ -357,7 +358,7 @@ func newWslPortsView(inv *app.Invalidator) func(ui.C) {
 		default:
 		}
 		managementSection(c, "本机 WSL 端口规则", func() {
-			ui.Wrap(c, "仅在归墟运行期间监听 Windows 回环地址。流量交给所选发行版内的 /usr/bin/socat；不修改 netsh 或防火墙。")
+			ui.Wrap(c, "仅在归墟运行期间监听 Windows 回环地址。流量交给所选发行版内的 /usr/bin/socat；不修改 netsh 或防火墙。").Muted().FontSize(12)
 			if pending != nil {
 				p := *pending
 				title := "确认创建"
@@ -365,127 +366,197 @@ func newWslPortsView(inv *app.Invalidator) func(ui.C) {
 					title = "确认撤销"
 				} else if editing != nil {
 					title = "确认修改"
-					ui.Wrap(c, "原规则："+editing.spec.Load().String())
-					ui.Wrap(c, "更换监听端口将断开旧连接；保留监听端口时仅新连接使用新目标。")
 				}
-				ui.Wrap(c, title+"："+p.String())
-				if remove == nil {
-					ui.Wrap(c, "本机其他进程也能连接此监听。需要目标发行版已有 socat；不会自动安装。")
-				} else {
-					ui.Wrap(c, "将断开此规则的现有连接。")
-				}
-				if ui.Button(c.Key("cancel-plan"), "取消").Clicked() {
-					pending, remove = nil, nil
-					editing = nil
-					return
-				}
-				if ui.Button(c.Key("apply-plan"), title).Clicked() {
-					if remove != nil {
-						remove.stop()
-						rules = slices.DeleteFunc(rules, func(r *wslPortRule) bool { return r == remove })
-						msg = "规则已撤销。"
-					} else {
-						ch := make(chan added, 1)
-						adding = ch
-						msg = "正在确认目标并打开监听…"
-						checking, cancelCheck = context.WithTimeout(context.Background(), 10*time.Second)
-						go func(ctx context.Context, old *wslPortRule) {
-							ln, err := wslPortPrepare(ctx, old, p, wslPortProbe, net.Listen)
-							ch <- added{ln, p, err}
-							inv.Invalidate()
-						}(checking, editing)
+				wslCallout(c.Key("confirm-rule"), wslToneWarning, func(c ui.C) {
+					ui.Text(c, title).Bold()
+					if remove == nil && editing != nil {
+						ui.Wrap(c, "原规则："+editing.spec.Load().String()).FontSize(12)
+						ui.Wrap(c, "更换监听端口将断开旧连接；保留监听端口时仅新连接使用新目标。").FontSize(12)
 					}
-					pending, remove = nil, nil
-				}
+					wslSoftBox(c.Key("spec"), func(c ui.C) {
+						ui.Wrap(c, p.String()).FontSize(12).Mono()
+					})
+					if remove == nil {
+						ui.Wrap(c, "本机其他进程也能连接此监听。需要目标发行版已有 socat；不会自动安装。").FontSize(12)
+					} else {
+						ui.Wrap(c, "将断开此规则的现有连接。").FontSize(12)
+					}
+					ui.Flow(c.Key("actions")).Gap(6).Children(func() {
+						if gx.Button(c.Key("cancel-plan"), "取消", gx.ButtonToolbar).Outline().Clicked() {
+							pending, remove = nil, nil
+							editing = nil
+						}
+						if gx.Button(c.Key("apply-plan"), title, gx.ButtonToolbar).Clicked() {
+							if remove != nil {
+								remove.stop()
+								rules = slices.DeleteFunc(rules, func(r *wslPortRule) bool { return r == remove })
+								msg = "规则已撤销。"
+							} else {
+								ch := make(chan added, 1)
+								adding = ch
+								msg = "正在确认目标并打开监听…"
+								checking, cancelCheck = context.WithTimeout(context.Background(), 10*time.Second)
+								go func(ctx context.Context, old *wslPortRule) {
+									ln, err := wslPortPrepare(ctx, old, p, wslPortProbe, net.Listen)
+									ch <- added{ln, p, err}
+									inv.Invalidate()
+								}(checking, editing)
+							}
+							pending, remove = nil, nil
+						}
+					})
+				})
 				return
 			}
 			busy := adding != nil || list.done != nil
-			if adding != nil && ui.Button(c.Key("cancel-check"), "取消应用").Clicked() {
-				cancelCheck()
-			}
-			if ui.Button(c.Key("discover"), "读取运行中的发行版").Disabled(busy).Clicked() {
-				selected = ""
-				msg = ""
-				list.start(inv.Invalidate, 8*time.Second, wslPortDistros)
-			}
-			if list.status != "" {
-				ui.Wrap(c, fmt.Sprintf("%s · %d 个发行版", list.status, len(list.value)))
-			}
-			for _, name := range list.value {
-				if ui.Button(c.Key("distro-"+name), name).Outline().Disabled(busy || selected == name).Clicked() {
-					selected = name
+			ui.Flow(c.Key("run-head")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				gx.Badge(c, fmt.Sprintf("本次会话规则 %d 条", len(rules)), gx.BadgeNeutral)
+				if list.done != nil {
+					gx.Badge(c, "正在读取运行中的发行版…", gx.BadgeNeutral)
+				} else if list.status == "已完成" {
+					gx.Badge(c, fmt.Sprintf("运行中发行版 %d 个", len(list.value)), gx.BadgeNeutral)
+				}
+				if adding != nil {
+					gx.Badge(c, "正在打开监听…", gx.BadgeNeutral)
+				}
+				if adding != nil && gx.Button(c.Key("cancel-check"), "取消应用", gx.ButtonToolbar).Outline().Clicked() {
+					cancelCheck()
+				}
+				if gx.Button(c.Key("discover"), "读取运行中的发行版", gx.ButtonToolbar).Outline().Disabled(busy).Clicked() {
+					selected = ""
+					msg = ""
+					list.start(inv.Invalidate, 8*time.Second, wslPortDistros)
+				}
+			})
+			if list.done == nil && list.status != "" && list.status != "已完成" {
+				if strings.HasPrefix(list.status, "失败") {
+					ui.Wrap(c, list.status).Color(c.Theme().Danger)
+				} else {
+					ui.Wrap(c, list.status).Muted()
 				}
 			}
-			ui.Wrap(c, "目标发行版："+selected)
-			ui.TextField(c.Key("listen"), &host, "Windows 监听端口", "如 18080")
-			ui.TextField(c.Key("guest"), &guest, "发行版服务端口", "如 8080")
-			label := "预览新规则"
+			if len(list.value) > 0 {
+				ui.Flow(c.Key("distros")).FillWidth().Gap(6).Children(func() {
+					for _, name := range list.value {
+						b := gx.Button(c.Key("distro:"+name), name, gx.ButtonInline)
+						if selected != name {
+							b = b.Outline()
+						}
+						if b.Disabled(busy).Clicked() {
+							selected = name
+						}
+					}
+				})
+			}
+			ui.Row(c.Key("target")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+				ui.Text(c, "目标发行版").FontSize(12).Muted()
+				if selected != "" {
+					gx.Badge(c, selected, gx.BadgeAccent)
+				} else {
+					ui.Text(c, "尚未选择").FontSize(12).Muted()
+				}
+			})
+			ui.Flow(c.Key("form-row")).FillWidth().Gap(8).Items(ui.End).Children(func() {
+				wslField(c.Key("listen"), "Windows 监听端口", &host, "如 18080", 140)
+				wslField(c.Key("guest"), "发行版服务端口", &guest, "如 8080", 140)
+				label := "预览新规则"
+				if editing != nil {
+					label = "预览修改"
+				}
+				if gx.Button(c.Key("preview-add"), label, gx.ButtonToolbar).Disabled(busy || selected == "").Clicked() {
+					h, e := wslPortNumber(host)
+					g, f := wslPortNumber(guest)
+					switch {
+					case e != nil || f != nil:
+						msg = "两个端口均须为 1 至 65535 的数字"
+					case h == g:
+						msg = "请使用不同端口，避免镜像网络中的转发环路。"
+					default:
+						pending = &wslPortSpec{selected, h, g}
+					}
+				}
+				if editing != nil {
+					if gx.Button(c.Key("cancel-edit"), "退出编辑", gx.ButtonToolbar).Outline().Disabled(busy).Clicked() {
+						editing = nil
+					}
+				}
+			})
 			if editing != nil {
-				label = "预览修改"
-				ui.Wrap(c, "正在编辑："+editing.spec.Load().String())
-				if ui.Button(c.Key("cancel-edit"), "退出编辑").Disabled(busy).Clicked() {
-					editing = nil
-				}
+				ui.Wrap(c, "正在编辑："+editing.spec.Load().String()).FontSize(12).Muted().Mono()
 			}
-			if ui.Button(c.Key("preview-add"), label).Disabled(busy || selected == "").Clicked() {
-				h, e := wslPortNumber(host)
-				g, f := wslPortNumber(guest)
-				switch {
-				case e != nil || f != nil:
-					msg = "两个端口均须为 1 至 65535 的数字"
-				case h == g:
-					msg = "请使用不同端口，避免镜像网络中的转发环路。"
-				default:
-					pending = &wslPortSpec{selected, h, g}
-				}
+			wslFeedbackLine(c, msg)
+			ui.Divider(c).FillWidth()
+			ui.Row(c.Key("rules-head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "本次运行创建的规则").Bold()
+				gx.Badge(c, fmt.Sprintf("%d 条", len(rules)), gx.BadgeNeutral)
+			})
+			if len(rules) == 0 {
+				ui.Wrap(c, "还没有规则。选择运行中的发行版并填写端口后可预览创建。").FontSize(12).Muted()
 			}
-			ui.Wrap(c, fmt.Sprintf("本次运行创建的规则：%d", len(rules)))
 			for _, r := range rules {
 				p := r.spec.Load()
-				ui.Wrap(c, p.String())
-				if ui.Button(c.Key(fmt.Sprint("edit-", p.host)), "编辑").Disabled(busy).Clicked() {
-					editing, selected = r, p.distro
-					host, guest = strconv.Itoa(int(p.host)), strconv.Itoa(int(p.guest))
-					msg = ""
-				}
-				if ui.Button(c.Key(fmt.Sprint("persist-", p.host)), "写入持久账本").Disabled(busy || editing != nil).Clicked() {
-					led, _, err := wslPortLedgerUpsert(ledger, *p)
-					if err != nil {
-						msg = err.Error()
-					} else {
-						ledger = led
-						persistLedger("已写入持久账本：重启归墟后该规则可恢复（或在恢复方式开关下自动恢复）。")
-					}
-				} else if slices.ContainsFunc(ledger.Rules, func(e wslPortLedgerRule) bool { return e.Host == p.host }) {
-					ui.Wrap(c, "该端口已在持久账本中。")
-				}
-				if ui.Button(c.Key(fmt.Sprint("remove-", p.host)), "预览撤销").Disabled(busy || editing != nil).Clicked() {
-					remove, pending = r, p
-				}
+				rk := c.Key(fmt.Sprintf("rule-%d", p.host))
+				ui.Column(rk).FillWidth().Gap(6).Pad(8).Radius(8).Background(c.Theme().Muted).Children(func() {
+					ui.Row(rk.Key("head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+						ui.Wrap(rk, p.String()).FontSize(12).Mono().Grow(1)
+						gx.Badge(rk, "监听中", gx.BadgeAccent)
+					})
+					ui.Flow(rk.Key("ops")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+						if gx.Button(rk.Key("edit"), "编辑", gx.ButtonInline).Outline().Disabled(busy).Clicked() {
+							editing, selected = r, p.distro
+							host, guest = strconv.Itoa(int(p.host)), strconv.Itoa(int(p.guest))
+							msg = ""
+						}
+						inLedger := slices.ContainsFunc(ledger.Rules, func(e wslPortLedgerRule) bool { return e.Host == p.host })
+						if gx.Button(rk.Key("persist"), "写入持久账本", gx.ButtonInline).Outline().Disabled(busy || editing != nil).Clicked() {
+							led, _, err := wslPortLedgerUpsert(ledger, *p)
+							if err != nil {
+								msg = err.Error()
+							} else {
+								ledger = led
+								persistLedger("已写入持久账本：重启归墟后该规则可恢复（或在恢复方式开关下自动恢复）。")
+							}
+						}
+						if inLedger {
+							gx.Badge(rk, "已在持久账本", gx.BadgeNeutral)
+						}
+						if gx.Button(rk.Key("remove"), "预览撤销", gx.ButtonInline).DestructiveOutline().Disabled(busy || editing != nil).Clicked() {
+							remove, pending = r, p
+						}
+					})
+				})
 			}
-			ui.Wrap(c, "持久规则（重启归墟后仍在）").FontSize(c.Theme().Metrics.ScaledText(17)).Bold()
-			ui.Wrap(c, "归墟不落 netsh、不弹提权：持久的是本工具自己的回环监听账本。恢复动作只发生在归墟运行且打开本页时；系统 portproxy 规则仍只读展示。")
+			ui.Divider(c).FillWidth()
+			ui.Row(c.Key("ledger-head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "持久规则（重启归墟后仍在）").Bold()
+				if ledgerErr == nil {
+					gx.Badge(c, fmt.Sprintf("%d 条", len(ledger.Rules)), gx.BadgeNeutral)
+				}
+			})
+			ui.Wrap(c, "归墟不落 netsh、不弹提权：持久的是本工具自己的回环监听账本。恢复动作只发生在归墟运行且打开本页时；系统 portproxy 规则仍只读展示。").Muted().FontSize(12)
 			if ledgerErr != nil {
-				ui.Wrap(c, "账本不可用："+ledgerErr.Error())
-				clearLabel := "删除损坏账本文件"
-				if clearArmed {
-					clearLabel = "确认删除账本文件"
-				}
-				if ui.Button(c.Key("ledger-clear"), clearLabel).Clicked() {
-					if !clearArmed {
-						clearArmed = true
-					} else if err := os.Remove(wslPortRulesPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-						msg = "删除账本文件失败：" + err.Error()
-					} else {
-						clearArmed = false
-						ledger = wslPortLedger{}
-						ledgerErr = nil
-						persistLedger("损坏账本已删除，可重新建立规则。")
+				wslCallout(c.Key("ledger-err"), wslToneWarning, func(c ui.C) {
+					ui.Wrap(c, "账本不可用："+ledgerErr.Error())
+					clearLabel := "删除损坏账本文件"
+					if clearArmed {
+						clearLabel = "确认删除账本文件"
 					}
-				}
+					if gx.Button(c.Key("ledger-clear"), clearLabel, gx.ButtonToolbar).DestructiveOutline().Clicked() {
+						if !clearArmed {
+							clearArmed = true
+						} else if err := os.Remove(wslPortRulesPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+							msg = "删除账本文件失败：" + err.Error()
+						} else {
+							clearArmed = false
+							ledger = wslPortLedger{}
+							ledgerErr = nil
+							persistLedger("损坏账本已删除，可重新建立规则。")
+						}
+					}
+				})
 			} else {
 				wantAuto := ledger.AutoRestore
-				ui.Checkbox(c.Key("auto-restore"), &wantAuto, "恢复方式：打开本页时自动恢复（默认关：只入账本，点「恢复」才生效）")
+				ui.Checkbox(c.Key("auto-restore"), &wantAuto, "打开本页时自动恢复")
 				if wantAuto != ledger.AutoRestore {
 					ledger.AutoRestore = wantAuto
 					persistLedger("")
@@ -495,68 +566,99 @@ func newWslPortsView(inv *app.Invalidator) func(ui.C) {
 						msg = "已关闭自动恢复；账本保留，「立即恢复」仍可手动触发。"
 					}
 				}
+				ui.Wrap(c, "默认关：只入账本，点「恢复」才生效；未运行、无 socat 或端口被占的会如实失败并记入账本状态。").Muted().FontSize(12)
 				if plan := wslPortReplayPlan(ledger, livePorts()); len(plan) > 0 {
-					ui.Wrap(c, fmt.Sprintf("待恢复：%d 条（未运行、无 socat 或端口被占的会如实失败并记入账本状态）", len(plan)))
-					if ui.Button(c.Key("ledger-replay"), "立即恢复").Disabled(replay.done != nil).Clicked() {
-						startReplay(plan)
-					}
+					ui.Row(c.Key("replay")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+						gx.Badge(c, fmt.Sprintf("待恢复 %d 条", len(plan)), gx.BadgeWarning)
+						ui.Spacer(c).Grow(1)
+						if gx.Button(c.Key("ledger-replay"), "立即恢复", gx.ButtonToolbar).Outline().Disabled(replay.done != nil).Clicked() {
+							startReplay(plan)
+						}
+					})
 				}
-				ui.Wrap(c, fmt.Sprintf("持久规则：%d 条", len(ledger.Rules)))
+				ui.Wrap(c, fmt.Sprintf("持久规则：%d 条", len(ledger.Rules))).FontSize(12).Muted()
 				for _, e := range ledger.Rules {
-					line := e.String()
-					if !e.Enabled {
-						line += "（已停用）"
-					}
-					if e.LastStatus != "" {
-						line += " 最近：" + e.LastStatus + " · " + e.LastAt
-					}
-					ui.Wrap(c, line)
-					if isLive(e.Host) {
-						ui.Wrap(c, "当前会话已监听此端口。")
-					}
-					label := "停用"
-					if !e.Enabled {
-						label = "启用"
-					}
-					if ui.Button(c.Key(fmt.Sprint("ledger-toggle-", e.ID)), label).Disabled(replay.done != nil).Clicked() {
-						led, err := wslPortLedgerSetEnabled(ledger, e.ID, !e.Enabled)
-						if err != nil {
-							msg = err.Error()
-						} else {
-							ledger = led
-							persistLedger("账本已更新。")
+					ek := c.Key("ledger:" + e.ID)
+					ui.Column(ek).FillWidth().Gap(4).Pad(8).Radius(8).Background(c.Theme().Muted).Children(func() {
+						ui.Row(ek.Key("head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+							ui.Wrap(ek, e.String()).FontSize(12).Mono().Grow(1)
+							if e.Enabled {
+								gx.Badge(ek, "启用", gx.BadgeAccent)
+							} else {
+								gx.Badge(ek, "已停用", gx.BadgeNeutral)
+							}
+						})
+						if e.LastStatus != "" {
+							last := "最近：" + e.LastStatus + " · " + e.LastAt
+							switch {
+							case strings.HasPrefix(e.LastStatus, "恢复失败"):
+								ui.Wrap(ek, last).FontSize(12).Color(c.Theme().Danger)
+							case strings.HasPrefix(e.LastStatus, "已恢复"):
+								ui.Wrap(ek, last).FontSize(12).Color(c.Theme().Success)
+							default:
+								ui.Wrap(ek, last).FontSize(12).Muted()
+							}
 						}
-					}
-					rmLabel := "移除"
-					if armRemove == e.ID {
-						rmLabel = "确认移除"
-					}
-					if ui.Button(c.Key(fmt.Sprint("ledger-remove-", e.ID)), rmLabel).Disabled(replay.done != nil).Clicked() {
-						if armRemove != e.ID {
-							armRemove = e.ID
-						} else if led, removed, err := wslPortLedgerRemove(ledger, e.ID); err != nil {
-							msg = err.Error()
-						} else {
-							ledger, armRemove = led, ""
-							persistLedger(fmt.Sprintf("已从账本移除 %d；当前会话监听未动，需要断开请点该规则的「预览撤销」。", removed.Host))
+						if isLive(e.Host) {
+							gx.Badge(ek, "当前会话已监听此端口", gx.BadgeAccent)
 						}
-					} else if armRemove != "" && armRemove != e.ID {
-						armRemove = ""
-					}
+						ui.Flow(ek.Key("ops")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+							label := "停用"
+							if !e.Enabled {
+								label = "启用"
+							}
+							if gx.Button(ek.Key("toggle"), label, gx.ButtonInline).Outline().Disabled(replay.done != nil).Clicked() {
+								led, err := wslPortLedgerSetEnabled(ledger, e.ID, !e.Enabled)
+								if err != nil {
+									msg = err.Error()
+								} else {
+									ledger = led
+									persistLedger("账本已更新。")
+								}
+							}
+							rmLabel := "移除"
+							if armRemove == e.ID {
+								rmLabel = "确认移除"
+							}
+							if gx.Button(ek.Key("remove"), rmLabel, gx.ButtonInline).DestructiveOutline().Disabled(replay.done != nil).Clicked() {
+								if armRemove != e.ID {
+									armRemove = e.ID
+								} else if led, removed, err := wslPortLedgerRemove(ledger, e.ID); err != nil {
+									msg = err.Error()
+								} else {
+									ledger, armRemove = led, ""
+									persistLedger(fmt.Sprintf("已从账本移除 %d；当前会话监听未动，需要断开请点该规则的「预览撤销」。", removed.Host))
+								}
+							} else if armRemove != "" && armRemove != e.ID {
+								armRemove = ""
+							}
+						})
+					})
 				}
 			}
-			if ui.Button(c.Key("system-rules"), "读取系统 portproxy 规则（只读）").Disabled(system.done != nil).Clicked() {
-				system.start(inv.Invalidate, 8*time.Second, wslSystemPorts)
+			ui.Divider(c).FillWidth()
+			ui.Flow(c.Key("system-head")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c, "系统 portproxy 规则（只读）").Bold()
+				if system.done != nil {
+					gx.Badge(c, "正在读取…", gx.BadgeNeutral)
+				} else if system.status == "已完成" {
+					gx.Badge(c, fmt.Sprintf("%d 条", len(system.value)), gx.BadgeNeutral)
+				}
+				if gx.Button(c.Key("system-rules"), "读取系统 portproxy 规则（只读）", gx.ButtonToolbar).Outline().Disabled(system.done != nil).Clicked() {
+					system.start(inv.Invalidate, 8*time.Second, wslSystemPorts)
+				}
+			})
+			if strings.HasPrefix(system.status, "失败") {
+				ui.Wrap(c, system.status).FontSize(12).Color(c.Theme().Danger)
+			} else if system.status == "已完成" {
+				ui.Wrap(c, fmt.Sprintf("%s · 系统规则 %d 条", system.status, len(system.value))).FontSize(12).Muted()
+				ui.Wrap(c, "以上为系统 netsh 现态，均非归墟账本创建；归墟只读展示，不创建、不清理、不改防火墙。").FontSize(12).Muted()
 			}
-			if system.status != "" {
-				ui.Wrap(c, fmt.Sprintf("%s · 系统规则 %d 条", system.status, len(system.value)))
-				ui.Wrap(c, "以上为系统 netsh 现态，均非归墟账本创建；归墟只读展示，不创建、不清理、不改防火墙。")
-			}
-			for _, line := range system.value {
-				ui.Wrap(c, line)
-			}
-			if msg != "" {
-				ui.Wrap(c, msg)
+			for i, line := range system.value {
+				sk := c.Key(fmt.Sprintf("sys:%d", i))
+				wslSoftBox(sk, func(c ui.C) {
+					ui.Text(c, line).FontSize(12).Mono()
+				})
 			}
 		})
 	}

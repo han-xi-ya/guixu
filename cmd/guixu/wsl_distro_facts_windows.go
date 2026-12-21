@@ -16,6 +16,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	"golang.org/x/sys/windows/registry"
 	"guixu/internal/platform/windows/fileinfo"
+	gx "guixu/internal/ui"
 )
 
 // FILE_ATTRIBUTE_SPARSE_FILE marks a thin-provisioned VHDX: only for such a
@@ -282,88 +283,108 @@ func distroGuestDisk(ctx context.Context, name string, list func(context.Context
 	return fmt.Sprintf("来宾根文件系统 /（KiB）\n总量：%s · 已用：%s · 可用：%s", fields[n-5], fields[n-4], fields[n-3]), nil
 }
 
-// newDistroFactsView 返回视图与"加急重查"钩子：lifecycle 动作（终止/注销/启动…）
-// 落定后调用钩子，实例运行状态一次重探自动更新，不逼人手点"刷新实例详情"。
-func newDistroFactsView(inv *app.Invalidator) (view func(ui.C), recheck func()) {
-	var list ipJob[[]distroFact]
-	var network ipJob[string]
-	var host, guest ipJob[string]
-	var hostName, guestName string
-	var selected string
-	var urgent bool
-	recheck = func() { urgent = true }
-	view = func(c ui.C) {
-		list.poll()
-		network.poll()
-		host.poll()
-		guest.poll()
-		if urgent {
-			// 动作落定：动作前抓的旧在场数据作废，立刻按口径重扫一轮（与手动刷新同构）。
-			urgent = false
-			selected = ""
-			hostName, guestName = "", ""
-			network = ipJob[string]{}
-			list.restart(inv.Invalidate, 20*time.Second, readDistroFacts)
-		}
-		busy := list.done != nil || network.done != nil || host.done != nil || guest.done != nil
-		managementSection(c, "实例详情", func() {
-			if ui.Button(c.Key("facts-refresh"), "刷新实例详情").Disabled(busy).Clicked() {
-				selected = ""
-				hostName, guestName = "", ""
-				network = ipJob[string]{}
-				list.start(inv.Invalidate, 20*time.Second, readDistroFacts)
-			}
-			ui.Wrap(c, list.status)
-			if list.status == "已完成" && len(list.value) == 0 {
-				ui.Wrap(c, "没有已注册实例")
-			}
-			for _, fact := range list.value {
-				name := fact.name
-				label := name
-				if fact.isDefault {
-					label += "（默认）"
-				}
-				state := "已停止"
-				if fact.running {
-					state = "运行中"
-				}
-				row := fmt.Sprintf("%s · %s · %s\n登记路径：%s", label, state, fact.generation, fact.base)
-				if fact.pfn != "" {
-					row += "\n商店包身份：" + fact.pfn
-				} else {
-					row += "\n商店包身份：无（非商店安装形态）"
-				}
-				ui.Wrap(c, row)
-				if ui.Button(c.Key("facts-host:"+name), "查看宿主磁盘占用").Disabled(busy).Clicked() {
-					hostName = name
-					host.start(inv.Invalidate, 15*time.Second, func(context.Context) (string, error) { return distroHostDisk(fact) })
-				}
-				if hostName == name {
-					ui.Wrap(c, host.status)
-					ui.Wrap(c, host.value)
-				}
-				if ui.Button(c.Key("facts-guest:"+name), "查询来宾根文件系统用量").Disabled(busy || !fact.running).Clicked() {
-					guestName = name
-					guest.start(inv.Invalidate, 15*time.Second, func(ctx context.Context) (string, error) {
-						return distroGuestDisk(ctx, name, wslPortDistros, lifecycleRun)
-					})
-				}
-				if guestName == name {
-					ui.Wrap(c, guest.status)
-					ui.Wrap(c, guest.value)
-				}
-				if ui.Button(c.Key("facts-net:"+name), "查询 "+name+" 的 IP / 网络模式").Disabled(busy || !fact.running).Clicked() {
-					selected = name
-					network.start(inv.Invalidate, 15*time.Second, func(ctx context.Context) (string, error) {
-						return distroNetwork(ctx, name, wslPortDistros, lifecycleRun)
-					})
-				}
-				if selected == name {
-					ui.Wrap(c, network.status)
-					ui.Wrap(c, network.value)
-				}
-			}
-		})
+// wslFactsPanel is the shared 实例详情 state: the distro console reads the same
+// snapshot for its status badges, and the details card drives the per-distro
+// disk/network reads. A failed read never paints a state as fact.
+type wslFactsPanel struct {
+	inv       *app.Invalidator
+	list      ipJob[[]distroFact]
+	network   ipJob[string]
+	host      ipJob[string]
+	guest     ipJob[string]
+	hostName  string
+	guestName string
+	selected  string
+	urgent    bool
+	started   bool
+}
+
+func newWslFactsPanel(inv *app.Invalidator) *wslFactsPanel {
+	return &wslFactsPanel{inv: inv}
+}
+
+// frame starts the first read, applies a pending action recheck and polls every
+// job so the console rows and the details card read one snapshot.
+func (p *wslFactsPanel) frame() {
+	if p.urgent {
+		p.urgent = false
+		p.selected = ""
+		p.hostName, p.guestName = "", ""
+		p.network = ipJob[string]{}
+		p.list.restart(p.inv.Invalidate, 20*time.Second, readDistroFacts)
 	}
-	return view, recheck
+	if !p.started {
+		p.started = true
+		p.list.start(p.inv.Invalidate, 20*time.Second, readDistroFacts)
+	}
+	p.list.poll()
+	p.network.poll()
+	p.host.poll()
+	p.guest.poll()
+}
+
+// recheck runs on the next frame after an instance action settles.
+func (p *wslFactsPanel) recheck() { p.urgent = true }
+
+// fact returns the snapshot entry for one registered distro, or false while the
+// snapshot is loading or failed.
+func (p *wslFactsPanel) fact(name string) (distroFact, bool) {
+	if p.list.done != nil || strings.HasPrefix(p.list.status, "失败") {
+		return distroFact{}, false
+	}
+	for _, f := range p.list.value {
+		if f.name == name {
+			return f, true
+		}
+	}
+	return distroFact{}, false
+}
+
+// details renders the inline 实例详情 block inside the selected distro's row
+// editor: package identity plus the host/guest disk and network probes.
+func (p *wslFactsPanel) details(c ui.C, fact distroFact) {
+	network, host, guest := &p.network, &p.host, &p.guest
+	busy := p.list.done != nil || network.done != nil || host.done != nil || guest.done != nil
+	if fact.pfn != "" {
+		ui.Wrap(c, "商店包身份："+fact.pfn).FontSize(12).Muted().Ellipsis()
+	} else {
+		ui.Wrap(c, "商店包身份：无（非商店安装形态）").FontSize(12).Muted()
+	}
+	ui.Flow(c.Key("ops")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+		if gx.Button(c.Key("host"), "查看宿主磁盘占用", gx.ButtonInline).Outline().Disabled(busy).Clicked() {
+			p.hostName = fact.name
+			host.start(p.inv.Invalidate, 15*time.Second, func(context.Context) (string, error) { return distroHostDisk(fact) })
+		}
+		if gx.Button(c.Key("guest"), "查询来宾根文件系统用量", gx.ButtonInline).Outline().Disabled(busy || !fact.running).Clicked() {
+			p.guestName = fact.name
+			name := fact.name
+			guest.start(p.inv.Invalidate, 15*time.Second, func(ctx context.Context) (string, error) {
+				return distroGuestDisk(ctx, name, wslPortDistros, lifecycleRun)
+			})
+		}
+		if gx.Button(c.Key("net"), "查询 "+fact.name+" 的 IP / 网络模式", gx.ButtonInline).Outline().Disabled(busy || !fact.running).Clicked() {
+			p.selected = fact.name
+			name := fact.name
+			network.start(p.inv.Invalidate, 15*time.Second, func(ctx context.Context) (string, error) {
+				return distroNetwork(ctx, name, wslPortDistros, lifecycleRun)
+			})
+		}
+	})
+	if p.hostName == fact.name && (host.status != "" || host.value != "") {
+		wslResultBox(c.Key("host-res"), host.status, host.value)
+	}
+	if p.guestName == fact.name && (guest.status != "" || guest.value != "") {
+		wslResultBox(c.Key("guest-res"), guest.status, guest.value)
+	}
+	if p.selected == fact.name && (network.status != "" || network.value != "") {
+		wslResultBox(c.Key("net-res"), network.status, network.value)
+	}
+}
+
+// failure returns the list read's error status, if any, for inline display.
+func (p *wslFactsPanel) failure() string {
+	if p.list.done == nil && strings.HasPrefix(p.list.status, "失败") {
+		return p.list.status
+	}
+	return ""
 }

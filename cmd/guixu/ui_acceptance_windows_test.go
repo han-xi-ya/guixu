@@ -436,9 +436,7 @@ func (a *acceptanceApp) enter(id string) {
 }
 
 // requireScroll 判据②：正文溢出视口时必须能滚、能到底、能反向滚。
-// soft=true 用于内层自带滚动区的页（如 WSL 工作台）：外层回顶在双层滚动下不稳定，
-// 判据只记录不判死（红线：别为 wsl 硬凑），核心渲染/可点/确认闸判据照常。
-func (a *acceptanceApp) requireScroll(t *testing.T, soft bool) {
+func (a *acceptanceApp) requireScroll(t *testing.T) {
 	t.Helper()
 	start := a.frame()
 	overflow := false
@@ -548,20 +546,12 @@ func (a *acceptanceApp) requireScroll(t *testing.T, soft bool) {
 			}
 		}
 		if !exact && maxY <= y0+1 {
-			if soft {
-				t.Logf("双层滚动区：下滚后上滚无可见位移（宽 %dx%d，%s）——降级记录，不判死", a.w, a.h, tracked)
-				return
-			}
 			t.Fatalf("内容溢出但反向滚不回（宽 %dx%d）：%s 下滚后停在 %v，上滚无任何位移", a.w, a.h, tracked, y0)
 		}
 		if !exact {
-			t.Logf("回滚有位移但未精确回顶（宽 %dx%d，%s：%v→%v）——双层滚动区吸收，判通过", a.w, a.h, tracked, y0, maxY)
+			t.Logf("回滚有位移但未精确回顶（宽 %dx%d，%s：%v→%v）", a.w, a.h, tracked, y0, maxY)
 		}
 		t.Logf("滚动锚点 (%.0f,%.0f)：可滚、可到底、可回顶（%s）", x, y, tracked)
-		return
-	}
-	if soft {
-		t.Logf("双层滚动区页：正文溢出但锚点均未见位移（宽 %dx%d）——降级记录，不判死", a.w, a.h)
 		return
 	}
 	t.Fatalf("正文超出视口但滚不动（宽 %dx%d）——下滑划不动", a.w, a.h)
@@ -724,8 +714,8 @@ func TestUIAcceptancePages(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					a.requireScroll(t, id == spec.FeatureWSL) // ②：wsl 双层滚动区，判据降级只记录
-					a.clickSweep(t)                           // ③
+					a.requireScroll(t) // ②：wsl 已收成单层滚动区，按硬判据（可滚、可到底、可回顶）
+					a.clickSweep(t)    // ③
 					if len(a.spy.batches) != 0 || len(a.spy.uninstalls) != 0 {
 						t.Fatalf("遍历中出现闸外执行：卸载=%v 批量=%v", a.spy.uninstalls, a.spy.batches)
 					}
@@ -769,7 +759,7 @@ func TestUIAcceptanceVersionGate(t *testing.T) {
 				}
 			}
 			a.mustLabel(t, "暂无已安装版本") // ④ 本地空态
-			a.requireScroll(t, false) // ② 39 行必溢出（单层版本滚动区，硬判据）
+			a.requireScroll(t)        // ② 39 行必溢出（单层版本滚动区）
 			// 破坏性：卸载 → 必须先进确认闸，假后端零执行。
 			a.clickButton("卸载")
 			f = a.frame()

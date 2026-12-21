@@ -12,21 +12,36 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-// TestWslWorkspaceNavigation pins the collapsed shape: three corner tabs on the
-// shared shell, the overview band under the header, and the seven original views
-// hanging inside their groups so each one's content still arrives after scrolling.
+// TestWslWorkspaceNavigation pins the hanxi-style focused pane shape: the tab
+// strip stays in the page toolbar above every pane, and each pane's cards and
+// primary controls arrive after scrolling the shared scroll region.
 func TestWslWorkspaceNavigation(t *testing.T) {
-	flat := []string{"控制台与安装", "发行版实例", "版本管理", "资源与配置", "端口转发", "USB 设备", "系统维护"}
+	flat := []string{"控制台与安装", "发行版实例", "版本管理", "资源与配置", "USB 设备", "系统维护"}
 	groups := []struct {
-		tab   string
+		short string
+		full  string
 		cards []string
 	}{
-		{"发行版", []string{"刷新已注册实例"}},
-		{"WSL 本体", []string{"检查 / 刷新本机", "官方文档", "WSL 配置与资源"}},
-		{"集成", []string{"本机 WSL 端口规则", "本机 USB 直通", "WSL 系统维护"}},
+		{"就绪", "就绪检测", []string{"就绪检测", "逐项体检", "检查 / 刷新本机"}},
+		{"发行版", "本机发行版", []string{"本机发行版", "刷新已注册实例"}},
+		{"添加", "添加实例", []string{"添加实例", "官方商店", "tar 导入"}},
+		{"版本", "本体版本", []string{"WSL 官方版本", "官方文档"}},
+		{"端口", "端口转发", []string{"本机 WSL 端口规则"}},
+		{"USB", "USB 直通", []string{"本机 USB 直通"}},
+		{"维护", "配置维护", []string{"WSL 配置与资源", "WSL 系统维护"}},
 	}
 	for _, width := range []int{400, 900} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			tabLabel := func(g struct {
+				short string
+				full  string
+				cards []string
+			}) string {
+				if width >= 640 {
+					return g.full
+				}
+				return g.short
+			}
 			inv := new(app.Invalidator)
 			p := ui.NewPage(ui.PageConfig{Invalidator: inv, View: newWslWorkspace(inv)})
 			s, err := headless.Open(ui.Configure(p, app.Config{Width: width, Height: 720}), nil, headless.Options{})
@@ -53,29 +68,29 @@ func TestWslWorkspaceNavigation(t *testing.T) {
 						return
 					}
 				}
-				t.Fatalf("missing corner tab %s", label)
+				t.Fatalf("missing tab %s", label)
 			}
-			// 默认落在第一组，平铺标签不再出现，头部下有总览状态带。
 			first := paint()
 			for _, old := range flat {
 				for _, h := range first.Hits {
 					if h.Label == old {
-						t.Fatalf("%s 仍是平铺标签", old)
+						t.Fatalf("%s 仍是旧平铺入口", old)
 					}
 				}
 			}
-			if !hasLabel(first.Labels, "本机现状") {
-				t.Fatal("头部下缺少总览状态带")
-			}
 			for i, g := range groups {
 				if i > 0 {
-					click(g.tab)
+					click(tabLabel(g))
 				}
 				seen := map[string]bool{}
 				for step := range 24 {
 					snap := paint()
-					if step == 0 && !hasLabel(snap.Labels, "本机现状") {
-						t.Fatalf("%s 标签顶部缺少总览状态带", g.tab)
+					if step == 0 {
+						for _, tg := range groups {
+							if !hasLabel(snap.Labels, tabLabel(tg)) {
+								t.Fatalf("%s 页签顶部缺少工具栏页签 %s", tabLabel(g), tabLabel(tg))
+							}
+						}
 					}
 					for _, l := range snap.Labels {
 						seen[l.Value] = true
@@ -86,7 +101,7 @@ func TestWslWorkspaceNavigation(t *testing.T) {
 				}
 				for _, card := range g.cards {
 					if !seen[card] {
-						t.Fatalf("%s 组内未串起 %s", g.tab, card)
+						t.Fatalf("%s 页内未串起 %s", tabLabel(g), card)
 					}
 				}
 				if dir := os.Getenv("GUIXU_FRAME_DIR"); dir != "" {

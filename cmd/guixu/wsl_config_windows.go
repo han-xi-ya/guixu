@@ -19,6 +19,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 	"guixu/internal/platform/windows/sysdir"
+	gx "guixu/internal/ui"
 )
 
 type wcfgField struct {
@@ -383,7 +384,18 @@ func newWslConfigView(inv *app.Invalidator) func(ui.C) {
 	var preview ipJob[[]string]
 	var stop ipJob[string]
 	idx := 0
+	started := false
+	startRead := func(target string) {
+		loaded = false
+		notice = ""
+		saving = false
+		job.start(inv.Invalidate, time.Minute, func(ctx context.Context) (wcfgDoc, error) { return wcfgRead(ctx, target) })
+	}
 	return func(c ui.C) {
+		if !started {
+			started = true
+			startRead("")
+		}
 		active := job.done != nil
 		job.poll()
 		if active && job.done == nil {
@@ -409,118 +421,184 @@ func newWslConfigView(inv *app.Invalidator) func(ui.C) {
 		stop.poll()
 		busy := job.done != nil || preview.done != nil || stop.done != nil || len(preview.value) != 0
 		managementSection(c, "WSL 配置与资源", func() {
-			ui.Wrap(c, "仅修改所选字段。已有文件先备份，不执行配置里的命令，也不自动关闭或重启 WSL。")
-			if !confirm && !busy {
-				if ui.Button(c.Key("config-mode"), map[bool]string{true: "切换到全局资源配置", false: "切换到发行版配置"}[guest]).Outline().Clicked() {
-					guest = !guest
+			ui.Wrap(c, "仅修改所选字段。已有文件先备份，不执行配置里的命令，也不自动关闭或重启 WSL。").Muted().FontSize(12)
+			wasGuest := guest
+			ui.Choice(c.Key("config-mode"), &guest, []bool{false, true}, func(g bool) string {
+				if g {
+					return "发行版 wsl.conf"
+				}
+				return "全局 .wslconfig"
+			}).MaxWidth(360).Disabled(confirm || busy)
+			if guest != wasGuest {
+				loaded, confirm, idx, notice, value = false, false, 0, "", ""
+				if !guest {
+					startRead("")
+				}
+			}
+			if guest {
+				wslField(c.Key("distro"), "可信发行版名称（读取可能启动它）", &name, "Ubuntu", 0)
+				if loaded && name != doc.target {
 					loaded = false
-					idx = 0
-					notice = ""
-					value = ""
 				}
-				if guest {
-					ui.TextField(c.Key("distro"), &name, "可信发行版名称（读取可能启动它）", "Ubuntu")
-					if loaded && name != doc.target {
-						loaded = false
-					}
+			}
+			ui.Row(c.Key("read-row")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				if job.status != "" && job.status != "已完成" && job.status != "正在执行…" && job.done == nil {
+					wslStatusBadge(c, job.status)
 				}
-				if ui.Button(c.Key("read"), "读取配置").Disabled(guest && !wcfgName.MatchString(name)).Clicked() {
+				ui.Spacer(c).Grow(1)
+				if gx.Button(c.Key("read"), "读取配置", gx.ButtonToolbar).Outline().Disabled((guest && !wcfgName.MatchString(name)) || confirm || busy).Clicked() {
 					target := ""
 					if guest {
 						target = name
 					}
-					loaded = false
-					notice = ""
-					saving = false
-					job.start(inv.Invalidate, time.Minute, func(ctx context.Context) (wcfgDoc, error) { return wcfgRead(ctx, target) })
+					startRead(target)
 				}
+			})
+			if strings.HasPrefix(job.status, "失败") {
+				ui.Wrap(c, job.status).Color(c.Theme().Danger)
+			} else if job.done != nil && job.status != "" {
+				ui.Wrap(c, job.status).Muted()
 			}
 			if loaded {
 				path := "%USERPROFILE%\\.wslconfig"
 				if guest {
 					path = doc.target + " · /etc/wsl.conf"
 				}
-				ui.Wrap(c, path)
-				if !doc.exists {
-					ui.Wrap(c, "文件不存在，确认后新建。")
-				}
-				fields := doc.fields()
-				if !confirm && !busy {
-					for i, f := range fields {
-						if ui.Button(c.Key(f.key), f.label).Outline().Disabled(i == idx).Clicked() {
-							idx = i
-							value = ""
-							notice = ""
-						}
+				ui.Row(c.Key("file-row")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, path).FontSize(12).Muted().Mono().Grow(1).Ellipsis()
+					if doc.exists {
+						gx.Badge(c, "文件存在", gx.BadgeNeutral)
+					} else {
+						gx.Badge(c, "文件不存在，确认后新建", gx.BadgeWarning)
 					}
-				}
+				})
+				fields := doc.fields()
 				f := fields[idx]
 				old, _, err := wcfgUpdate(doc, f, "")
 				if err != nil {
-					ui.Wrap(c, err.Error())
-					return
-				}
-				ui.Wrap(c, "["+f.section+"] "+f.key+" · 当前值："+old)
-				if !confirm && !busy {
-					ui.TextField(c.Key("cfg-value"), &value, f.label, "输入新值")
-					if ui.Button(c.Key("preview"), "预览更改").Disabled(value == "" || old == value).Clicked() {
-						_, _, err := wcfgUpdate(doc, f, value)
-						if err != nil {
-							notice = err.Error()
-						} else {
-							confirm = true
-							notice = ""
+					wslCallout(c.Key("cfg-err"), wslToneDanger, func(c ui.C) {
+						ui.Wrap(c, "当前配置无法编辑："+err.Error())
+					})
+				} else {
+					ui.Column(c.Key("fields")).FillWidth().Gap(6).Children(func() {
+						for i, field := range fields {
+							fk := c.Key("field:" + field.key)
+							curText := ""
+							if cur, _, curErr := wcfgUpdate(doc, field, ""); curErr != nil {
+								curText = "无法读取"
+							} else if strings.TrimSpace(cur) == "" {
+								curText = "未设置"
+							} else {
+								curText = cur
+							}
+							selected := i == idx
+							box := ui.Column(fk).FillWidth().Gap(4).Pad(8).Radius(6).Background(c.Theme().Muted)
+							if selected {
+								box = box.Background(c.Theme().Primary.WithAlpha(0.08).Over(c.Theme().Card)).
+									Border(1, c.Theme().Primary.WithAlpha(0.4).Over(c.Theme().Card))
+							}
+							box.Children(func() {
+								ui.Row(fk.Key("head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+									ui.Text(fk, field.label).Bold().Grow(1).Shrink(1).Ellipsis()
+									ui.Text(fk, curText).FontSize(12).Mono().Muted().Shrink(0)
+								})
+								ui.Row(fk.Key("meta")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+									ui.Text(fk, "["+field.section+"] "+field.key).FontSize(12).Muted().Mono().Grow(1)
+									if selected {
+										gx.Badge(fk, "正在编辑", gx.BadgeAccent)
+									} else if !confirm && !busy {
+										if gx.Button(fk.Key("pick"), "编辑", gx.ButtonInline).Outline().Clicked() {
+											idx = i
+											value = ""
+											notice = ""
+										}
+									}
+								})
+							})
 						}
-					}
-				} else if confirm {
-					ui.Wrap(c, "将 "+f.key+" 改为 "+value+"。更改可能影响下次启动或网络连接。")
-					if ui.Button(c.Key("save"), "确认写入").Clicked() {
-						snapshot, v := doc, value
-						confirm = false
-						saving = true
-						job.start(inv.Invalidate, time.Minute, func(ctx context.Context) (wcfgDoc, error) { return wcfgSave(ctx, snapshot, f, v) })
-					}
-					if ui.Button(c.Key("cancel"), "取消").Outline().Clicked() {
-						confirm = false
+					})
+					ui.Divider(c).FillWidth()
+					ui.Text(c, "编辑 ["+f.section+"] "+f.key).Bold()
+					if !confirm && !busy {
+						wslField(c.Key("cfg-value"), f.label, &value, "输入新值", 0)
+						if gx.Button(c.Key("preview"), "预览更改", gx.ButtonToolbar).Disabled(value == "" || old == value).Clicked() {
+							if _, _, err := wcfgUpdate(doc, f, value); err != nil {
+								notice = err.Error()
+							} else {
+								confirm = true
+								notice = ""
+							}
+						}
+					} else if confirm {
+						wslCallout(c.Key("cfg-confirm"), wslToneWarning, func(c ui.C) {
+							ui.Wrap(c, "将 "+f.key+" 从 "+old+" 改为 "+value+"。更改可能影响下次启动或网络连接。")
+							ui.Flow(c.Key("actions")).Gap(6).Children(func() {
+								if gx.Button(c.Key("save"), "确认写入", gx.ButtonToolbar).Clicked() {
+									snapshot, v := doc, value
+									confirm = false
+									saving = true
+									job.start(inv.Invalidate, time.Minute, func(ctx context.Context) (wcfgDoc, error) { return wcfgSave(ctx, snapshot, f, v) })
+								}
+								if gx.Button(c.Key("cancel"), "取消", gx.ButtonToolbar).Outline().Clicked() {
+									confirm = false
+								}
+							})
+						})
 					}
 				}
-			}
-			if job.status != "" {
-				ui.Wrap(c, job.status)
-			}
-			if notice != "" {
-				ui.Wrap(c, notice)
+				if notice != "" {
+					if strings.HasPrefix(notice, "文件已保存") {
+						wslCallout(c.Key("notice-ok"), wslToneAccent, func(c ui.C) {
+							ui.Wrap(c, notice).FontSize(12)
+						})
+					} else {
+						ui.Wrap(c, notice).FontSize(12).Color(c.Theme().WarningColor())
+					}
+				}
 			}
 		})
 		managementSection(c, "关闭全部 WSL", func() {
-			ui.Wrap(c, "独立操作，不写配置。关闭会中断所有运行实例、终端和后台任务；请先保存工作。")
-			if ui.Button(c.Key("shutdown-preview"), "列出运行实例").Outline().Disabled(confirm || busy || job.done != nil).Clicked() {
-				stop.status = ""
-				preview.start(inv.Invalidate, time.Minute, func(ctx context.Context) ([]string, error) {
-					return wcfgRunning(ctx, lifecycleRun, lifecycleLocations)
-				})
+			ui.Wrap(c, "独立操作，不写配置。关闭会中断所有运行实例、终端和后台任务；请先保存工作。").Muted().FontSize(12)
+			ui.Row(c.Key("head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "影响范围先预览，确认前不会执行关闭。").FontSize(12).Muted().Grow(1)
+				if gx.Button(c.Key("shutdown-preview"), "列出运行实例", gx.ButtonToolbar).Outline().Disabled(confirm || busy || job.done != nil).Clicked() {
+					stop.status = ""
+					preview.start(inv.Invalidate, time.Minute, func(ctx context.Context) ([]string, error) {
+						return wcfgRunning(ctx, lifecycleRun, lifecycleLocations)
+					})
+				}
+			})
+			if preview.status != "" && preview.status != "已完成" {
+				wslResultBox(c.Key("preview-state"), preview.status, "")
 			}
 			if preview.status == "已完成" {
 				names := preview.value
 				if len(names) == 0 {
-					ui.Wrap(c, "当前用户没有运行实例；未执行关闭。")
+					ui.Wrap(c, "当前用户没有运行实例；未执行关闭。").Muted()
 				} else {
-					ui.Wrap(c, "将中断以下运行实例："+strings.Join(names, "、"))
-					if ui.Button(c.Key("shutdown-confirm"), "确认关闭全部 WSL").Clicked() {
-						preview.value, preview.status = nil, ""
-						stop.start(inv.Invalidate, time.Minute, func(ctx context.Context) (string, error) {
-							return wcfgShutdown(ctx, names, lifecycleRun, lifecycleLocations)
+					wslCallout(c.Key("shutdown-confirm-box"), wslToneWarning, func(c ui.C) {
+						ui.Row(c.Key("names")).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+							ui.Text(c, "将中断以下运行实例：").Bold()
+							for _, n := range names {
+								gx.Badge(c, n, gx.BadgeWarning)
+							}
 						})
-					}
-					if ui.Button(c.Key("shutdown-cancel"), "取消关闭").Outline().Clicked() {
-						preview.value, preview.status = nil, ""
-					}
+						ui.Flow(c.Key("actions")).Gap(6).Children(func() {
+							if gx.Button(c.Key("shutdown-confirm"), "确认关闭全部 WSL", gx.ButtonToolbar).DestructiveOutline().Clicked() {
+								preview.value, preview.status = nil, ""
+								stop.start(inv.Invalidate, time.Minute, func(ctx context.Context) (string, error) {
+									return wcfgShutdown(ctx, names, lifecycleRun, lifecycleLocations)
+								})
+							}
+							if gx.Button(c.Key("shutdown-cancel"), "取消关闭", gx.ButtonToolbar).Outline().Clicked() {
+								preview.value, preview.status = nil, ""
+							}
+						})
+					})
 				}
-			} else if preview.status != "" {
-				ui.Wrap(c, preview.status)
 			}
-			if stop.status != "" {
-				ui.Wrap(c, stop.status+" "+stop.value)
+			if stop.status != "" || stop.value != "" {
+				wslResultBox(c.Key("stop-result"), stop.status, stop.value)
 			}
 		})
 	}

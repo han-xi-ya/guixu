@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -15,66 +14,93 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
-// wslTabs collapses the seven flat tools into three reading groups. The first is
-// where the page lands, and every group runs through the one scroll region the
-// public shell owns.
-var wslTabs = []string{"发行版", "WSL 本体", "集成"}
-
-// wslPart is one original view hung inside a group. title keeps the pre-collapse
-// label as the view's key so the widget keys each view builds for itself stay
-// exactly where they were, and the view is still built only on first use.
-type wslPart struct {
-	title    string
-	makeView func(*app.Invalidator) func(ui.C)
-	view     func(ui.C)
+// wslTabDefs mirrors hanxi's focused WSL panes: each tab is one surface. The
+// toolbar shows full names on desktop and short names when the strip is narrow
+// (the 400px layout still fits all seven without clipping).
+type wslTabDef struct {
+	id, short, full string
 }
 
-// Keep each tool's state when switching tabs, and construct it only on first use.
+var wslTabDefs = []wslTabDef{
+	{"ready", "就绪", "就绪检测"},
+	{"distros", "发行版", "本机发行版"},
+	{"add", "添加", "添加实例"},
+	{"versions", "版本", "本体版本"},
+	{"ports", "端口", "端口转发"},
+	{"usb", "USB", "USB 直通"},
+	{"maintain", "维护", "配置维护"},
+}
+
 func newWslWorkspace(inv *app.Invalidator) func(ui.C) {
 	return wslWorkspace(inv, new(wslStageMonitor))
 }
 
 func wslWorkspace(inv *app.Invalidator, stage *wslStageMonitor) func(ui.C) {
-	groups := [][]wslPart{
-		// 发行版：实例清单、详情与启停计划的落点。
-		{{"发行版实例", func(inv *app.Invalidator) func(ui.C) { return newWslInstancesWithStage(inv, stage) }, nil}},
-		// WSL 本体：检查与安装（含安装官方发行版）、官方版本、全局资源配置。
-		{{"控制台与安装", newWslLifecycleView, nil}, {"版本管理", newWslReleasesView, nil}, {"资源与配置", newWslConfigView, nil}},
-		// 集成：端口转发、USB 直通与影响整机的系统维护。
-		{{"端口转发", newWslPortsView, nil}, {"USB 设备", newWslUSBView, nil}, {"系统维护", newWslSystemView, nil}},
+	instancesDirty := false
+	views := make([]func(ui.C), len(wslTabDefs))
+	makers := []func() func(ui.C){
+		func() func(ui.C) { return newWslReadinessView(inv) },
+		func() func(ui.C) { return newWslInstancesWithStage(inv, stage, &instancesDirty) },
+		func() func(ui.C) { return newWslAddInstanceView(inv, func() { instancesDirty = true }) },
+		func() func(ui.C) { return newWslReleasesView(inv) },
+		func() func(ui.C) { return newWslPortsView(inv) },
+		func() func(ui.C) { return newWslUSBView(inv) },
+		func() func(ui.C) { return newWslMaintenanceView(inv) },
 	}
-	var band ipJob[wslFacts]
-	bandStarted := false
-	tab := ""
+	tabID := wslTabDefs[0]
+	tabLabel := wslTabDefs[0].full
 	return func(c ui.C) {
 		shell := gx.PageShell{
 			ID:      spec.FeatureWSL,
 			Kind:    "本机子系统",
 			Title:   "WSL 子系统",
 			Summary: "管理本机 Linux 发行版、资源配置与设备连接。",
-			Tabs:    wslTabs,
-			Tab:     &tab,
-			Scroll:  func(active string) string { return "WSL " + active },
+			Tab:     &tabLabel,
+			Toolbar: func(c ui.C) {
+				ui.Column(c.Key("wsl-toolbar")).FillWidth().Shrink(0).PadY(4).Children(func() {
+					ui.Container(c.Key("wsl-tabs-box")).FillWidth().Children(func() {
+						full := c.AtLeast(ui.Width(640))
+						ui.Tabs(c.Key("wsl-tabs"), &tabID, wslTabDefs, func(t wslTabDef) string {
+							if full {
+								return t.full
+							}
+							return t.short
+						}).FillWidth().MaxWidth(640).FontSize(12)
+						for _, t := range wslTabDefs {
+							if t == tabID {
+								tabLabel = t.full
+								break
+							}
+						}
+					})
+				})
+			},
+			Scroll: func(active string) string { return "WSL " + active },
 		}
 		shell.View(c, func(active string) {
 			stage.banner(c.Key("wsl-task"))
-			band.poll()
-			if !bandStarted {
-				bandStarted = true
-				band.start(inv.Invalidate, wslFactsTimeout, wslReadFacts)
-			}
-			wslFactsBand(c.Key("wsl-overview"), &band, func() {
-				band.start(inv.Invalidate, wslFactsTimeout, wslReadFacts)
-			})
-			group := groups[slices.Index(wslTabs, active)]
-			for j := range group {
-				p := &group[j]
-				if p.view == nil {
-					p.view = p.makeView(inv)
+			idx := 0
+			for i, t := range wslTabDefs {
+				if t.full == active {
+					idx = i
+					break
 				}
-				p.view(c.Key("wsl:" + p.title))
 			}
+			if views[idx] == nil {
+				views[idx] = makers[idx]()
+			}
+			views[idx](c.Key("wsl-view:" + wslTabDefs[idx].id))
 		})
+	}
+}
+
+// newWslMaintenanceView pairs the config editor with system maintenance on one
+// focused maintenance tab (config/shutdown + optional features + uninstall).
+func newWslMaintenanceView(inv *app.Invalidator) func(ui.C) {
+	config, system := newWslConfigView(inv), newWslSystemView(inv)
+	return func(c ui.C) {
+		config(c)
+		system(c)
 	}
 }
 
@@ -152,34 +178,57 @@ func wslResourceLimits(doc wcfgDoc) string {
 // wslFactsBand is the status band under the header. It reports what it holds and
 // what it could not read, and it never invents a number for a missing item.
 func wslFactsBand(c ui.C, job *ipJob[wslFacts], reload func()) {
+	managementSection(c, "本机现状", func() {
+		wslFactsBody(c, job, reload)
+	})
+}
+
+// wslFactsBody renders the compact hanxi-style status chips and refresh button;
+// the readiness tab places it in its control panel instead of a separate card.
+func wslFactsBody(c ui.C, job *ipJob[wslFacts], reload func()) {
 	f := job.value
 	busy := job.done != nil
-	managementSection(c, "本机现状", func() {
-		ui.Flow(c).FillWidth().Gap(6).Children(func() {
-			switch {
-			case busy:
-				ui.Badge(c, "正在读取本机现状…").Secondary()
-			case job.status == "":
-				ui.Badge(c, "尚未读取").Secondary()
-			}
-			if f.version != "" {
-				ui.Badge(c, "WSL "+f.version).Secondary()
-			}
-			if f.registered {
-				ui.Badge(c, fmt.Sprintf("发行版 %d", f.distros)).Secondary()
-			}
-			if f.runningKnown {
-				ui.Badge(c, fmt.Sprintf("运行中 %d", f.running)).Secondary()
-			}
-			if f.limits != "" {
-				ui.Badge(c, "资源上限 "+f.limits).Secondary()
-			}
-			if ui.Button(c.Key("reload"), "刷新现状").Disabled(busy).Clicked() {
-				reload()
+	type chip struct {
+		label string
+		tone  gx.BadgeTone
+	}
+	chips := make([]chip, 0, 5)
+	switch {
+	case busy:
+		chips = append(chips, chip{"正在读取本机现状…", gx.BadgeNeutral})
+	case job.status == "":
+		chips = append(chips, chip{"尚未读取", gx.BadgeNeutral})
+	case job.status == "已完成":
+		// facts below carry the state; no extra badge
+	default:
+		chips = append(chips, chip{"读取失败", gx.BadgeDanger})
+	}
+	if f.version != "" {
+		chips = append(chips, chip{"WSL " + f.version, gx.BadgeAccent})
+	}
+	if f.registered {
+		chips = append(chips, chip{fmt.Sprintf("发行版 %d", f.distros), gx.BadgeNeutral})
+	}
+	if f.runningKnown {
+		chips = append(chips, chip{fmt.Sprintf("运行中 %d", f.running), gx.BadgeNeutral})
+	}
+	if f.limits != "" {
+		chips = append(chips, chip{"资源上限 " + f.limits, gx.BadgeNeutral})
+	}
+	ui.Row(c.Key("head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+		ui.Flow(c.Key("chips")).Gap(6).Items(ui.Center).Grow(1).Children(func() {
+			for _, item := range chips {
+				gx.Badge(c, item.label, item.tone)
 			}
 		})
-		if !busy && job.status != "" && job.status != "已完成" {
-			ui.Wrap(c, job.status)
+		if gx.Button(c.Key("reload"), "刷新现状", gx.ButtonToolbar).Outline().Disabled(busy).Clicked() {
+			reload()
 		}
 	})
+	if !busy && job.status == "已完成" && len(chips) == 0 {
+		ui.Wrap(c, "没有读到 WSL 本体版本、发行版登记或资源上限。").Muted()
+	}
+	if !busy && job.status != "" && job.status != "已完成" {
+		ui.Wrap(c, job.status).Color(c.Theme().Danger)
+	}
 }

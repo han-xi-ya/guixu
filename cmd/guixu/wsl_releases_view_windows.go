@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
+	gx "guixu/internal/ui"
 )
 
 func newWslReleasesView(inv *app.Invalidator) func(ui.C) {
@@ -105,85 +107,142 @@ func newWslReleasesView(inv *app.Invalidator) func(ui.C) {
 		// 本面板挂在 WSL 工作台的 PageShell 里（「WSL 本体」组的版本管理标签），
 		// 页头归工作台外壳统一画；这里按托管页同款卡片分组，不再自带第二份头。
 		managementSection(c, "WSL 官方版本", func() {
-			ui.Wrap(c, "仅从 Microsoft/WSL 下载，校验 SHA-256，不覆盖已有文件。").Muted()
-			if ui.Button(c.Key("compare"), "比较本机与官方版本").Disabled(cancel != nil).Clicked() {
-				compare()
-			}
-			ui.Wrap(c, report)
-			ui.Flow(c).FillWidth().Gap(6).Children(func() {
-				if ui.Button(c.Key("docs"), "官方文档").Clicked() {
+			ui.Wrap(c, "仅从 Microsoft/WSL 下载，校验 SHA-256，不覆盖已有文件。").Muted().FontSize(12)
+			ui.Flow(c.Key("compare-row")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				if gx.Button(c.Key("compare"), "比较本机与官方版本", gx.ButtonToolbar).Outline().Disabled(cancel != nil).Clicked() {
+					compare()
+				}
+				if gx.Button(c.Key("docs"), "官方文档", gx.ButtonToolbar).Outline().Clicked() {
 					open("https://learn.microsoft.com/windows/wsl/")
 				}
-				if ui.Button(c.Key("site"), "官方发布页").Clicked() {
+				if gx.Button(c.Key("site"), "官方发布页", gx.ButtonToolbar).Outline().Clicked() {
 					open(wslReleaseSite)
 				}
 			})
-			ui.Flow(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-				for _, option := range []string{"x64", "arm64"} {
-					if ui.Button(c.Key(option), option).Disabled(cancel != nil || arch == option).Clicked() {
-						arch = option
-					}
-				}
-				ui.Text(c, "当前架构："+arch)
+			wslSoftBox(c.Key("compare-report"), func(c ui.C) {
+				ui.Wrap(c, report).FontSize(12)
 			})
-			ui.TextField(c.Key("dest"), &dir, "保存到已有目录", "绝对路径")
-			ui.Flow(c).FillWidth().Gap(6).Children(func() {
-				if ui.Button(c.Key("refresh"), "获取 / 刷新列表").Disabled(cancel != nil).Clicked() {
+			ui.Divider(c).FillWidth()
+			ui.Flow(c.Key("arch-row")).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+				ui.Text(c, "下载架构").FontSize(12).Muted()
+				ui.Choice(c.Key("arch"), &arch, []string{"x64", "arm64"}, nil).Disabled(cancel != nil)
+			})
+			wslField(c.Key("dest"), "保存到已有目录", &dir, "绝对路径", 0)
+			ui.Flow(c.Key("fetch-actions")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				if gx.Button(c.Key("refresh"), "获取 / 刷新列表", gx.ButtonToolbar).Disabled(cancel != nil).Clicked() {
 					fetch(1)
 				}
-				if ui.Button(c.Key("prev"), "上一页").Disabled(cancel != nil || page == 1).Clicked() {
+				if gx.Button(c.Key("prev"), "上一页", gx.ButtonToolbar).Outline().Disabled(cancel != nil || page == 1).Clicked() {
 					fetch(page - 1)
 				}
-				if ui.Button(c.Key("next"), "下一页").Disabled(cancel != nil || !next).Clicked() {
+				if gx.Button(c.Key("next"), "下一页", gx.ButtonToolbar).Outline().Disabled(cancel != nil || !next).Clicked() {
 					fetch(page + 1)
 				}
-				if cancel != nil && ui.Button(c.Key("stop"), "取消").Clicked() {
+				if cancel != nil && gx.Button(c.Key("stop"), "取消", gx.ButtonToolbar).Outline().Clicked() {
 					cancel()
 				}
 			})
-			ui.Wrap(c, status)
-			if savedPath != "" && ui.Button(c.Key("reveal"), "定位文件").Clicked() {
+			switch {
+			case strings.HasPrefix(status, "操作失败"):
+				ui.Wrap(c, status).FontSize(12).Color(c.Theme().Danger)
+			case strings.HasPrefix(status, "SHA-256"):
+				ui.Wrap(c, status).FontSize(12).Color(c.Theme().Success)
+			case status != "" && status != "从 Microsoft 的 WSL 发布仓库获取版本。下载后不会启动 MSI。":
+				ui.Wrap(c, status).FontSize(12).Muted()
+			}
+			if savedPath != "" && gx.Button(c.Key("reveal"), "定位文件", gx.ButtonToolbar).Outline().Clicked() {
 				if err := wslRevealFile(savedPath); err != nil {
 					status = err.Error()
 				}
 			}
 			if size > 0 {
 				n := received.Load()
-				ui.Text(c, fmt.Sprintf("%d%% · %.1f / %.1f MiB", 100*n/size, float64(n)/(1<<20), float64(size)/(1<<20)))
+				ui.Progress(c, float32(n)/float32(size)).Label("下载进度").FillWidth()
+				ui.Wrap(c, fmt.Sprintf("%d%% · %.1f / %.1f MiB", 100*n/size, float64(n)/(1<<20), float64(size)/(1<<20))).FontSize(12).Muted()
 			}
 		})
 		if len(releases) > 0 {
 			managementSection(c, fmt.Sprintf("官方发布列表 · 第 %d 页", page), func() {
-				for _, r := range releases {
-					if r.Draft || !wslReleaseTag.MatchString(r.Tag) {
-						continue
+				ui.Container(c.Key("releases-table")).FillWidth().Children(func() {
+					wide := c.AtLeast(ui.Width(600))
+					if wide {
+						ui.Row(c.Key("th")).FillWidth().Gap(8).PadX(8).PadY(4).Radius(6).Background(c.Theme().Muted).Items(ui.Center).Children(func() {
+							ui.Text(c, "版本").FontSize(11).Muted().Width(140)
+							ui.Text(c, "安装包资产").FontSize(11).Muted().Grow(1)
+							ui.Text(c, "说明").FontSize(11).Muted().Width(64)
+						})
 					}
-					title := r.Tag
-					if r.Prerelease {
-						title += "（预发布）"
-					}
-					if ui.Button(c.Key("tag-"+r.Tag), title+" · 发布说明").Clicked() {
-						open(wslTagPage(r.Tag))
-					}
-					found := false
-					for _, a := range r.Assets {
-						if a.architecture(r.Tag) != arch {
+					valid := 0
+					for _, r := range releases {
+						if r.Draft || !wslReleaseTag.MatchString(r.Tag) {
 							continue
 						}
-						found = true
-						if a.checksum() == "" {
-							ui.Text(c, a.Name+"：无官方 SHA-256，不提供下载")
-							continue
+						if valid > 0 {
+							ui.Divider(c).FillWidth()
 						}
-						if ui.Button(c.Key(r.Tag+"-"+a.Name), "下载 "+a.Name).Disabled(cancel != nil).Clicked() {
-							save(r.Tag, a, dir)
+						valid++
+						k := c.Key("release:" + r.Tag)
+						if wide {
+							ui.Row(k).FillWidth().Items(ui.Start).Gap(8).PadX(8).PadY(6).Children(func() {
+								ui.Column(k.Key("tag-col")).Width(140).Gap(2).Children(func() {
+									ui.Text(k, r.Tag).Bold().Mono().Ellipsis()
+									if r.Prerelease {
+										gx.Badge(k, "预发布", gx.BadgeWarning)
+									}
+								})
+								ui.Column(k.Key("assets-col")).Grow(1).Shrink(1).Gap(4).Children(func() {
+									wslReleaseAssets(k, r, arch, cancel != nil, dir, save)
+								})
+								ui.Column(k.Key("notes-col")).Width(64).Children(func() {
+									if gx.Button(k.Key("notes"), "发布说明", gx.ButtonInline).Ghost().Clicked() {
+										open(wslTagPage(r.Tag))
+									}
+								})
+							})
+						} else {
+							ui.Column(k).FillWidth().Gap(4).PadY(6).Children(func() {
+								ui.Flow(k.Key("head")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+									ui.Text(k, r.Tag).Bold().Mono()
+									if r.Prerelease {
+										gx.Badge(k, "预发布", gx.BadgeWarning)
+									}
+									if gx.Button(k.Key("notes"), "发布说明", gx.ButtonInline).Ghost().Clicked() {
+										open(wslTagPage(r.Tag))
+									}
+								})
+								wslReleaseAssets(k, r, arch, cancel != nil, dir, save)
+							})
 						}
 					}
-					if !found {
-						ui.Text(c, "此版本无 "+arch+" MSI")
+					if valid == 0 {
+						ui.Wrap(c, "本页没有可展示的正式发布版本。").Muted().FontSize(12)
 					}
-				}
+				})
 			})
 		}
+	}
+}
+
+// wslReleaseAssets draws the MSI asset lines of one release for the chosen arch.
+func wslReleaseAssets(c ui.C, r wslRelease, arch string, busy bool, dir string, save func(string, wslMSI, string)) {
+	found := false
+	for _, a := range r.Assets {
+		if a.architecture(r.Tag) != arch {
+			continue
+		}
+		found = true
+		ak := c.Key("asset:" + a.Name)
+		ui.Flow(ak).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(ak, a.Name).FontSize(12).Mono().Muted()
+			ui.Text(ak, wslSizeText(a.Size)).FontSize(12).Muted()
+			if a.checksum() == "" {
+				ui.Wrap(ak, "无官方 SHA-256，不提供下载").FontSize(12).Color(c.Theme().WarningColor())
+			} else if gx.Button(ak.Key("dl"), "下载 MSI", gx.ButtonInline).Outline().Disabled(busy).Clicked() {
+				save(r.Tag, a, dir)
+			}
+		})
+	}
+	if !found {
+		ui.Wrap(c, "此版本无 "+arch+" MSI").FontSize(12).Muted()
 	}
 }

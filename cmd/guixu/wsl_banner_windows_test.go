@@ -36,16 +36,20 @@ func TestWslCrossTabCancellation(t *testing.T) {
 			}
 			t.Fatalf("%d: missing %s", width, label)
 		}
-		// 任务从「发行版」组起跑，切到别的组仍要能请求取消，且不能提前报告结束。
-		click("集成")
+		// 任务从发行版页起跑，切到别的页仍要能请求取消，且不能提前报告结束。
+		ports, distros := "端口", "发行版"
+		if width >= 640 {
+			ports, distros = "端口转发", "本机发行版"
+		}
+		click(ports)
 		click("请求取消")
 		if err := d.Paint(); err != nil {
 			t.Fatal(err)
 		}
 		if ctx.Err() != context.Canceled || !stage.snapshot().active {
-			t.Fatal("切组后应能请求取消，但不能提前报告任务结束")
+			t.Fatal("切页后应能请求取消，但不能提前报告任务结束")
 		}
-		click("发行版")
+		click(distros)
 		if err := d.Paint(); err != nil {
 			t.Fatal(err)
 		}

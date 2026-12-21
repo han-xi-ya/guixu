@@ -20,6 +20,7 @@ import (
 	"guixu/internal/platform/windows/procexec"
 	"guixu/internal/platform/windows/service"
 	"guixu/internal/platform/windows/sysdir"
+	gx "guixu/internal/ui"
 )
 
 var usbBus = regexp.MustCompile(`^[0-9]{1,4}-[0-9]{1,4}(\.[0-9]{1,3})?$`)
@@ -301,54 +302,147 @@ func newWslUSBView(inv *app.Invalidator) func(ui.C) {
 			autoRan = true
 			startReplay()
 		}
-		ui.Scroll(c.Key("wsl-usb")).Fill().Children(func() {
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, "本机 USB 直通")
-				ui.Wrap(c, "附加到本机默认 WSL 2 环境；同一虚拟机内的发行版均可访问。不会自动安装驱动、绑定设备、启动共享服务或修改防火墙。")
-				ui.Wrap(c, status)
-				if pending != "" {
-					ui.Wrap(c, fmt.Sprintf("确认%s设备 %s？ 总线 %s · %s", pending, target.Description, target.BusID, target.InstanceID))
-					switch pending {
-					case "绑定":
-						ui.Wrap(c, "绑定会持久保留，需要管理员权限。仅允许当前 USB/IP 端口仅监听回环地址；以后更改服务监听范围可能暴露此设备。")
-					case "解绑":
-						ui.Wrap(c, "将移除该设备的持久绑定，需要管理员权限。")
-					case "附加":
-						ui.Wrap(c, "Windows 将暂时无法使用此设备，请先保存数据。")
-					case "分离":
-						ui.Wrap(c, "将断开当前客户端，请先停止读写并卸载文件系统。")
-					}
-					if ui.Button(c.Key("usb-confirm"), "确认"+pending).Clicked() {
-						run(target, pending)
-					}
-					if ui.Button(c.Key("usb-cancel"), "取消").Clicked() {
-						pending = ""
-					}
-					return
+		managementSection(c, "本机 USB 直通", func() {
+			ui.Wrap(c, "附加到本机默认 WSL 2 环境；同一虚拟机内的发行版均可访问。不会自动安装驱动、绑定设备、启动共享服务或修改防火墙。").Muted().FontSize(12)
+			ui.Flow(c.Key("head")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				if busy {
+					gx.Badge(c, "正在读取本机设备…", gx.BadgeNeutral)
+				} else if len(rows) > 0 {
+					gx.Badge(c, fmt.Sprintf("%d 个设备", len(rows)), gx.BadgeNeutral)
 				}
-				if ui.Button(c.Key("usb-refresh"), "刷新设备").Disabled(busy).Clicked() {
+				if gx.Button(c.Key("usb-refresh"), "刷新设备", gx.ButtonToolbar).Outline().Disabled(busy).Clicked() {
 					run(wslUSBDevice{}, "")
 				}
-				if ui.Button(c.Key("usb-official"), "usbipd-win 官方发布页").Clicked() {
+				if gx.Button(c.Key("usb-official"), "usbipd-win 官方发布页", gx.ButtonToolbar).Ghost().Clicked() {
 					if err := procexec.OpenShell("https://github.com/dorssel/usbipd-win/releases"); err != nil {
 						status = "无法打开官方发布页：" + err.Error()
 					}
 				}
-				ui.Wrap(c, "自动共享账本").FontSize(c.Theme().Metrics.ScaledText(17)).Bold()
-				ui.Wrap(c, "登记「设备 → 自动附加」的期望。归墟不建计划任务、不弹提权：重放只发生在归墟运行且打开本页时（首次进入补打一发、手动「立即重放」再补打）；绑定永远手动，未绑定设备在重放中如实跳过。")
+			})
+			wslFeedbackLine(c, status)
+			if pending != "" {
+				wslCallout(c.Key("usb-confirm-box"), wslToneWarning, func(c ui.C) {
+					ui.Text(c, fmt.Sprintf("确认%s设备 %s？", pending, target.Description)).Bold()
+					ui.Text(c, "总线 "+target.BusID+" · "+target.InstanceID).FontSize(12).Muted().Mono()
+					switch pending {
+					case "绑定":
+						ui.Wrap(c, "绑定会持久保留，需要管理员权限。仅允许当前 USB/IP 端口仅监听回环地址；以后更改服务监听范围可能暴露此设备。").FontSize(12)
+					case "解绑":
+						ui.Wrap(c, "将移除该设备的持久绑定，需要管理员权限。").FontSize(12)
+					case "附加":
+						ui.Wrap(c, "Windows 将暂时无法使用此设备，请先保存数据。").FontSize(12)
+					case "分离":
+						ui.Wrap(c, "将断开当前客户端，请先停止读写并卸载文件系统。").FontSize(12)
+					}
+					ui.Flow(c.Key("actions")).Gap(6).Children(func() {
+						if gx.Button(c.Key("usb-confirm"), "确认"+pending, gx.ButtonToolbar).DestructiveOutline().Clicked() {
+							run(target, pending)
+						}
+						if gx.Button(c.Key("usb-cancel"), "取消", gx.ButtonToolbar).Outline().Clicked() {
+							pending = ""
+						}
+					})
+				})
+				return
+			}
+			ui.Divider(c).FillWidth()
+			ui.Row(c.Key("devices-head")).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "USB 设备").Bold()
+				gx.Badge(c, fmt.Sprintf("%d 个", len(rows)), gx.BadgeNeutral)
+			})
+			if len(rows) == 0 && !busy {
+				ui.Wrap(c, "未发现可列的 USB 设备。").Muted().FontSize(12)
+			}
+			for i, d := range rows {
+				k := c.Key(fmt.Sprintf("usb-row-%d", i))
+				where := d.BusID
+				if where == "" {
+					where = "未连接 · " + d.PersistedGuid
+				}
+				ui.Column(k).FillWidth().Gap(6).Pad(10).Radius(8).Background(c.Theme().Card).Border(1, c.Theme().Border).Shadow(ui.ShadowXS).Children(func() {
+					ui.Flow(k.Key("head")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+						ui.Text(k, d.Description).Bold().Ellipsis().MaxWidth(220)
+						state := d.stateName()
+						tone := gx.BadgeNeutral
+						switch state {
+						case "已附加", "已绑定":
+							tone = gx.BadgeAccent
+						case "不兼容":
+							tone = gx.BadgeWarning
+						}
+						gx.Badge(k, state, tone)
+						if d.IsForced {
+							gx.Badge(k, "强制绑定", gx.BadgeWarning)
+						}
+					})
+					ui.Text(k, where+" · "+d.InstanceID).FontSize(12).Muted().Mono().Ellipsis()
+					if d.ClientIPAddress != "" {
+						ui.Text(k, "客户端 "+d.ClientIPAddress).FontSize(12).Muted()
+					}
+					ui.Flow(k.Key("ops")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+						for _, op := range []string{"绑定", "附加", "分离", "解绑"} {
+							if d.args(op) == nil {
+								continue
+							}
+							b := gx.Button(k.Key(op), op, gx.ButtonInline)
+							if op == "解绑" || op == "分离" {
+								b = b.DestructiveOutline()
+							} else {
+								b = b.Outline()
+							}
+							if b.Disabled(busy || replaying).Clicked() {
+								target, pending = d, op
+							}
+						}
+						if usbConnectedDevice(d) && gx.Button(k.Key("share"), "登记自动共享", gx.ButtonInline).Outline().Disabled(busy || replaying || shareErr != nil).Clicked() {
+							led, entry, existed, err := wslUSBShareRegister(share, d)
+							if err != nil {
+								status = err.Error()
+							} else if err := wslUSBShareSave(wslUSBSharePath(), led); err != nil {
+								status = "保存自动共享账本失败：" + err.Error()
+							} else {
+								share = led
+								if existed {
+									status = fmt.Sprintf("设备 %s（%s）的自动共享登记已刷新。", entry.BusID, entry.Description)
+								} else {
+									status = fmt.Sprintf("已登记：%s（%s）自动附加到本机 WSL（重放见下方账本，仅归墟在跑时生效）。", entry.BusID, entry.Description)
+								}
+							}
+						}
+					})
+				})
+			}
+			ui.Divider(c).FillWidth()
+			ui.Flow(c.Key("share-head")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c, "自动共享账本").Bold()
+				gx.Badge(c, fmt.Sprintf("%d 条", len(share.Entries)), gx.BadgeNeutral)
 				if replaying {
-					ui.Wrap(c, "自动共享重放执行中…（账本编辑已暂停）")
+					gx.Badge(c, "重放中", gx.BadgeWarning)
 				}
-				if replayNote != "" {
-					ui.Wrap(c, "最近重放："+replayNote)
+				if gx.Button(c.Key("usb-replay-now"), "立即重放", gx.ButtonToolbar).Outline().Disabled(replaying || busy).Clicked() {
+					startReplay()
 				}
-				if shareErr != nil {
+			})
+			ui.Wrap(c, "登记「设备 → 自动附加」的期望。归墟不建计划任务、不弹提权：重放只发生在归墟运行且打开本页时（首次进入补打一发、手动「立即重放」再补打）；绑定永远手动，未绑定设备在重放中如实跳过。").Muted().FontSize(12)
+			if replaying {
+				ui.Wrap(c, "自动共享重放执行中…（账本编辑已暂停）").FontSize(12).Muted()
+			}
+			if replayNote != "" {
+				line := "最近重放：" + replayNote
+				if strings.Contains(replayNote, "失败") || strings.Contains(replayNote, "未完成") {
+					ui.Wrap(c, line).FontSize(12).Color(c.Theme().WarningColor())
+				} else {
+					ui.Wrap(c, line).FontSize(12).Muted()
+				}
+			}
+			if shareErr != nil {
+				wslCallout(c.Key("usb-ledger-err"), wslToneWarning, func(c ui.C) {
 					ui.Wrap(c, "账本不可用："+shareErr.Error())
 					clearLabel := "删除损坏账本文件"
 					if clearArmed {
 						clearLabel = "确认删除账本文件"
 					}
-					if ui.Button(c.Key("usb-ledger-clear"), clearLabel).Disabled(replaying).Clicked() {
+					if gx.Button(c.Key("usb-ledger-clear"), clearLabel, gx.ButtonToolbar).DestructiveOutline().Disabled(replaying).Clicked() {
 						if !clearArmed {
 							clearArmed = true
 						} else if err := os.Remove(wslUSBSharePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -359,115 +453,97 @@ func newWslUSBView(inv *app.Invalidator) func(ui.C) {
 							status = "损坏账本已删除，可重新登记。"
 						}
 					}
-				} else {
-					wantAuto := share.AutoAttach
-					ui.Checkbox(c.Key("usb-auto"), &wantAuto, "开机自动共享总开关（默认关；开启即按账本补打一发）")
-					if wantAuto != share.AutoAttach {
-						share.AutoAttach = wantAuto
-						if err := wslUSBShareSave(wslUSBSharePath(), share); err != nil {
-							status = "保存自动共享账本失败：" + err.Error()
-						} else if wantAuto {
-							status = "已开启开机自动共享，并立即按账本补打一发（结果见账本行内状态）。"
-							startReplay()
-						} else {
-							status = "已关闭开机自动共享；在飞重放的本页结果仍会落账，显式「立即重放」不受总开关限制。"
-						}
-					}
-					if ui.Button(c.Key("usb-replay-now"), "立即重放").Disabled(replaying || busy).Clicked() {
+				})
+			} else {
+				wantAuto := share.AutoAttach
+				ui.Checkbox(c.Key("usb-auto"), &wantAuto, "开机自动共享总开关")
+				if wantAuto != share.AutoAttach {
+					share.AutoAttach = wantAuto
+					if err := wslUSBShareSave(wslUSBSharePath(), share); err != nil {
+						status = "保存自动共享账本失败：" + err.Error()
+					} else if wantAuto {
+						status = "已开启开机自动共享，并立即按账本补打一发（结果见账本行内状态）。"
 						startReplay()
-					}
-					ui.Wrap(c, fmt.Sprintf("账本条目：%d", len(share.Entries)))
-					for i, e := range share.Entries {
-						line := e.Description + "（" + e.BusID + "）"
-						if !e.Enabled {
-							line += "（已停用）"
-						}
-						if e.LastStatus != "" {
-							line += " 最近：" + e.LastStatus + " · " + e.LastAt
-						}
-						ui.Wrap(c, line)
-						toggle := "停用"
-						if !e.Enabled {
-							toggle = "启用"
-						}
-						if ui.Button(c.Key(fmt.Sprintf("usb-share-toggle-%d", i)), toggle).Disabled(replaying).Clicked() {
-							led, err := wslUSBShareSetEnabled(share, e.ID, !e.Enabled)
-							if err != nil {
-								status = err.Error()
-							} else {
-								share = led
-								persistShare("账本已更新。")
-							}
-						}
-						rmLabel := "移除"
-						if armRemove == e.ID {
-							rmLabel = "确认移除"
-						}
-						if ui.Button(c.Key(fmt.Sprintf("usb-share-remove-%d", i)), rmLabel).Disabled(replaying).Clicked() {
-							if armRemove != e.ID {
-								armRemove = e.ID
-							} else if led, removed, err := wslUSBShareRemove(share, e.ID); err != nil {
-								status = err.Error()
-							} else {
-								share, armRemove = led, ""
-								persistShare(fmt.Sprintf("已移除 %s（%s）的自动共享登记；usbipd 的系统绑定未动，需要退绑请点该设备的「解绑」。", removed.BusID, removed.Description))
-							}
-						} else if armRemove != "" && armRemove != e.ID {
-							armRemove = ""
-						}
+					} else {
+						status = "已关闭开机自动共享；在飞重放的本页结果仍会落账，显式「立即重放」不受总开关限制。"
 					}
 				}
-				if remembered.InstanceID != "" {
-					ui.Wrap(c, "本次会话上次附加："+remembered.Description+"（仅手动重放，不自动绑定）")
+				ui.Wrap(c, "默认关；开启即按账本补打一发。").Muted().FontSize(12)
+				if len(share.Entries) == 0 {
+					ui.Wrap(c, "还没有自动共享登记；在设备行点「登记自动共享」即可加入。").Muted().FontSize(12)
+				}
+				for i, e := range share.Entries {
+					ek := c.Key(fmt.Sprintf("usb-share-%d", i))
+					ui.Column(ek).FillWidth().Gap(4).Pad(8).Radius(8).Background(c.Theme().Muted).Children(func() {
+						ui.Flow(ek.Key("head")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+							ui.Text(ek, e.Description).Bold()
+							ui.Text(ek, e.BusID).FontSize(12).Muted().Mono()
+							if e.Enabled {
+								gx.Badge(ek, "启用", gx.BadgeAccent)
+							} else {
+								gx.Badge(ek, "已停用", gx.BadgeNeutral)
+							}
+						})
+						if e.LastStatus != "" {
+							last := "最近：" + e.LastStatus + " · " + e.LastAt
+							switch {
+							case strings.Contains(e.LastStatus, "失败") || strings.Contains(e.LastStatus, "未完成"):
+								ui.Wrap(ek, last).FontSize(12).Color(c.Theme().Danger)
+							case strings.HasPrefix(e.LastStatus, "已"):
+								ui.Wrap(ek, last).FontSize(12).Color(c.Theme().Success)
+							default:
+								ui.Wrap(ek, last).FontSize(12).Muted()
+							}
+						}
+						ui.Flow(ek.Key("ops")).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+							toggle := "停用"
+							if !e.Enabled {
+								toggle = "启用"
+							}
+							if gx.Button(ek.Key("toggle"), toggle, gx.ButtonInline).Outline().Disabled(replaying).Clicked() {
+								led, err := wslUSBShareSetEnabled(share, e.ID, !e.Enabled)
+								if err != nil {
+									status = err.Error()
+								} else {
+									share = led
+									persistShare("账本已更新。")
+								}
+							}
+							rmLabel := "移除"
+							if armRemove == e.ID {
+								rmLabel = "确认移除"
+							}
+							if gx.Button(ek.Key("remove"), rmLabel, gx.ButtonInline).DestructiveOutline().Disabled(replaying).Clicked() {
+								if armRemove != e.ID {
+									armRemove = e.ID
+								} else if led, removed, err := wslUSBShareRemove(share, e.ID); err != nil {
+									status = err.Error()
+								} else {
+									share, armRemove = led, ""
+									persistShare(fmt.Sprintf("已移除 %s（%s）的自动共享登记；usbipd 的系统绑定未动，需要退绑请点该设备的「解绑」。", removed.BusID, removed.Description))
+								}
+							} else if armRemove != "" && armRemove != e.ID {
+								armRemove = ""
+							}
+						})
+					})
+				}
+			}
+			if remembered.InstanceID != "" {
+				ui.Flow(c.Key("remembered")).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+					ui.Text(c, "本次会话上次附加").FontSize(12).Muted()
+					gx.Badge(c, remembered.Description, gx.BadgeNeutral)
 					for _, d := range rows {
 						if d.InstanceID == remembered.InstanceID && d.BusID == remembered.BusID && d.PersistedGuid == remembered.PersistedGuid && d.args("附加") != nil {
-							if ui.Button(c.Key("usb-replay"), "重新附加此设备").Disabled(busy).Clicked() {
+							if gx.Button(c.Key("usb-replay"), "重新附加此设备", gx.ButtonInline).Outline().Disabled(busy).Clicked() {
 								target, pending = d, "附加"
 							}
 							break
 						}
 					}
-				}
-				for i, d := range rows {
-					ui.Column(c.Key(fmt.Sprintf("usb-row-%d", i))).FillWidth().Gap(4).Pad(8).Background(c.Theme().Card).Border(1, c.Theme().Border).Shadow(ui.ShadowXS).Children(func() {
-						where := d.BusID
-						if where == "" {
-							where = "未连接 · " + d.PersistedGuid
-						}
-						label := d.stateName()
-						if d.IsForced {
-							label += " · 强制绑定"
-						}
-						if d.ClientIPAddress != "" {
-							label += " · 客户端 " + d.ClientIPAddress
-						}
-						ui.Wrap(c, where+"  "+d.Description+"  "+label)
-						ui.Wrap(c, d.InstanceID).Muted()
-						ui.Row(c).Gap(6).Children(func() {
-							for _, op := range []string{"绑定", "附加", "分离", "解绑"} {
-								if d.args(op) != nil && ui.Button(c.Key(fmt.Sprintf("usb-%d-%s", i, op)), op).Disabled(busy || replaying).Clicked() {
-									target, pending = d, op
-								}
-							}
-							if usbConnectedDevice(d) && ui.Button(c.Key(fmt.Sprintf("usb-share-%d", i)), "登记自动共享").Disabled(busy || replaying || shareErr != nil).Clicked() {
-								led, entry, existed, err := wslUSBShareRegister(share, d)
-								if err != nil {
-									status = err.Error()
-								} else if err := wslUSBShareSave(wslUSBSharePath(), led); err != nil {
-									status = "保存自动共享账本失败：" + err.Error()
-								} else {
-									share = led
-									if existed {
-										status = fmt.Sprintf("设备 %s（%s）的自动共享登记已刷新。", entry.BusID, entry.Description)
-									} else {
-										status = fmt.Sprintf("已登记：%s（%s）自动附加到本机 WSL（重放见上方账本，仅归墟在跑时生效）。", entry.BusID, entry.Description)
-									}
-								}
-							}
-						})
-					})
-				}
-			})
+				})
+				ui.Wrap(c, "仅手动重放，不自动绑定。").FontSize(12).Muted()
+			}
 		})
 	}
 }
