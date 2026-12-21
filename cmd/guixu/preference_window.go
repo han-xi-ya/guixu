@@ -165,6 +165,9 @@ func runPreferenceWindow(panel *ui.SettingsPanel, shell *ui.Shell, config app.Co
 				shell.Select(id, ui.PageHosted)
 			})
 		})
+		setWheelWindowRestorer(func() {
+			post(restore)
+		})
 		toggle := func() {
 			if w.Hidden() {
 				restore()

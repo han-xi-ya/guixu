@@ -32,6 +32,9 @@ const (
 	FeatureQRCode     = "qrcode"     // 二维码生成（本地渲染，不联网、不保存内容）
 )
 
+// WheelWindow 是轮盘/托盘的“打开归墟窗口”动作 id（不是功能页，也不在 spec.All() 里）。
+const WheelWindow = "guixu-window"
+
 // 非 spec.All() 登记、但装配层按 id 接线管理的软件 id。
 // （已在 spec 登记的软件用 spec.Get 拿，不在此重复。）
 const (
@@ -68,4 +71,12 @@ const (
 	AppMangoDisk    = "mangodisk"    // MangoDisk
 	AppOpenIDEA     = "openidea"     // OpenIDEA：数据在 ai.l0ng.openidea
 	AppZenLink      = "zenlink"      // ZenLink
+
+	// 首启轮盘预设引用的其余托管软件 id（单源仍在各 spec 文件）。
+	AppBcu       = "bcu"
+	AppBili23    = "bili23"
+	AppGuoheView = "guoheview"
+	AppHEUKMS    = "heukms"
+	AppPicLite   = "piclite"
+	AppSniplite  = "sniplite"
 )

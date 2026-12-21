@@ -39,6 +39,20 @@ func (a wheelEntry) key() string {
 	}
 }
 
+// wheelKeys 收集当前配置里所有条目的去重键（顶层与组内共用同一命名空间）。
+func wheelKeys(entries []wheelEntry) map[string]bool {
+	keys := make(map[string]bool)
+	var walk func([]wheelEntry)
+	walk = func(list []wheelEntry) {
+		for _, a := range list {
+			keys[a.key()] = true
+			walk(a.Children)
+		}
+	}
+	walk(entries)
+	return keys
+}
+
 type wheelConfig struct {
 	Enabled bool
 	Apps    []wheelEntry
@@ -87,12 +101,132 @@ func (v wheelConfig) validate() error {
 	}
 	return nil
 }
+// wheelAppLabel 按轮盘目录的同一口径取条目显示名，默认预设不重复写软件名。
+func wheelAppLabel(id string) string {
+	if id == spec.WheelWindow {
+		return wheelWindowLabel
+	}
+	for _, f := range featurePages {
+		if f.id == id {
+			return f.title
+		}
+	}
+	for tool := range systemtool.Catalog() {
+		if tool.ShortcutID() == id {
+			return tool.Name
+		}
+	}
+	if s, ok := spec.Get(id); ok {
+		return s.NameCN
+	}
+	for _, s := range spec.InstalledElectronApps() {
+		if s.ID == id {
+			return s.NameCN
+		}
+	}
+	for _, p := range windowsPackages {
+		if p.id == id {
+			return p.title
+		}
+	}
+	return ""
+}
+
+// defaultWheelConfig 是首启预设：四组各占一格，组名同时是轮盘扇区上的短标签。
+func defaultWheelConfig() wheelConfig {
+	feature := func(id string) wheelEntry {
+		return wheelEntry{Label: wheelAppLabel(id), Feature: id}
+	}
+	shortcut := func(id string) wheelEntry {
+		tool, ok := systemtool.Lookup(id)
+		if !ok {
+			return wheelEntry{}
+		}
+		return wheelEntry{Label: tool.Name, Feature: tool.ShortcutID()}
+	}
+	group := func(label string, members ...wheelEntry) wheelEntry {
+		out := wheelEntry{Label: label}
+		for _, m := range members {
+			if m.Label != "" {
+				out.Children = append(out.Children, m)
+			}
+		}
+		return out
+	}
+	win := os.Getenv("SystemRoot")
+	builtins := []wheelEntry{
+		{Label: "记事本", Path: filepath.Join(win, "System32", "notepad.exe")},
+		{Label: "计算器", Path: filepath.Join(win, "System32", "calc.exe")},
+		{Label: "文件管理器", Path: filepath.Join(win, "explorer.exe")},
+	}
+	return wheelConfig{Apps: []wheelEntry{
+		group("网络工具",
+			feature(spec.FeatureNettest),
+			feature(spec.FeatureSpeedtest),
+			feature(spec.FeatureLan),
+			feature(spec.FeaturePublicIP),
+			feature(spec.FeatureWiFi),
+			feature(spec.FeaturePortKill),
+			feature(spec.FeaturePortscan),
+			feature(spec.FeatureFileshare),
+		),
+		group("系统工具",
+			builtins[0],
+			builtins[1],
+			builtins[2],
+			shortcut(systemtool.HostsID),
+			shortcut(systemtool.ControlID),
+			shortcut(systemtool.CompMgmtID),
+			shortcut(systemtool.NetworkID),
+			shortcut(systemtool.RegeditID),
+			shortcut(systemtool.EnvID),
+			shortcut(systemtool.FirewallID),
+			feature(spec.WheelWindow),
+			feature(spec.AppArke),
+			feature(spec.FeatureSysInfo),
+			feature(spec.FeatureTaskbarTB),
+			feature(spec.AppHEUKMS),
+			feature(spec.AppMangoDisk),
+		),
+		group("开发日常",
+			feature(spec.FeatureWechat),
+			feature(spec.FeatureJSON),
+			feature(spec.FeatureQRCode),
+			feature(spec.FeatureTerminal),
+			feature(spec.AppBcu),
+			feature(spec.AppCCSwitch),
+			feature(spec.AppCrossdesk),
+			feature(spec.AppFlClash),
+			feature(spec.AppDbx),
+			feature(spec.AppPaseo),
+			feature(spec.AppMotty),
+			feature(spec.AppOpenIDEA),
+			feature(spec.AppArgus),
+			feature(spec.FeatureWSL),
+			feature(spec.AppSniplite),
+			feature(spec.FeatureEnvCheck),
+		),
+		group("图片视频",
+			feature(spec.AppGuoheView),
+			feature(spec.AppBili23),
+			feature(spec.AppEscrcpy),
+			feature(spec.PkgRecordly),
+			feature(spec.PkgDouzy),
+			feature(spec.PkgEarTrumpet),
+			feature(spec.AppPicLite),
+			feature(spec.AppIPhoneMirror),
+			feature(spec.AppMarkeron),
+			feature(spec.AppZenLink),
+			feature(spec.AppKeyviz),
+		),
+	}}
+}
+
 func loadWheel(path string) (wheelConfig, error) {
 	var v wheelConfig
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		win := os.Getenv("SystemRoot")
-		v = wheelConfig{Apps: []wheelEntry{{Label: "记事本", Path: filepath.Join(win, "System32", "notepad.exe")}, {Label: "计算器", Path: filepath.Join(win, "System32", "calc.exe")}, {Label: "文件管理器", Path: filepath.Join(win, "explorer.exe")}}}
+		v = defaultWheelConfig()
 	} else if err != nil {
 		return v, err
 	} else if err = json.Unmarshal(b, &v); err != nil {
@@ -528,6 +662,8 @@ func wheelKind(a wheelEntry) string {
 		return "分组"
 	case systemtool.IsShortcut(a.Feature):
 		return "系统工具"
+	case a.Feature == spec.WheelWindow:
+		return "归墟窗口"
 	case a.Feature != "":
 		return "归墟应用"
 	default:
@@ -540,6 +676,8 @@ func (w *wheelPage) wheelDetail(a wheelEntry) string {
 	switch {
 	case a.Children != nil:
 		return fmt.Sprintf("%d / 16 项", len(a.Children))
+	case a.Feature == spec.WheelWindow:
+		return "恢复归墟主窗口，不切换当前页面"
 	case a.Feature != "":
 		if slices.ContainsFunc(w.apps, func(app wheelApp) bool { return app.ID == a.Feature }) {
 			if systemtool.IsShortcut(a.Feature) {
@@ -834,43 +972,52 @@ func (w *wheelPage) slotPicker(c ui.C, dest string) {
 		ui.Wrap(c, "没有匹配的条目，清空筛选词可查看全部。").Muted()
 		return
 	}
+	taken := wheelKeys(w.cfg.Apps)
+	ui.Wrap(c, "标为「已在轮盘」的条目不能重复添加；要从分组里挪出，先在组内点「移出分组」再添加到主轮盘。").Muted()
 	// 系统工具在共享目录末尾；筛选保序，显示时把短列表放在前面。
 	firstTool := slices.IndexFunc(matched, func(a wheelApp) bool { return systemtool.IsShortcut(a.ID) })
 	if firstTool >= 0 {
-		w.pickerGroup(c, "system-tools-grid", systemtool.GroupLabel, "添加系统工具：", matched[firstTool:], dest, full)
+		w.pickerGroup(c, "system-tools-grid", systemtool.GroupLabel, "添加系统工具：", matched[firstTool:], dest, full, taken)
 		matched = matched[:firstTool]
 	}
 	if len(matched) > 0 {
-		w.pickerGroup(c, "app-grid", "归墟应用", "添加归墟应用：", matched, dest, full)
+		w.pickerGroup(c, "app-grid", "归墟应用", "添加归墟应用：", matched, dest, full, taken)
 	}
 }
 
-func (w *wheelPage) pickerGroup(c ui.C, key, title, action string, entries []wheelApp, dest string, full bool) {
+func (w *wheelPage) pickerGroup(c ui.C, key, title, action string, entries []wheelApp, dest string, full bool, taken map[string]bool) {
 	ui.Text(c, title).Bold()
 	ui.Grid(c.Key(key), 216).FillWidth().Gap(8).Children(func() {
 		for _, a := range entries {
-			w.appCard(c, a, action, dest, full)
+			w.appCard(c, a, action, dest, full, taken)
 		}
 	})
 }
 
-// appCard 点击即把所选条目加入当前槽位或分组。
-func (w *wheelPage) appCard(c ui.C, a wheelApp, action, dest string, full bool) {
+// appCard 点击即把所选条目加入当前槽位或分组；已在盘上或目标已满时只展示状态，不做成可点的添加按钮。
+func (w *wheelPage) appCard(c ui.C, a wheelApp, action, dest string, full bool, taken map[string]bool) {
 	key := c.Key("app:" + a.ID)
+	exists := taken["feature:"+a.ID]
+	canAdd := !exists && !full
 	card := ui.Row(key).FillWidth().Gap(8).Items(ui.Center).Pad(8).Radius(8).
 		Background(c.Theme().Card).Border(1, c.Theme().Border)
-	card = card.HitWith(ui.ID(key), action+a.Label, gfx.HitOptions{Role: gfx.RoleButton})
-	card = card.Tooltip("添加到" + wheelDestName(dest))
+	if canAdd {
+		card = card.HitWith(ui.ID(key), action+a.Label, gfx.HitOptions{Role: gfx.RoleButton})
+		card = card.Tooltip("添加到" + wheelDestName(dest))
+	}
 	card.Children(func() {
 		w.logoSlot(key, a.ID, wheelInitial(a.Label), 22)
 		ui.Text(key, a.Label).Basis(0).Grow(1).Ellipsis()
-		if full {
+		switch {
+		case exists:
+			ui.Text(key, "已在轮盘").Muted()
+		case full:
 			ui.Text(key, "已满").Muted()
-		} else {
+		default:
 			ui.Text(key, "添加").Color(c.Theme().Primary)
 		}
 	})
-	if card.Clicked() && !full {
+	if canAdd && card.Clicked() {
 		w.placeEntry(wheelEntry{Label: a.Label, Feature: a.ID}, dest)
 	}
 }

@@ -27,6 +27,13 @@ var wheelNavigator func(id string)
 
 func setWheelNavigator(fn func(id string)) { wheelNavigator = fn }
 
+// wheelWindowRestorer 由装配层注入（主窗口就绪后）：恢复并显示主窗口，不切换当前页。
+var wheelWindowRestorer func()
+
+func setWheelWindowRestorer(fn func()) { wheelWindowRestorer = fn }
+
+const wheelWindowLabel = "打开归墟"
+
 func wheelAppCatalog(root string) []wheelApp {
 	var apps []wheelApp
 	process := engine.LocalProcess{OwnRoot: root}
@@ -85,7 +92,14 @@ func wheelAppCatalog(root string) []wheelApp {
 	for _, a := range apps {
 		seen[a.ID] = true
 	}
-	features := make([]wheelApp, 0, len(featurePages))
+	features := make([]wheelApp, 0, len(featurePages)+1)
+	features = append(features, wheelApp{spec.WheelWindow, wheelWindowLabel, func() error {
+		if wheelWindowRestorer == nil {
+			return errors.New("主窗口尚未就绪")
+		}
+		wheelWindowRestorer()
+		return nil
+	}})
 	for _, fp := range featurePages {
 		if seen[fp.id] {
 			continue

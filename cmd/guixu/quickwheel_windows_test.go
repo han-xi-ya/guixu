@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
+	"guixu/internal/spec"
 )
 
 // wheelClicker 按可访问性标签点按钮，每次点完重绘一帧。
@@ -36,7 +38,7 @@ func TestQuickwheelConfigAndManagement(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "state", "guixu-wheel.json")
 	v, err := loadWheel(path)
-	if err != nil || v.Enabled || len(v.Apps) != 3 {
+	if err != nil || v.Enabled || len(v.Apps) != 4 || v.Apps[0].Label != "网络工具" {
 		t.Fatal(v, err)
 	}
 	custom := wheelEntry{Label: "程序 A", Path: filepath.Join(root, "应用 A.exe")}
@@ -76,6 +78,107 @@ func TestQuickwheelConfigAndManagement(t *testing.T) {
 	got, err := loadWheel(path)
 	if err != nil || got.Enabled || len(got.Apps) != 0 {
 		t.Fatal(got, err)
+	}
+}
+
+// TestQuickwheelDefaultPresetGroups 验证首启预设就是当前调整后的四组：顺序、
+// 名称、成员与成员顺序逐项对齐，且成员都能在轮盘目录里找到。
+func TestQuickwheelDefaultPresetGroups(t *testing.T) {
+	root := t.TempDir()
+	w := newWheelPage(root, new(app.Invalidator))
+	defer w.close()
+	if w.note != "" {
+		t.Fatal(w.note)
+	}
+	win := os.Getenv("SystemRoot")
+	want := []wheelEntry{
+		{Label: "网络工具", Children: []wheelEntry{
+			{Label: "网络测试", Feature: spec.FeatureNettest},
+			{Label: "测网速", Feature: spec.FeatureSpeedtest},
+			{Label: "局域网扫描", Feature: spec.FeatureLan},
+			{Label: "IP 查看", Feature: spec.FeaturePublicIP},
+			{Label: "Wi-Fi 密码", Feature: spec.FeatureWiFi},
+			{Label: "释放端口", Feature: spec.FeaturePortKill},
+			{Label: "端口探测", Feature: spec.FeaturePortscan},
+			{Label: "局域网快传", Feature: spec.FeatureFileshare},
+		}},
+		{Label: "系统工具", Children: []wheelEntry{
+			{Label: "记事本", Path: filepath.Join(win, "System32", "notepad.exe")},
+			{Label: "计算器", Path: filepath.Join(win, "System32", "calc.exe")},
+			{Label: "文件管理器", Path: filepath.Join(win, "explorer.exe")},
+			{Label: "系统 hosts 文件", Feature: "system:hosts"},
+			{Label: "控制面板", Feature: "system:control"},
+			{Label: "计算机管理", Feature: "system:compmgmt"},
+			{Label: "网络适配器管理", Feature: "system:network"},
+			{Label: "注册表编辑器", Feature: "system:regedit"},
+			{Label: "系统环境变量", Feature: "system:env"},
+			{Label: "Windows 防火墙", Feature: "system:firewall"},
+			{Label: wheelWindowLabel, Feature: spec.WheelWindow},
+			{Label: "Arke 文件管理器", Feature: spec.AppArke},
+			{Label: "电脑系统信息", Feature: spec.FeatureSysInfo},
+			{Label: "任务栏透明", Feature: spec.FeatureTaskbarTB},
+			{Label: "HEU KMS Activator", Feature: spec.AppHEUKMS},
+			{Label: "MangoDisk", Feature: spec.AppMangoDisk},
+		}},
+		{Label: "开发日常", Children: []wheelEntry{
+			{Label: "微信 ClawBot", Feature: spec.FeatureWechat},
+			{Label: "JSON 格式化", Feature: spec.FeatureJSON},
+			{Label: "二维码生成", Feature: spec.FeatureQRCode},
+			{Label: "内置终端", Feature: spec.FeatureTerminal},
+			{Label: "BC 卸载工具", Feature: spec.AppBcu},
+			{Label: "CC Switch", Feature: spec.AppCCSwitch},
+			{Label: "CrossDesk 远程桌面", Feature: spec.AppCrossdesk},
+			{Label: "FlClash 代理", Feature: spec.AppFlClash},
+			{Label: "DBX", Feature: spec.AppDbx},
+			{Label: "Paseo 编排器", Feature: spec.AppPaseo},
+			{Label: "Motty", Feature: spec.AppMotty},
+			{Label: "OpenIDEA", Feature: spec.AppOpenIDEA},
+			{Label: "Argus 任务管理器", Feature: spec.AppArgus},
+			{Label: "WSL 子系统", Feature: spec.FeatureWSL},
+			{Label: "sniplite 截图贴图", Feature: spec.AppSniplite},
+			{Label: "环境检查", Feature: spec.FeatureEnvCheck},
+		}},
+		{Label: "图片视频", Children: []wheelEntry{
+			{Label: "果核看图", Feature: spec.AppGuoheView},
+			{Label: "Bili23 Downloader", Feature: spec.AppBili23},
+			{Label: "escrcpy", Feature: spec.AppEscrcpy},
+			{Label: "Recordly", Feature: spec.PkgRecordly},
+			{Label: "Douzy", Feature: spec.PkgDouzy},
+			{Label: "EarTrumpet", Feature: spec.PkgEarTrumpet},
+			{Label: "PicLite 图轻", Feature: spec.AppPicLite},
+			{Label: "iPhoneMirror 苹果投屏", Feature: spec.AppIPhoneMirror},
+			{Label: "MarkerOn 屏幕标注", Feature: spec.AppMarkeron},
+			{Label: "ZenLink", Feature: spec.AppZenLink},
+			{Label: "Keyviz", Feature: spec.AppKeyviz},
+		}},
+	}
+	if !reflect.DeepEqual(w.cfg.Apps, want) {
+		t.Fatalf("默认预设与当前调整后的四组不一致：\n got=%+v\nwant=%+v", w.cfg.Apps, want)
+	}
+	known := map[string]bool{}
+	for _, a := range w.apps {
+		known[a.ID] = true
+	}
+	for _, group := range w.cfg.Apps {
+		for _, child := range group.Children {
+			if child.Feature != "" && !known[child.Feature] {
+				t.Errorf("预设成员 %s（%s）不在轮盘可选目录中", child.Label, child.Feature)
+			}
+		}
+	}
+	page := ui.NewPage(ui.PageConfig{Invalidator: w.inv, View: w.view})
+	s, err := headless.Open(ui.Configure(page, app.Config{Width: 720, Height: 1200}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Driver().Paint(); err != nil {
+		t.Fatal(err)
+	}
+	for i, group := range want {
+		if _, err := s.Locate(fmt.Sprintf("轮盘槽位 %d：%s", i+1, group.Label)); err != nil {
+			t.Fatalf("首启预览缺少预设分组：%v", err)
+		}
 	}
 }
 
@@ -208,7 +311,9 @@ func TestQuickwheelRejectsNinthAppWithoutChangingConfig(t *testing.T) {
 
 func TestQuickwheelGroupRoundTripAndPreview(t *testing.T) {
 	w := newWheelPage(t.TempDir(), new(app.Invalidator))
-	exe := w.cfg.Apps[0]
+	defer w.close()
+	exe := wheelEntry{Label: "记事本", Path: filepath.Join(os.Getenv("SystemRoot"), "System32", "notepad.exe")}
+	w.apply(wheelConfig{Apps: []wheelEntry{exe}})
 	w.putInGroup(0, "常用")
 	f := wheelEntry{Label: "设置", Feature: "settings"}
 	w.add(f, "常用")
@@ -345,7 +450,7 @@ func TestQuickwheelEntryLogos(t *testing.T) {
 	if logo := wheelLogo(exe); logo != nil {
 		t.Fatal("本机程序的美术应交给系统文件图标")
 	}
-	hosted := wheelEntry{Label: "归墟应用", Feature: w.apps[0].ID}
+	hosted := wheelEntry{Label: "快捷轮盘", Feature: spec.FeatureQuickwheel}
 	logo := wheelLogo(hosted)
 	if logo == nil || logo.Side < 2 || logo.Stride < logo.Side*4 || len(logo.Pix) < logo.Stride*(logo.Side-1)+logo.Side*4 {
 		t.Fatalf("归墟应用条目缺少美术：%+v (id %s)", logo, hosted.Feature)
@@ -418,6 +523,45 @@ func TestQuickwheelSystemTools(t *testing.T) {
 	}
 	assertSaved()
 	click("空轮盘槽位 2")
-	click("添加系统工具：" + tools[0].Label)
+	for _, h := range d.Snapshot().Hits {
+		if strings.HasPrefix(h.Label, "添加系统工具：") {
+			t.Fatalf("已在轮盘的系统工具仍显示为可添加：%s", h.Label)
+		}
+	}
 	assertSaved()
+}
+
+// TestQuickwheelAddPickerSkipsExisting 复现「添加按钮点不动」：首启预设已收了
+// 多数条目，选择器必须把已在盘上的条目标成不可添加，而不是画成“添加”后点不动。
+func TestQuickwheelAddPickerSkipsExisting(t *testing.T) {
+	root := t.TempDir()
+	w := newWheelPage(root, new(app.Invalidator))
+	defer w.close()
+	page := ui.NewPage(ui.PageConfig{Invalidator: w.inv, View: w.view})
+	s, err := headless.Open(ui.Configure(page, app.Config{Width: 900, Height: 1800}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d := s.Driver()
+	if err := d.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	click := wheelClicker(t, d)
+	click("空轮盘槽位 5")
+	hits := map[string]bool{}
+	for _, h := range d.Snapshot().Hits {
+		hits[h.Label] = true
+	}
+	if hits["添加归墟应用："+wheelWindowLabel] {
+		t.Fatal("已在轮盘的「打开归墟」仍可点击添加")
+	}
+	if !hits["添加归墟应用：快捷轮盘"] {
+		t.Fatal("未在轮盘的「快捷轮盘」应仍可添加")
+	}
+	click("添加归墟应用：快捷轮盘")
+	got, err := loadWheel(w.path)
+	if err != nil || len(got.Apps) != 5 || got.Apps[4].Feature != spec.FeatureQuickwheel {
+		t.Fatalf("添加未在轮盘的条目失败：%+v, %v", got, err)
+	}
 }

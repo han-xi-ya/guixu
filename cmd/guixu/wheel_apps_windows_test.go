@@ -73,6 +73,9 @@ func TestWheelQuickTriggerScreenshotApps(t *testing.T) {
 	if got := w.wheelDetail(wheelEntry{Label: "a", Feature: "argus"}); !strings.Contains(got, "启动当前生效版本") {
 		t.Errorf("无快捷动作的条目仍应显示启动语义：%q", got)
 	}
+	if got := w.wheelDetail(wheelEntry{Label: wheelWindowLabel, Feature: spec.WheelWindow}); !strings.Contains(got, "主窗口") {
+		t.Errorf("打开归墟条目说明不对：%q", got)
+	}
 }
 
 func TestWheelLaunchManagedApplication(t *testing.T) {
@@ -82,6 +85,16 @@ func TestWheelLaunchManagedApplication(t *testing.T) {
 	if err := launchWheelEntry(entry, apps); err == nil {
 		t.Fatal("launched without active version")
 	}
+	// 打开归墟窗口：窗口未就绪时如实报错；注入恢复回调后只唤回窗口，不切页。
+	if err := launchWheelEntry(wheelEntry{Feature: spec.WheelWindow}, apps); err == nil || !strings.Contains(err.Error(), "主窗口尚未就绪") {
+		t.Fatalf("打开归墟应为可唤回条目且未就绪时报错：%v", err)
+	}
+	restored := 0
+	setWheelWindowRestorer(func() { restored++ })
+	if err := launchWheelEntry(wheelEntry{Feature: spec.WheelWindow}, apps); err != nil || restored != 1 {
+		t.Fatalf("打开归墟没有恢复窗口：%v %d", err, restored)
+	}
+	setWheelWindowRestorer(nil)
 	// 自研功能页在目录里；窗口未就绪时如实报错，就绪后跳页。
 	if err := launchWheelEntry(wheelEntry{Feature: "nettest"}, apps); err == nil || !strings.Contains(err.Error(), "主窗口尚未就绪") {
 		t.Fatalf("nettest 应为可导航条目且未就绪时报错：%v", err)
